@@ -40,6 +40,7 @@ namespace cg
             void load(const std::string &imageId, int maxSide, bool thumb, Done done);
             void cancelPending() { m_pool.clearPending(); }
             Bytes originalBytes(const std::string &imageId, std::string *error);
+            bool ensureCached(const std::string &imageId, std::string *error = nullptr); // restore without reading the whole original into caller memory
 
         private:
             Bytes obtainBytes(const std::string &imageId, std::string *error);

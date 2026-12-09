@@ -132,26 +132,8 @@ namespace cg
 
             if (!isVideo(img))
             {
-                // Sync restores the original into the local cache where possible.
-                const std::string cachedOriginal = m_loader.fullPath(img.sha256);
-                if (!fileExists(cachedOriginal))
-                {
-                    if (!img.stagedPath.empty() && fileExists(img.stagedPath))
-                    {
-                        m_loader.adoptFile(img.sha256, img.stagedPath);
-                    }
-                    else
-                    {
-                        std::string error;
-                        (void)m_loader.originalBytes(img.id, &error); // cached/download from an existing copy
-                        if (!fileExists(cachedOriginal) && !error.empty())
-                        {
-                            // Still check remote DB copies; missing source only blocks copies which are absent.
-                            log::warn("sync", "cache for \"" + img.originalFilename + "\": " + error);
-                        }
-                    }
-                }
-
+                // Cache restoration is handled asynchronously by UploadQueue; this scan never blocks the UI.
+                m_queue.restoreCache(img);
                 std::vector<ImageHostRow> hosts = m_db.imageHosts(img.id);
                 bool wasComplete = !photoHosts.empty();
                 bool needsSource = false;
@@ -204,6 +186,7 @@ namespace cg
                     {
                         record(report, img, {}, "source", "original is not cached, staged, or available on any host");
                     }
+                    // With remoteCopyExists, UploadQueue restores the original in the background before uploading.
                 }
             }
             else

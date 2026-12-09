@@ -342,6 +342,10 @@ namespace cg
         {
             return m_loader->fullPath(sha);
         };
+        m_queue->restoreSource = [this](const std::string &imageId, std::string *error)
+        {
+            return m_loader->ensureCached(imageId, error); // runs on an UploadQueue worker, never on the UI thread
+        };
         m_queue->workDir = joinPath(m_dataDir, "staging");
         m_queue->onImageComplete = [this](const ImageRow &img)
         {

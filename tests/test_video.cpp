@@ -218,6 +218,27 @@ TEST_CASE("video file recognition")
     CHECK_FALSE(isVideoFile("notes.txt"));
 }
 
+TEST_CASE("ImageLoader ensureCached restores staged original")
+{
+    const std::string dir = joinPath(std::string("/tmp"), "cg-ensure-cached-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    const std::string source = joinPath(dir, "source.jpg");
+    const Bytes original{1, 2, 3, 4};
+    REQUIRE(writeFileAtomic(source, original));
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    ImageSource src;
+    src.sha256 = sha256Hex(original);
+    src.stagedPath = source;
+    loader.setSource("image", src);
+    std::string error;
+    CHECK(loader.ensureCached("image", &error));
+    CHECK(error.empty());
+    const auto cached = readFile(loader.fullPath(src.sha256));
+    REQUIRE(cached);
+    CHECK(*cached == original);
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("remote-only video list does not download video for a thumbnail")
 {
     const std::string dir = joinPath(std::string("/tmp"), "cg-video-remote-" + newUuid());

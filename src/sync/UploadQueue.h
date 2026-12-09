@@ -42,12 +42,14 @@ namespace cg
             std::vector<Active> active() const;
             double progress(const std::string &imageId, const std::string &hostId) const;
             double partProgress(const std::string &partId, const std::string &hostId) const;
-            bool busy() const { return m_dirty || !m_active.empty() || !m_creating.empty() || !m_compressing.empty(); }
+            bool busy() const { return m_dirty || !m_active.empty() || !m_creating.empty() || !m_compressing.empty() || !m_restoring.empty(); }
+            void restoreCache(const ImageRow &img); // async cache restore even when no upload is pending
             std::function<void(const ImageRow &)> onImageComplete;
             std::function<void(const std::string &galleryId, const std::string &imageId)> onImageChanged;
             std::function<void(const std::string &galleryId)> onGalleryChanged;
             std::function<void(const std::string &file, const std::string &host, const std::string &error)> onFailed;
             std::function<std::string(const std::string &sha256)> cachedOriginal;
+            std::function<bool(const std::string &imageId, std::string *error)> restoreSource; // async per-image cache restore
             std::string workDir;
 
         private:
@@ -56,6 +58,7 @@ namespace cg
             bool saturated() const;
             int maxPerHost(const std::string &hostId) const;
             void startJob(ImageHostRow job, const ImageRow &img, const std::optional<GalleryHostRow> &gh);
+            void restoreSourceFor(ImageHostRow job, const ImageRow &img);
             void startPartJob(PartHostRow job, const ImageRow &img, const MediaPart &part, const std::string &source);
             void createRemoteGallery(const std::string &galleryId, const std::string &hostId);
             void finishJob(const std::string &key);
@@ -87,6 +90,7 @@ namespace cg
             std::map<std::string, int> m_activePerGalleryHost;
             std::set<std::string> m_creating;
             std::set<std::string> m_compressing;
+            std::set<std::string> m_restoring;
             std::map<std::string, int> m_galleryAttempts;
             std::map<std::string, int64_t> m_galleryRetryAt;
             std::map<std::string, int64_t> m_learnedLimit;

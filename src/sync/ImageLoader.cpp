@@ -214,6 +214,53 @@ namespace cg
         return obtainBytes(imageId, error);
     }
 
+    bool ImageLoader::ensureCached(const std::string &imageId, std::string *error)
+    {
+        std::string sha, staged;
+        {
+            std::lock_guard l(m_mutex);
+            auto it = m_sources.find(imageId);
+            if (it == m_sources.end())
+            {
+                if (error)
+                {
+                    *error = "unknown image";
+                }
+                return false;
+            }
+            sha = it->second.sha256;
+            staged = it->second.stagedPath;
+        }
+        if (sha.empty())
+        {
+            if (error)
+            {
+                *error = "image has no SHA-256";
+            }
+            return false;
+        }
+        const std::string dst = fullPath(sha);
+        if (fileExists(dst))
+        {
+            return true;
+        }
+        if (!staged.empty() && fileExists(staged))
+        {
+            if (copyFile(staged, dst))
+            {
+                m_pool.submit([this] { trim(); });
+                return true;
+            }
+            if (error)
+            {
+                *error = "cannot copy staged original into cache";
+            }
+            // Fall back to reading it through obtainBytes().
+        }
+        const Bytes bytes = obtainBytes(imageId, error); // runs on caller's worker; nothing large is returned to the UI
+        return !bytes.empty();
+    }
+
     void ImageLoader::load(const std::string &imageId, int maxSide, bool thumb, Done done)
     {
         auto alive = m_alive;

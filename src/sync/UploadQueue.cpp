@@ -225,6 +225,24 @@ namespace cg
             const std::string path = uploadPath(job, *img);
             if (path.empty() || !fileExists(path))
             {
+                bool remoteCopyExists = false;
+                for (const ImageHostRow &h : m_db.imageHosts(img->id))
+                {
+                    if (h.status == HostStatus::Ok && !h.imageUrl.empty())
+                    {
+                        remoteCopyExists = true;
+                        break;
+                    }
+                }
+                if (remoteCopyExists && restoreSource && job.variantPath.empty() && !m_restoring.count(img->id))
+                {
+                    restoreSourceFor(job, *img); // async cache restore; do not block the UI thread
+                    continue;
+                }
+                if (m_restoring.count(img->id))
+                {
+                    continue; // another host for this image is restoring the shared original
+                }
                 ImageHostRow r = job;
                 r.status = HostStatus::Failed;
                 r.error = "The image is not available locally any more – open it once so it is downloaded, then retry";
@@ -547,6 +565,123 @@ namespace cg
             noteFailed(img ? img->originalFilename : job.imageId, hostId, error);
             changed(galleryId, job.imageId);
         }
+    }
+
+    void UploadQueue::restoreCache(const ImageRow &img)
+    {
+        if (!restoreSource || img.id.empty() || isVideoMime(img.mime) || m_restoring.count(img.id))
+        {
+            return;
+        }
+        if (cachedOriginal)
+        {
+            const std::string cached = cachedOriginal(img.sha256);
+            if (!cached.empty() && fileExists(cached))
+            {
+                return; // already restored; local/staged originals are picked up by normal uploads
+            }
+        }
+        m_restoring.insert(img.id);
+        const std::string imageId = img.id, galleryId = img.galleryId, originalFilename = img.originalFilename;
+        auto alive = m_alive;
+        m_pool.submit([=, this]
+        {
+            std::string error;
+            bool ok = false;
+            try
+            {
+                ok = restoreSource(imageId, &error);
+            }
+            catch (const std::exception &e)
+            {
+                error = e.what();
+            }
+            MainQueue::post([=, this]
+            {
+                if (!*alive)
+                {
+                    return;
+                }
+                m_restoring.erase(imageId);
+                if (ok)
+                {
+                    changed(galleryId, imageId);
+                    kick();
+                }
+                else
+                {
+                    const std::string message = error.empty() ? "cannot restore original" : error;
+                    log::warn("sync", "cache restore failed for \"" + originalFilename + "\": " + message);
+                    noteFailed(originalFilename, "Cache", "Sync cache restore failed: " + message);
+                }
+            });
+        });
+    }
+
+    void UploadQueue::restoreSourceFor(ImageHostRow job, const ImageRow &img)
+    {
+        if (!restoreSource || m_restoring.count(img.id))
+        {
+            return;
+        }
+        m_restoring.insert(img.id);
+        const std::string imageId = img.id, galleryId = img.galleryId, originalFilename = img.originalFilename;
+        job.error = "Restoring original into cache…";
+        job.nextAttemptAt = 0;
+        m_db.saveImageHost(job);
+        changed(galleryId, imageId);
+        auto alive = m_alive;
+        m_pool.submit([=, this]
+        {
+            std::string error;
+            bool ok = false;
+            try
+            {
+                ok = restoreSource(imageId, &error);
+            }
+            catch (const std::exception &e)
+            {
+                error = e.what();
+            }
+            MainQueue::post([=, this]
+            {
+                if (!*alive)
+                {
+                    return;
+                }
+                m_restoring.erase(imageId);
+                bool sourceAvailable = ok;
+                if (!sourceAvailable)
+                {
+                    if (const auto current = m_db.image(imageId); current)
+                    {
+                        sourceAvailable = !sourcePath(*current).empty();
+                    }
+                }
+                if (sourceAvailable)
+                {
+                    kick();
+                    return;
+                }
+                const std::string message = error.empty() ? "The image is not available locally any more – open it once so it is downloaded, then retry" : "Cannot restore original into cache: " + error;
+                for (ImageHostRow h : m_db.imageHosts(imageId))
+                {
+                    if (h.status != HostStatus::Pending)
+                    {
+                        continue;
+                    }
+                    h.status = HostStatus::Failed;
+                    h.error = message;
+                    h.nextAttemptAt = 0;
+                    m_db.saveImageHost(h);
+                    const HostProvider *p = m_registry.get(h.hostId);
+                    noteFailed(originalFilename, p ? p->displayName() : h.hostId, message);
+                    changed(galleryId, imageId);
+                }
+                maybeComplete(imageId);
+                kick();
+            });
+        });
     }
 
     void UploadQueue::startJob(ImageHostRow job, const ImageRow &img, const std::optional<GalleryHostRow> &gh)
