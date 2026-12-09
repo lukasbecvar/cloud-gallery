@@ -700,7 +700,6 @@ namespace cg
         {
             const float w = std::min(content.w - 48, 460.f);
             const Rect card{content.cx() - w / 2, content.cy() - 140, w, 260};
-            g.strokeRect(card, t.border, 10, 2);
             g.fillRect({card.cx() - 32, card.y + 34, 64, 64}, t.accentSoft, 10);
             g.icon("cloud-upload", {card.cx() - 15, card.y + 51, 30, 30}, t.accent);
             g.textIn(FontWeight::SemiBold, 18, {card.x, card.y + 112, card.w, 28}, app.m_importing ? "Preparing images…" : "Drop images here", t.text, 1);
