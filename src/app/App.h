@@ -64,6 +64,7 @@ namespace cg
             bool init(std::string *error);
             void frame(Ui &ui);
             bool busy() const;
+            void openDrawer() { m_drawerOpen = true; }
             bool requestQuit();
             bool quitConfirmed() const { return m_quit; }
             void dropFiles(const std::vector<std::string> &paths);

@@ -367,6 +367,9 @@ int main(int argc, char **argv)
     };
 
     std::map<SDL_FingerID, Finger> fingers;
+    bool edgeSwipeActive = false;
+    SDL_FingerID edgeSwipeFinger = 0;
+    float edgeSwipeStartX = 0, edgeSwipeStartY = 0;
     float pinchStartDist = 0;
     std::vector<std::string> dropped;
 
@@ -459,16 +462,43 @@ int main(int argc, char **argv)
                     {
                         int ww, wh;
                         SDL_GetWindowSize(window, &ww, &wh);
+                        const float wx = e.tfinger.x * ww * k, wy = e.tfinger.y * wh * k;
+                        const SDL_FingerID fingerID = e.tfinger.fingerID;
                         if (e.type == SDL_EVENT_FINGER_UP)
                         {
-                            fingers.erase(e.tfinger.fingerID);
+                            fingers.erase(fingerID);
+                            if (edgeSwipeActive && fingerID == edgeSwipeFinger)
+                            {
+                                edgeSwipeActive = false;
+                            }
                         }
                         else
                         {
-                            fingers[e.tfinger.fingerID] = {e.tfinger.x * ww * k, e.tfinger.y * wh * k};
+                            if (e.type == SDL_EVENT_FINGER_DOWN && fingers.empty())
+                            {
+                                // Android sidebar: swipe right from the left screen edge.
+                                if (wx <= 32 || e.tfinger.x <= 0.03f)
+                                {
+                                    edgeSwipeActive = true;
+                                    edgeSwipeFinger = fingerID;
+                                    edgeSwipeStartX = wx;
+                                    edgeSwipeStartY = wy;
+                                }
+                            }
+                            else if (e.type == SDL_EVENT_FINGER_MOTION && edgeSwipeActive && fingerID == edgeSwipeFinger)
+                            {
+                                const float dx = wx - edgeSwipeStartX, dy = wy - edgeSwipeStartY;
+                                if (dx > 56 && std::abs(dx) > std::abs(dy) * 1.5f)
+                                {
+                                    app.openDrawer();
+                                    edgeSwipeActive = false;
+                                }
+                            }
+                            fingers[fingerID] = {wx, wy};
                         }
                         if (fingers.size() == 2)
                         {
+                            edgeSwipeActive = false;
                             auto it = fingers.begin();
                             const Finger a = it->second, b2 = std::next(it)->second;
                             const float d = std::hypot(a.x - b2.x, a.y - b2.y);
