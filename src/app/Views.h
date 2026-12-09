@@ -21,6 +21,7 @@ namespace cg
             static void grid(App &app, Ui &ui, const Rect &r, bool narrow);
             static void list(App &app, Ui &ui, const Rect &r, bool narrow);
             static void tile(App &app, Ui &ui, int index, const Rect &r, bool dragging);
+            static Rect uploadPanelRect(App &app, Ui &ui);
             static void uploadPanel(App &app, Ui &ui);
             static void dropOverlay(App &app, Ui &ui);
     };

@@ -100,6 +100,8 @@ namespace cg
         }
         const bool narrow = ui.W < kNarrow;
         const Rect body{0, top, ui.W, ui.H - top};
+        const Rect panelR = uploadPanelRect(app, ui);
+        ui.setPointerBlocked(!panelR.empty() && panelR.contains(ui.in.mx, ui.in.my)); // upload panel is rendered on top
         if (!narrow)
         {
             sidebar(app, ui, {0, top, kSidebarW, body.h});
@@ -125,6 +127,7 @@ namespace cg
             const float w = std::min(320.f, ui.W * 0.86f);
             sidebar(app, ui, {-w * (1 - a), top, w, body.h});
         }
+        ui.setPointerBlocked(false); // render on-top panels with pointer access restored
         uploadPanel(app, ui);
         if (app.m_dropHover)
         {
@@ -1183,27 +1186,37 @@ namespace cg
         }
     }
 
-    void Views::uploadPanel(App &app, Ui &ui)
+    Rect Views::uploadPanelRect(App &app, Ui &ui)
     {
-        Gfx &g = ui.g;
-        const Theme &t = ui.t;
         if (app.m_statPending == 0 && app.m_statFailed == 0 && app.m_importing == 0)
         {
-            return;
+            return {};
         }
-        const auto active = app.m_queue->active();
         const bool open = app.m_uploadPanelOpen;
         const float w = std::min(340.f, ui.W - 36);
         float h = 52;
         if (open)
         {
-            h += float(std::min<size_t>(active.size(), 6)) * 44;
+            h += float(std::min<size_t>(app.m_queue->active().size(), 6)) * 44;
         }
         if (app.m_statFailed > 0)
         {
             h += 40;
         }
-        const Rect r{ui.W - w - 18, ui.H - h - 18, w, h};
+        return {ui.W - w - 18, ui.H - h - 18, w, h};
+    }
+
+    void Views::uploadPanel(App &app, Ui &ui)
+    {
+        Gfx &g = ui.g;
+        const Theme &t = ui.t;
+        const Rect r = uploadPanelRect(app, ui);
+        if (r.empty())
+        {
+            return;
+        }
+        const auto active = app.m_queue->active();
+        const bool open = app.m_uploadPanelOpen;
         g.shadow(r, 8, 16, Color::rgb(0x000000, 0x50));
         g.fillRect(r, t.surface, 8);
         g.strokeRect(r, t.border, 8);

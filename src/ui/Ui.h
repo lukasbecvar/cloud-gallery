@@ -105,6 +105,8 @@ namespace cg
             Id activeId() const { return m_active; }
             bool pointerConsumed() const { return m_consumed; }
             void consumePointer() { m_consumed = true; }
+            void setPointerBlocked(bool blocked) { m_pointerBlocked = blocked; } // pointer is over an on-top overlay; lower layers must not receive it
+            bool pointerBlocked() const { return m_pointerBlocked; }
 
             // animation helper: exponential approach to target; keeps redrawing until settled
             float anim(Id id, float target, float speed = 16.f, float initial = -1e9f);
@@ -168,6 +170,7 @@ namespace cg
             double m_pressTime = 0;
             bool m_longFired = false, m_dragStarted = false;
             bool m_consumed = false;
+            bool m_pointerBlocked = false;
             Id m_hot = 0, m_lastHot = 0;
             double m_hotSince = 0;
             std::map<Id, float> m_anims;

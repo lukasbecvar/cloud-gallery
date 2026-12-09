@@ -55,6 +55,7 @@ namespace cg
         m_layer = 0;
         m_modalLayer = 0;
         m_consumed = false;
+        m_pointerBlocked = false;
         m_idStack.clear();
         m_tipPending.clear();
         m_menuOpenAtFrameStart = m_menuOpen;
@@ -134,7 +135,7 @@ namespace cg
 
     bool Ui::hovering(const Rect &r) const
     {
-        if (!inputOk())
+        if (!inputOk() || m_pointerBlocked)
         {
             return false;
         }
