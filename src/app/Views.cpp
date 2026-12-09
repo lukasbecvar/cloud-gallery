@@ -249,16 +249,28 @@ namespace cg
         g.fillRect(r, t.sidebar);
         const float pad = 14;
         float y = r.y + pad;
-
-        if (ui.button(ui.id("new-gallery"), {r.x + pad, y, r.w - 2 * pad, 40}, "New gallery", "plus", ButtonStyle::Primary))
+        const bool mobileMenu = app.m_chrome.titleH == 0;
+        auto openNewGallery = [&app]
         {
             app.m_dialog.text.clear();
             app.m_dialog.pendingFiles.clear();
             app.m_dialog.hosts = app.m_settings.enabledInOrder();
             app.openDialog(App::Dialog::NewGallery);
             app.m_drawerOpen = false;
+        };
+
+        if (!mobileMenu)
+        {
+            if (ui.button(ui.id("new-gallery"), {r.x + pad, y, r.w - 2 * pad, 40}, "New gallery", "plus", ButtonStyle::Primary))
+            {
+                openNewGallery();
+            }
+            y += 40 + 12;
         }
-        y += 40 + 12;
+        else
+        {
+            y += 4;
+        }
 
         // "All images": every image of every gallery in one view
         if (!app.m_galleries.empty())
@@ -322,8 +334,8 @@ namespace cg
         }
 
         // list
-        const float footerH = 52;
-        const Rect listR{r.x, y, r.w, r.bottom() - footerH - y};
+        const float footerH = mobileMenu ? 108 : 52;
+        const Rect listR{r.x, y, r.w, std::max(0.f, r.bottom() - footerH - y)};
         std::vector<int> visible;
         for (int i = 0; i < int(app.m_galleries.size()); ++i)
         {
@@ -462,13 +474,33 @@ namespace cg
 
         const Rect footer{r.x, r.bottom() - footerH, r.w, footerH};
         g.fillRect({footer.x + pad, footer.y, footer.w - 2 * pad, 1}, t.border);
-        if (ui.iconButton(ui.id("settings"), {footer.x + pad - 4, footer.cy() - 18, 36, 36}, "settings", "Settings"))
+        const bool showFailed = app.m_statFailed > 0 && app.m_statPending == 0;
+        std::string status = app.m_statPending > 0 ? "Uploading… " + std::to_string(app.m_statPending) + " left" : app.m_statFailed > 0 ? std::to_string(app.m_statFailed) + " uploads failed" : "Everything backed up";
+        auto openSettings = [&app]
         {
             app.openDialog(App::Dialog::Settings);
             app.m_drawerOpen = false;
+        };
+        if (mobileMenu)
+        {
+            if (ui.iconButton(ui.id("settings"), {footer.x + pad - 4, footer.y + 4, 36, 36}, "settings", "Settings"))
+            {
+                openSettings();
+            }
+            g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, 44}, status, showFailed ? t.danger : t.textDim);
+            if (ui.button(ui.id("new-gallery-bottom"), {footer.x + pad, footer.y + 52, footer.w - 2 * pad, 44}, "New gallery", "plus", ButtonStyle::Primary))
+            {
+                openNewGallery();
+            }
         }
-        std::string status = app.m_statPending > 0 ? "Uploading… " + std::to_string(app.m_statPending) + " left" : app.m_statFailed > 0 ? std::to_string(app.m_statFailed) + " uploads failed" : "Everything backed up";
-        g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, footer.h}, status, app.m_statFailed > 0 && app.m_statPending == 0 ? t.danger : t.textDim);
+        else
+        {
+            if (ui.iconButton(ui.id("settings"), {footer.x + pad - 4, footer.cy() - 18, 36, 36}, "settings", "Settings"))
+            {
+                openSettings();
+            }
+            g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, footer.h}, status, showFailed ? t.danger : t.textDim);
+        }
     }
 
     void Views::emptyState(App &app, Ui &ui, const Rect &r, bool narrow)
