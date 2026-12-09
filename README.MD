@@ -43,8 +43,9 @@ Single packages can also be built locally: `./build.sh appimage | deb | rpm | wi
 - **Upload:** to every enabled host (at least 2). The queue is stored in the DB, so it survives a crash or closing the app (closing during an upload asks first). At most 2 parallel uploads per host, with growing back-off after errors.
 - **Privacy:** EXIF/GPS data is removed before uploading (lossless for JPEG).
 - **Large files:** the original stays wherever it fits. If a host refuses it and the image would be on fewer than 2 hosts, that host gets a minimally compressed copy. If the image is already on 2 other hosts, the host is marked *skipped* (not an error). Host limits are learned from HTTP 413.
-- **Loading:** disk LRU cache (100 MB – 10 GB), then the hosts by priority. Originals are preferred over compressed copies. The SHA-256 check also catches placeholder images that some hosts return. An unreachable CDN is skipped for 5 minutes.
+- **Loading:** disk LRU cache (100 MB – 50 GB), then the hosts by priority. Originals are preferred over compressed copies. The SHA-256 check also catches placeholder images that some hosts return. An unreachable CDN is skipped for 5 minutes.
 - **Refresh:** the refresh button or F5 reloads the library, retries images that failed to load and wakes the upload queue.
+- **Sync:** checks every photo and video part for a copy on every supported host (all photo hosts; split videos on Catbox), restores available photo originals to cache, queues or retries missing copies, and uses recoverable-failure back-off without repeating permanently rejected uploads. Results and failures, including reasons, are logged; failed operations go to `logs/failed-uploads.log`. Remote-only videos are not downloaded merely to check or repair them.
 - **Viewer:** browsing wraps around (←/→, arrow buttons, swipe), zoom with Ctrl + wheel or two fingers, panning, full screen (F), slideshow with adjustable speed, image dock (thumbnail strip, can be turned off in Settings), backup status panel (I).
 - **Sharing:** gallery links, direct links, BBCode, HTML.
 - **Library transfer:** export/import of `.cgallery` files, merging without duplicates. Photo links are optional with edit/delete
@@ -57,7 +58,9 @@ Single packages can also be built locally: `./build.sh appimage | deb | rpm | wi
 | | Linux | Windows | Android |
 |---|---|---|---|
 | database, settings, log | `~/.local/share/Cloud Gallery/` | `%APPDATA%\Cloud Gallery\` | app internal storage |
-| image cache | `…/cache/` | `…\cache\` | `…/cache/` |
+| image cache | `~/.cache/cloud-gallery/` | `%USERPROFILE%\.cache\cloud-gallery\` | `$HOME/.cache/cloud-gallery/` (app-private fallback) |
+
+`--data-dir DIR` uses portable mode and keeps cache in `DIR/cache`. Failed-upload details are in `logs/failed-uploads.log` under the app data directory (`DIR` in portable mode).
 
 ## Layout
 ```
@@ -133,8 +136,9 @@ The original video is copied to local staging. Its raw byte stream is split into
 part has its own SHA-256 checksum and receives **one Catbox copy**, retrying transient failures per part. A local or
 remote original is reconstructed in part order and every part is checked again before playback or saving. Concatenating
 the retrieved `.part` chunks in `part_index` order also restores the original video byte-for-byte. Remote restoration runs off the UI thread and shows current part `N/M`, percentage,
-downloaded/total bytes and a progress bar. On startup, every complete remote-only video can restore in the background;
-remote-only thumbnails can also request restoration. Restoration keeps running when you switch to another image; returning
+downloaded/total bytes and a progress bar. Remote-only videos are not downloaded for startup prefetch or list thumbnails;
+a cached thumbnail is shown when available, otherwise the list uses its unavailable placeholder. Full restoration starts
+when a video is opened/clicked or explicitly requested. Restoration keeps running when you switch to another image; returning
 rejoins it without restarting, and matching pending requests share the same download. **Closing or leaving a video does
 not cancel it**; the current `.part`, remaining parts, verification and result delivery continue in the background. Cached
 or staged videos are untouched. Explicit **Retry**, removing the video or shutting down the app cancels in-flight work;
