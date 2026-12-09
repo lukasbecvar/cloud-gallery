@@ -46,7 +46,7 @@ if [ "${1:-}" = "--inside" ]; then
             mkdir -p "$1/usr/share/icons/hicolor/${s}x${s}/apps"
             icongen png "$s" "$1/usr/share/icons/hicolor/${s}x${s}/apps/cloud-gallery.png"
         done
-        install -Dm644 README.md "$1/usr/share/doc/cloud-gallery/README.md"
+        install -Dm644 README.MD "$1/usr/share/doc/cloud-gallery/README.MD"
         install -Dm644 LICENSE "$1/usr/share/licenses/cloud-gallery/LICENSE"
     }
 

@@ -26,5 +26,5 @@ cp -a %{cg_root}/. %{buildroot}/
 /usr/bin/cloud-gallery
 /usr/share/applications/cloud-gallery.desktop
 /usr/share/icons/hicolor/*/apps/cloud-gallery.*
-/usr/share/doc/cloud-gallery/README.md
+/usr/share/doc/cloud-gallery/README.MD
 /usr/share/licenses/cloud-gallery/LICENSE
