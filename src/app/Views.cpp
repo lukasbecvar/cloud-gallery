@@ -628,12 +628,17 @@ namespace cg
             app.syncAll();
         }
         right -= syncW + 4;
-        const Rect refreshR{right - 44, hy, 44, hh};
-        if (ui.iconButton(ui.id("refresh"), refreshR, "refresh", "Refresh (F5)"))
+        const float refreshW = narrow ? 44 : 100;
+        const Rect refreshR{right - refreshW, hy, refreshW, hh};
+        if (ui.button(ui.id("refresh"), refreshR, narrow ? "" : "Refresh", "refresh", ButtonStyle::Ghost))
         {
             app.refresh();
         }
-        right -= 44 + 4;
+        if (ui.hovering(refreshR))
+        {
+            ui.tooltip("Refresh (F5)");
+        }
+        right -= refreshW + 4;
         if (!app.m_images.empty())
         {
             const float slideW = narrow ? 44 : 124;
