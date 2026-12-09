@@ -39,6 +39,8 @@ namespace cg
         bool empty() const { return w <= 0 || h <= 0; }
     };
 
+    SDL_Surface *createAppIconSurface(int px); // caller owns; rendered from embedded assets/icons/app.svg
+
     enum class FontWeight { Regular, SemiBold };
     class Font;
 

@@ -298,6 +298,20 @@ int main(int argc, char **argv)
         log::error("app", std::string("cannot create window: ") + SDL_GetError());
         return 1;
     }
+#ifndef SDL_PLATFORM_ANDROID
+    if (SDL_Surface *icon = createAppIconSurface(256))
+    {
+        if (!SDL_SetWindowIcon(window, icon))
+        {
+            log::warn("app", std::string("cannot set window icon: ") + SDL_GetError());
+        }
+        SDL_DestroySurface(icon);
+    }
+    else
+    {
+        log::warn("app", "cannot render app icon");
+    }
+#endif
     SDL_SetWindowMinimumSize(window, 360, 480);
     SDL_Renderer *renderer = SDL_CreateRenderer(window, nullptr);
     if (!renderer)

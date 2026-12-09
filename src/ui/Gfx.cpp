@@ -10,6 +10,7 @@
 #include <nanosvgrast.h>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace cg
 {
@@ -414,6 +415,53 @@ namespace cg
             y += lineHeight(size);
         }
         return y - r.y;
+    }
+
+    SDL_Surface *createAppIconSurface(int px)
+    {
+        if (px <= 0)
+        {
+            return nullptr;
+        }
+        const Asset a = asset("icons/app.svg");
+        if (!a)
+        {
+            return nullptr;
+        }
+        std::string svg(a.view()); // nanosvg parses in place
+        NSVGimage *img = nsvgParse(svg.data(), "px", 96);
+        if (!img)
+        {
+            return nullptr;
+        }
+        NSVGrasterizer *rast = nsvgCreateRasterizer();
+        if (!rast)
+        {
+            nsvgDelete(img);
+            return nullptr;
+        }
+        std::vector<uint8_t> rgba(size_t(px) * px * 4, 0);
+        const float sc = px / std::max(img->width, img->height);
+        nsvgRasterize(rast, img, 0, 0, sc, rgba.data(), px, px, px * 4);
+        nsvgDeleteRasterizer(rast);
+        nsvgDelete(img);
+        SDL_Surface *surface = SDL_CreateSurface(px, px, SDL_PIXELFORMAT_RGBA32);
+        if (!surface)
+        {
+            return nullptr;
+        }
+        if (surface->pitch == px * 4)
+        {
+            std::memcpy(surface->pixels, rgba.data(), rgba.size());
+        }
+        else
+        {
+            for (int y = 0; y < px; ++y)
+            {
+                std::memcpy(static_cast<uint8_t *>(surface->pixels) + size_t(y) * surface->pitch, rgba.data() + size_t(y) * px * 4, size_t(px) * 4);
+            }
+        }
+        return surface;
     }
 
     SDL_Texture *Gfx::svgTexture(std::string_view name, int px, bool white)
