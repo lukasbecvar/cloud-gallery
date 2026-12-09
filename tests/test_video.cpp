@@ -163,6 +163,50 @@ TEST_CASE("video file recognition")
     CHECK_FALSE(isVideoFile("notes.txt"));
 }
 
+TEST_CASE("remote-only video list does not download video for a thumbnail")
+{
+    const std::string dir = joinPath(std::string("/tmp"), "cg-video-remote-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    const std::string cache = joinPath(dir, "cache");
+    ImageLoader loader(cache, 64 * 1024 * 1024);
+    ImageSource source;
+    source.sha256 = "remote-only";
+    source.isVideo = true;
+    loader.setSource("video", source);
+
+    Bitmap bmp;
+    std::string error;
+    bool done = false;
+    loader.load("video", 48, true, [&](Bitmap b, std::string err)
+    {
+        bmp = std::move(b);
+        error = std::move(err);
+        done = true;
+    });
+    for (int i = 0; i < 500 && !done; ++i)
+    {
+        MainQueue::drain();
+        if (!done)
+        {
+            SDL_Delay(10);
+        }
+    }
+    REQUIRE(done);
+    CHECK_FALSE(bmp.valid());
+    CHECK_FALSE(error.empty());
+    size_t files = 0;
+    std::error_code ec;
+    for (const auto &e : std::filesystem::recursive_directory_iterator(cache, ec))
+    {
+        if (e.is_regular_file(ec))
+        {
+            ++files;
+        }
+    }
+    CHECK(files == 0);
+    std::filesystem::remove_all(dir);
+}
+
 TEST_CASE("video thumbnails")
 {
     const std::string dir = joinPath(std::string("/tmp"), "cg-video-thumb-" + newUuid());

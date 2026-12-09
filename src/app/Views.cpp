@@ -925,7 +925,7 @@ namespace cg
         }
         if (h.clicked)
         {
-            if (!tex->tex && !tex->loading)
+            if (!isVideoMime(it.row.mime) && !tex->tex && !tex->loading)
             {
                 app.retryTexture(it.row.id, texSize);
             }

@@ -403,7 +403,6 @@ namespace cg
         const SDL_PropertiesID props = SDL_GetRendererProperties(m_renderer);
         m_maxTexture = int(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 8192));
         m_queue->start();
-        prefetchRemoteVideos(); // remote-only videos restore in the background without opening them
         log::info("app", std::string(kAppName) + " " + kAppVersion + " started, data " + m_dataDir);
         return true;
     }
@@ -1251,42 +1250,7 @@ namespace cg
             });
         };
 
-        bool sourceAvailable = true;
-        bool video = false;
-        if (thumb)
-        {
-            if (auto img = m_db.image(imageId); img && isVideoMime(img->mime))
-            {
-                video = true;
-                sourceAvailable = !img->stagedPath.empty() && fileExists(img->stagedPath);
-                if (!sourceAvailable)
-                {
-                    sourceAvailable = fileExists(m_loader->fullPath(img->sha256));
-                }
-            }
-        }
-
-        if (thumb && video && !sourceAvailable) // remote-only video: reconstruct on a worker, then generate the local thumbnail
-        {
-            requestVideoSource(imageId, [=, this](std::string source, std::string sourceError)
-            {
-                auto it = m_textures.find(key);
-                if (it == m_textures.end())
-                {
-                    return;
-                }
-                if (source.empty())
-                {
-                    it->second.loading = false;
-                    it->second.error = sourceError.empty() ? "video original is not available" : sourceError;
-                    log::warn("image", key + ": " + it->second.error);
-                    return;
-                }
-                startLoad();
-            });
-            return &e;
-        }
-
+        // Video originals are never fetched for thumbnails; render a cached/local frame when available.
         startLoad();
         return &e;
     }
@@ -1481,74 +1445,6 @@ namespace cg
         m_videoError.clear();
         m_videoW = m_videoH = 0;
         m_videoSerial = 0;
-    }
-
-    void App::prefetchRemoteVideos()
-    {
-        if (!m_preparePool || !m_loader)
-        {
-            return;
-        }
-        for (const ImageRow &img : m_db.allImages())
-        {
-            if (!isVideoMime(img.mime))
-            {
-                continue;
-            }
-            if (!img.stagedPath.empty() && fileExists(img.stagedPath))
-            {
-                continue;
-            }
-            const std::string cached = m_loader->fullPath(img.sha256);
-            if (fileExists(cached))
-            {
-                continue;
-            }
-            const auto parts = m_db.mediaParts(img.id);
-            if (parts.empty())
-            {
-                continue;
-            }
-            const auto links = m_db.partHostsForImage(img.id);
-            bool complete = true;
-            for (const MediaPart &part : parts)
-            {
-                bool found = false;
-                for (const PartHostRow &h : links)
-                {
-                    if (h.partId == part.id && h.hostId == "catbox" && h.status == HostStatus::Ok && !h.url.empty())
-                    {
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found)
-                {
-                    complete = false;
-                    break;
-                }
-            }
-            if (!complete || m_videoSourcePending.count(img.id))
-            {
-                continue;
-            }
-            const std::string imageId = img.id;
-            requestVideoSource(imageId, [this, imageId](std::string source, std::string error)
-            {
-                if (!source.empty())
-                {
-                    retryTexture(imageId, 256);
-                    retryTexture(imageId, 512);
-                    m_imagesDirty = true;
-                    m_galleriesDirty = true;
-                    return;
-                }
-                if (!error.empty())
-                {
-                    log::warn("video", "Background restore failed for " + imageId + ": " + error);
-                }
-            });
-        }
     }
 
     void App::requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done)

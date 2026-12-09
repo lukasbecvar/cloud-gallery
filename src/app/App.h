@@ -120,7 +120,6 @@ namespace cg
             void resetVideo(bool cancelDownloads = true);
             std::string videoSource(const std::string &imageId, std::string *error = nullptr, std::atomic<bool> *cancelled = nullptr); // worker-safe
             void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done); // never blocks the UI thread
-            void prefetchRemoteVideos(); // start restoring every complete remote-only video in the background
             void evictTextures();
             void flushImports();
             SDL_Window *m_window;
