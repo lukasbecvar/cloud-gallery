@@ -1,0 +1,3 @@
+# the compiler image needs only the toolchain file
+*
+!cmake/

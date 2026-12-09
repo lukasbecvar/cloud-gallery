@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Cloud Gallery
+GenericName=Photo Gallery
+Comment=Photo galleries backed up on free image hosts
+Exec=cloud-gallery %F
+Icon=cloud-gallery
+Categories=Graphics;Viewer;
+MimeType=image/jpeg;image/png;image/gif;
+Terminal=false

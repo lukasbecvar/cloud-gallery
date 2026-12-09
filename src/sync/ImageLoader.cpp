@@ -1,0 +1,393 @@
+#include "sync/ImageLoader.h"
+#include "core/Log.h"
+#include "core/Util.h"
+#include "media/Video.h"
+#include "net/Http.h"
+#include <algorithm>
+#include <filesystem>
+
+namespace fs = std::filesystem;
+
+namespace cg
+{
+    namespace
+    {
+        constexpr long kDownloadTimeoutMs = 20'000;
+        constexpr int64_t kCooldownMs = 300'000;
+    }
+
+    ImageLoader::ImageLoader(std::string cacheDir, int64_t limitBytes): m_dir(std::move(cacheDir)), m_limit(limitBytes), m_http(std::make_unique<HttpSession>())
+    {
+        makeDirs(joinPath(m_dir, "full"));
+        makeDirs(joinPath(m_dir, "thumbs"));
+    }
+
+    ImageLoader::~ImageLoader()
+    {
+        *m_alive = false;
+    }
+
+    void ImageLoader::setSource(const std::string &imageId, ImageSource src)
+    {
+        std::lock_guard l(m_mutex);
+        m_sources[imageId] = std::move(src);
+    }
+
+    void ImageLoader::removeSource(const std::string &imageId)
+    {
+        std::lock_guard l(m_mutex);
+        m_sources.erase(imageId);
+    }
+
+    void ImageLoader::setLimit(int64_t bytes)
+    {
+        m_limit = bytes;
+        m_pool.submit([this] { trim(); });
+    }
+
+    std::string ImageLoader::fullPath(const std::string &sha) const
+    {
+        return joinPath(joinPath(m_dir, "full"), sha);
+    }
+
+    std::string ImageLoader::thumbPath(const std::string &sha, int side) const
+    {
+        return joinPath(joinPath(m_dir, "thumbs"), sha + "_" + std::to_string(side) + ".jpg");
+    }
+
+    std::shared_ptr<std::mutex> ImageLoader::lockFor(const std::string &sha)
+    {
+        std::lock_guard l(m_mutex);
+        auto sp = m_shaLocks[sha].lock();
+        if (!sp)
+        {
+            sp = std::make_shared<std::mutex>();
+            m_shaLocks[sha] = sp;
+        }
+        return sp;
+    }
+
+    bool ImageLoader::coolingDown(const std::string &host)
+    {
+        std::lock_guard l(m_mutex);
+        auto it = m_cooldown.find(host);
+        return it != m_cooldown.end() && it->second > nowMs();
+    }
+
+    void ImageLoader::resetCooldowns()
+    {
+        std::lock_guard l(m_mutex);
+        m_cooldown.clear();
+    }
+
+    void ImageLoader::coolDown(const std::string &host)
+    {
+        std::lock_guard l(m_mutex);
+        m_cooldown[host] = nowMs() + kCooldownMs;
+    }
+
+    Bytes ImageLoader::download(const std::string &url, std::string *error)
+    {
+        const HttpResponse r = m_http->get(url, {}, kDownloadTimeoutMs);
+        if (r.ok())
+        {
+            return Bytes(r.body.begin(), r.body.end());
+        }
+        if (error)
+        {
+            *error = r.networkFailed() ? r.error : "HTTP " + std::to_string(r.status);
+        }
+        if (r.networkFailed()) // DNS/TCP/timeout: the whole CDN node is probably down
+        {
+            coolDown(urlHost(url));
+        }
+        return {};
+    }
+
+    Bytes ImageLoader::obtainBytes(const std::string &imageId, std::string *error)
+    {
+        ImageSource src;
+        {
+            std::lock_guard l(m_mutex);
+            auto it = m_sources.find(imageId);
+            if (it == m_sources.end())
+            {
+                *error = "unknown image";
+                return {};
+            }
+            src = it->second;
+        }
+        auto shaLock = lockFor(src.sha256);
+        std::lock_guard guard(*shaLock); // one download per file at a time
+
+        // best quality wins: the original (cache, staged copy, hosts with it) before compressed copies
+        auto readCached = [&](const std::string &sha) -> Bytes
+        {
+            const std::string p = fullPath(sha);
+            auto b = readFile(p);
+            if (!b)
+            {
+                return {};
+            }
+            std::error_code ec;
+            fs::last_write_time(p, fs::file_time_type::clock::now(), ec); // LRU touch
+            return std::move(*b);
+        };
+        std::vector<std::string> problems;
+        auto tryHosts = [&](bool originals) -> Bytes
+        {
+            for (const auto &u : src.urls)
+            {
+                if ((u.sha256 == src.sha256) != originals)
+                {
+                    continue;
+                }
+                const std::string cdn = urlHost(u.url);
+                if (coolingDown(cdn))
+                {
+                    problems.push_back(u.hostId + ": unreachable");
+                    continue;
+                }
+                std::string err;
+                Bytes b = download(u.url, &err);
+                if (b.empty())
+                {
+                    problems.push_back(u.hostId + ": " + err);
+                    continue;
+                }
+                if (sha256Hex(b) != u.sha256) // e.g. imgbox's HTTP-200 placeholder image
+                {
+                    problems.push_back(u.hostId + ": host returned different data");
+                    log::warn("loader", "sha256 mismatch from " + u.hostId + " for " + imageId);
+                    continue;
+                }
+                writeFileAtomic(fullPath(u.sha256), b);
+                if (originals) // the original is back: drop cached lower-quality copies
+                {
+                    for (const auto &o : src.urls)
+                        if (o.sha256 != src.sha256)
+                        {
+                            removeFile(fullPath(o.sha256));
+                        }
+                }
+                trim();
+                return b;
+            }
+            return {};
+        };
+
+        if (Bytes b = readCached(src.sha256); !b.empty())
+        {
+            return b;
+        }
+        if (!src.stagedPath.empty())
+        {
+            if (auto b = readFile(src.stagedPath))
+            {
+                return std::move(*b);
+            }
+        }
+        if (Bytes b = tryHosts(true); !b.empty())
+        {
+            return b;
+        }
+        for (const auto &u : src.urls)
+        {
+            if (u.sha256 != src.sha256)
+            {
+                if (Bytes b = readCached(u.sha256); !b.empty())
+                {
+                    return b;
+                }
+            }
+        }
+        if (Bytes b = tryHosts(false); !b.empty())
+        {
+            return b;
+        }
+        *error = problems.empty() ? "image has no links yet" : join(problems, "; ");
+        return {};
+    }
+
+    Bytes ImageLoader::originalBytes(const std::string &imageId, std::string *error)
+    {
+        return obtainBytes(imageId, error);
+    }
+
+    void ImageLoader::load(const std::string &imageId, int maxSide, bool thumb, Done done)
+    {
+        auto alive = m_alive;
+        m_pool.submit([=, this]
+        {
+            std::string error;
+            Bitmap bmp;
+            std::string sha;
+            ImageSource src;
+            {
+                std::lock_guard l(m_mutex);
+                auto it = m_sources.find(imageId);
+                if (it != m_sources.end())
+                {
+                    sha = it->second.sha256;
+                    src = it->second;
+                }
+            }
+            if (sha.empty())
+            {
+                error = "unknown image";
+            }
+            else if (src.isVideo)
+            {
+                const std::string tp = thumb ? thumbPath(sha, maxSide) : std::string();
+                if (thumb)
+                {
+                    if (auto cached = readFile(tp))
+                    {
+                        bmp = decodeImage(*cached);
+                    }
+                }
+                if (!bmp.valid())
+                {
+                    std::string source;
+                    if (!src.stagedPath.empty() && fileExists(src.stagedPath))
+                    {
+                        source = src.stagedPath;
+                    }
+                    else if (fileExists(fullPath(sha)))
+                    {
+                        source = fullPath(sha);
+                    }
+                    if (source.empty())
+                    {
+                        error = "video original is not available locally yet";
+                    }
+                    else if (!videoFrameAt(source, 0.1, maxSide, bmp, &error) && !videoFrameAt(source, 0.0, maxSide, bmp, &error))
+                    {
+                        error = error.empty() ? "cannot decode video frame" : error;
+                    }
+                    else if (bmp.valid() && thumb)
+                    {
+                        writeFileAtomic(tp, encodeJpeg(bmp, 85));
+                    }
+                }
+            }
+            else if (thumb)
+            {
+                const std::string tp = thumbPath(sha, maxSide);
+                if (auto cached = readFile(tp))
+                {
+                    bmp = decodeImage(*cached);
+                }
+                if (!bmp.valid())
+                {
+                    const Bytes bytes = obtainBytes(imageId, &error);
+                    if (!bytes.empty())
+                    {
+                        bmp = decodeImage(bytes, maxSide);
+                        if (bmp.valid())
+                        {
+                            writeFileAtomic(tp, encodeJpeg(bmp, 85));
+                        }
+                        else
+                        {
+                            error = "cannot decode";
+                        }
+                    }
+                }
+            }
+            else
+            {
+                const Bytes bytes = obtainBytes(imageId, &error);
+                if (!bytes.empty())
+                {
+                    bmp = decodeImage(bytes, maxSide);
+                    if (!bmp.valid())
+                    {
+                        error = "cannot decode";
+                    }
+                }
+            }
+            MainQueue::post([alive, done, bmp = std::move(bmp), error]() mutable
+            {
+                if (*alive)
+                {
+                    done(std::move(bmp), error);
+                }
+            });
+        });
+    }
+
+    void ImageLoader::adoptFile(const std::string &sha256, const std::string &path)
+    {
+        const std::string dst = fullPath(sha256);
+        if (!fileExists(dst))
+        {
+            copyFile(path, dst);
+        }
+        m_pool.submit([this] { trim(); });
+    }
+
+    int64_t ImageLoader::usage() const
+    {
+        int64_t total = 0;
+        std::error_code ec;
+        for (const auto &e : fs::recursive_directory_iterator(m_dir, ec))
+        {
+            if (e.is_regular_file(ec))
+            {
+                total += int64_t(e.file_size(ec));
+            }
+        }
+        return total;
+    }
+
+    void ImageLoader::trim()
+    {
+        struct F
+        {
+            fs::path p;
+            int64_t size;
+            fs::file_time_type t;
+        };
+
+        std::vector<F> files;
+        int64_t total = 0;
+        std::error_code ec;
+        for (const auto &e : fs::directory_iterator(joinPath(m_dir, "full"), ec))
+        {
+            if (!e.is_regular_file(ec))
+            {
+                continue;
+            }
+            F f{e.path(), int64_t(e.file_size(ec)), e.last_write_time(ec)};
+            total += f.size;
+            files.push_back(f);
+        }
+        if (total <= m_limit)
+        {
+            return;
+        }
+        std::sort(files.begin(), files.end(), [](const F &a, const F &b) { return a.t < b.t; });
+        for (const F &f : files)
+        {
+            if (total <= m_limit * 9 / 10)
+            {
+                break;
+            }
+            total -= f.size;
+            fs::remove(f.p, ec);
+        }
+    }
+
+    void ImageLoader::clearCache()
+    {
+        std::error_code ec;
+        for (const char *sub : {"full", "thumbs"})
+        {
+            for (const auto &e : fs::directory_iterator(joinPath(m_dir, sub), ec))
+            {
+                fs::remove(e.path(), ec);
+            }
+        }
+    }
+}

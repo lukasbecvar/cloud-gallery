@@ -1,0 +1,165 @@
+# Cloud Gallery
+A photo and video gallery that uses **free image hosts** (Pixhost, Imgbox, ImageBam, Catbox) instead of its own storage.
+Every image is kept on at least **two** hosts, anonymously and without an account. Every video part is kept on **Catbox**
+once. The app keeps a local database of links, downloads media back when it needs it, and verifies image/video-part
+SHA-256 checksums. C++20 · custom UI on SDL3 · SQLite · libcurl + Mbed TLS. One static binary for Linux, Windows and Android.
+
+## Preview
+![preview](.github/assets/preview.png)
+
+## Build
+The host only needs Docker. Everything else is in the compiler image (`Dockerfile`).
+```sh
+./build.sh            # native Linux binary for this machine -> dist/cloud-gallery
+./start.sh            # runs it (builds it first if it is missing)
+./build.sh test       # unit tests
+./clean.sh            # removes build/ and dist/   (--image also removes the compiler images)
+```
+The first build creates a local Linux-only compiler image (a few minutes). Later builds take a few minutes.
+The Windows and Android tools (MinGW, Android SDK/NDK) are in separate `windows` and `android` images, which the GitHub release uses.
+By default the build limits CPU and memory so the machine stays usable: `JOBS=2 CPUS=1.5 MEM=4g`
+(`CPUS` is capped at the number of CPUs of the machine).
+On an idle machine: `JOBS=8 CPUS=8 MEM=8g ./build.sh`.
+Single packages can also be built locally: `./build.sh appimage | deb | rpm | windows | android | release`.
+
+## GitHub Actions
+- **CI** (`.github/workflows/ci.yml`): runs the unit tests and a native build on every push and pull request.
+- **Release** (`.github/workflows/release.yml`): when a GitHub release is published, separate jobs (linux, deb, rpm, windows, android) build and attach:
+  | file | for |
+  |---|---|
+  | `cloud-gallery-<ver>-linux-x86_64` | the plain Linux binary |
+  | `CloudGallery-<ver>-x86_64.AppImage` | any distribution |
+  | `cloud-gallery_<ver>_amd64.deb` | Debian / Ubuntu |
+  | `cloud-gallery-<ver>-1.x86_64.rpm` | Fedora / openSUSE / RHEL |
+  | `CloudGallery-<ver>-windows-x64.exe` | Windows (single file) |
+  | `CloudGallery-<ver>-android-arm64.apk` | Android 9+ |
+  | `SHA256SUMS` | checksums |
+  The version comes from the tag (`v1.2.0` → `1.2.0`). The Linux packages need glibc 2.35+ (Debian 12, Ubuntu 22.04, Fedora 36 and newer).
+  To let Android update the app in place, set the repository secrets `ANDROID_KEYSTORE_BASE64`,
+  `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Without them every release is signed with a one-off key.
+
+## Features
+- **Galleries:** create, rename, delete from the app (nothing is deleted on the hosts), cover image, sorting (custom order by dragging, by date, name, size or random), grid or list view, search. The **All images** view shows photos only; videos stay in their galleries and have play badges.
+- **Upload:** to every enabled host (at least 2). The queue is stored in the DB, so it survives a crash or closing the app (closing during an upload asks first). At most 2 parallel uploads per host, with growing back-off after errors.
+- **Privacy:** EXIF/GPS data is removed before uploading (lossless for JPEG).
+- **Large files:** the original stays wherever it fits. If a host refuses it and the image would be on fewer than 2 hosts, that host gets a minimally compressed copy. If the image is already on 2 other hosts, the host is marked *skipped* (not an error). Host limits are learned from HTTP 413.
+- **Loading:** disk LRU cache (100 MB – 10 GB), then the hosts by priority. Originals are preferred over compressed copies. The SHA-256 check also catches placeholder images that some hosts return. An unreachable CDN is skipped for 5 minutes.
+- **Refresh:** the refresh button or F5 reloads the library, retries images that failed to load and wakes the upload queue.
+- **Viewer:** browsing wraps around (←/→, arrow buttons, swipe), zoom with Ctrl + wheel or two fingers, panning, full screen (F), slideshow with adjustable speed, image dock (thumbnail strip, can be turned off in Settings), backup status panel (I).
+- **Sharing:** gallery links, direct links, BBCode, HTML.
+- **Library transfer:** export/import of `.cgallery` files, merging without duplicates. Photo links are optional with edit/delete
+  links; split-video exports include ordered `media_parts`, per-part SHA-256 and Catbox `part_hosts`, not original video
+  bytes. `.bambox` files are imported too, and a BamBox database is taken over on first start.
+- **Window:** custom title bar, dark and light theme, HiDPI, touch support (long press = menu).
+- **Command line:** `--data-dir DIR` (portable mode), `--new-gallery "Name" files…`, `--export/--import file`, `--size WxH`, `--screenshot file.png`, `CG_DEBUG=1`.
+
+## Data
+| | Linux | Windows | Android |
+|---|---|---|---|
+| database, settings, log | `~/.local/share/Cloud Gallery/` | `%APPDATA%\Cloud Gallery\` | app internal storage |
+| image cache | `…/cache/` | `…\cache\` | `…/cache/` |
+
+## Layout
+```
+Dockerfile, build.sh, start.sh, clean.sh    build (everything runs in Docker)
+.github/workflows/                          CI tests, release packages
+src/core     types, utilities (UTF-8, files, SHA-256), log, threads
+src/net      HTTP client (libcurl, cookies, multipart, embedded CA bundle), HTML (gumbo)
+src/hosts    Pixhost / Imgbox / ImageBam / Catbox + registry
+src/db       SQLite + migrations, export/import
+src/media    image and video decoding/encoding, EXIF, resizing, compression, FFmpeg player
+src/sync     upload queue, image loading and cache
+src/ui       custom UI toolkit: drawing, fonts, icons, widgets, scrolling, menus
+src/app      app state, screens, viewer, dialogs, main
+assets/      fonts, icons, CA bundle (embedded in the binary)
+packaging/   .desktop, Debian control, Fedora spec, Android manifest
+tests/       doctest + recorded host responses (fixtures)
+```
+
+## Adding a host
+1. Implement `cg::HostProvider` (`src/hosts/Providers.*`). Calls are blocking and run on worker threads, so they must be thread-safe. Write parsing as static functions with tests on fixtures. Report format changes with `HostError::formatChanged` and size limits with `HostError::Kind::TooLarge`. Never log secrets and never change the image bytes (the SHA-256 check would fail).
+2. Register it in `ProviderRegistry`.
+3. Document it in the [Hosts](#hosts) section below (upload flow, limits, risks).
+
+## Hosts
+All hosts are used anonymously, with no account. The app stores the links (page, direct, thumbnail, edit/delete) in its database. It never changes the image bytes, because loading checks the SHA-256.
+| | Pixhost | Imgbox | ImageBam | Catbox |
+|---|---|---|---|---|
+| access | official API v2 | web upload flow (no API) | web upload flow (no API) | simple POST API, anonymous |
+| size limit | 10 MB | 10 MiB | ~1 MB (nginx answers 413 above ~1 MiB, measured 2026-12-07) | ~200 MB (the app uses 190 MB per file/part) |
+| formats | jpg, png, gif, webp | jpg, png, gif | jpg, png, gif | jpg, png, gif, webp, mp4, mov, webm, mkv |
+| galleries on the host | no (local only) | yes | yes | no (local only) |
+| parallel uploads | 2 | 2 | 1 per gallery | 1 (Catbox is sensitive to bursts) |
+| adult content flag | `content_type=1` | `content_type=2` | `nsfw` session | not needed (adult content is allowed) |
+
+### Pixhost
+- `POST https://api.pixhost.to/images` (multipart `img`, `content_type`, `max_th_size=350`, `include_manage_url=1`) returns JSON with the page URL, the thumbnail and `manage_url` (the delete link).
+- The direct image link comes from the show page (`GET` page URL).
+- Pixhost galleries accept uploads for only ~24 h and stay private until they are finalized. Images are therefore uploaded on their own, and the gallery exists only in the local DB.
+- Never send `optimize_for_web`: it re-encodes the image and the SHA-256 check would fail.
+
+### Imgbox
+- `GET /` gives the `csrf-token` meta tag (cached per session and fetched again after an error).
+- `POST /ajax/token/generate` (`gallery`, `gallery_title`, `comments_enabled=0`) returns `token_id`/`token_secret` and, for a gallery, `gallery_id`/`gallery_secret`. Gallery link: `/g/<gallery_id>`. Edit link: `/upload/edit/<token_id>/<token_secret>`.
+- `POST /upload/process` (multipart with the tokens, `content_type` and the file) returns JSON with the page link and the thumbnail. The direct link comes from the image page.
+
+### ImageBam
+- `GET /` gives the `csrf-token`. The cookies `sfw_inter=1` and `nsfw_inter=1` skip the interstitial page.
+- `POST /upload/session` (with `gallery`/`gallery_title` for a gallery) returns `data` (upload token) and `session`. HTTP 419 means the CSRF token expired: it is fetched again.
+- `POST /upload` (`_token`, `data`, `files[0]`) only answers `success`. The result is read from `GET /upload/complete?session=…`, whose media list is newest first. The newest entry must have the uploaded file name. This is why uploads into one gallery run one at a time.
+- The direct link comes from the `/view` page. The gallery link (`#gallery-name`) is found on the complete page and refreshed later if it is missing.
+
+### Catbox
+- `POST https://catbox.moe/user/api.php` with the multipart fields `reqtype=fileupload` and `fileToUpload`. Without a `userhash` the upload is anonymous.
+- The response is plain text: the `https://files.catbox.moe/…` URL on success, an error message otherwise. The app accepts only a URL as success and treats everything else as an error.
+- The limit is about 200 MB per file (from third-party sources, not confirmed). The app uses 190 MB, which is also the part size for large videos. HTTP 413 lowers the learned limit like on the other hosts.
+- There are no galleries, no thumbnail URL and no delete link; galleries stay local. The direct link is the only link. Catbox is used for every video (one copy for now) and can be enabled for photos in Settings (off by default). Photos keep their minimum of 2 copies on the enabled hosts.
+- Catbox sometimes answers an upload with HTTP 200 and an empty body instead of a link (a known Catbox server problem, usually under load). The app treats this as temporary, retries with back-off and uploads only one file at a time. The file may have been stored without a link; retrying can leave an orphan on Catbox.
+- File bytes are stored unchanged, so the SHA-256 check works. Video and adult content are allowed. Blocked file types are `.exe`, `.scr`, `.cpl`, `.doc*` and `.jar`.
+- Rules and risks: no commercial use and no full TV/anime episodes. Anonymous files that are not accessed for 2 years are deleted automatically. There is no way to delete a file early, and a lost link cannot be recovered.
+
+### Risks
+- Imgbox and ImageBam have no public API. A change in their HTML or JSON is reported as `formatChanged`. The fixtures in `tests/` show which parser broke.
+- Hosts can delete images or go offline. This is why every image is kept on at least 2 hosts and the original stays in the local cache.
+- Some hosts return a placeholder image instead of an error. The SHA-256 check rejects it and the next host is tried.
+- HTTP 429 is handled as rate limiting, with growing back-off.
+- Catbox deletes anonymous files after 2 years without access and has no galleries, thumbnails or delete links. Its rules forbid commercial use and full TV/anime episodes.
+
+## Videos
+Video files can be added alongside images. FFmpeg probes supported videos, creates a first-frame thumbnail, and drives
+in-app playback with **play/pause, seeking, volume, full screen, info, per-part links and save-original**. Photos keep
+their existing two-host minimum; videos do not require the optional Catbox photo setting.
+The original video is copied to local staging. Its raw byte stream is split into ordered ~190 MiB `.part` chunks. Each
+part has its own SHA-256 checksum and receives **one Catbox copy**, retrying transient failures per part. A local or
+remote original is reconstructed in part order and every part is checked again before playback or saving. Concatenating
+the retrieved `.part` chunks in `part_index` order also restores the original video byte-for-byte. Remote restoration runs off the UI thread and shows current part `N/M`, percentage,
+downloaded/total bytes and a progress bar. On startup, every complete remote-only video can restore in the background;
+remote-only thumbnails can also request restoration. Restoration keeps running when you switch to another image; returning
+rejoins it without restarting, and matching pending requests share the same download. **Closing or leaving a video does
+not cancel it**; the current `.part`, remaining parts, verification and result delivery continue in the background. Cached
+or staged videos are untouched. Explicit **Retry**, removing the video or shutting down the app cancels in-flight work;
+temporary files are cleaned up.
+Catbox applies its rules to every part: anonymous files are deleted after **2 years without access**, there is no early
+delete or recovery, and Catbox **forbids commercial use and full TV/anime episodes**. Keep backups. See *Catbox* above
+for blocked file types and service restrictions; app-generated video thumbnails stay local.
+
+## Third-party components
+Cloud Gallery is a single static binary; these components are compiled into it.
+| Component | Version | License | Where |
+|---|---|---|---|
+| SDL | 3.4.22 | zlib | window, input, rendering, file dialogs, Android glue (compiler image) |
+| libcurl | 8.23.0 | curl (MIT-style) | HTTP (compiler image) |
+| Mbed TLS | 3.6.8 | Apache-2.0 | TLS, SHA-256 (compiler image) |
+| SQLite | 3.55.0 | public domain | database (compiler image) |
+| FFmpeg | 8.1.4 | LGPL-2.1-or-later | video demuxing, decoding, scaling and audio conversion (compiler image) |
+| dav1d | 1.5.5 | BSD-2-Clause | AV1 video decoding (compiler image) |
+| gumbo-parser | 0.13.0 | Apache-2.0 | HTML parsing (`third_party/gumbo`) |
+| stb_image, stb_image_write, stb_truetype, stb_rect_pack | latest | public domain / MIT | images, fonts (`third_party/stb`) |
+| NanoSVG | latest | zlib | icons (`third_party/nanosvg`) |
+| nlohmann/json | 3.12.0 | MIT | JSON (`third_party/nlohmann`) |
+| doctest | 2.5.3 | MIT | unit tests only (`third_party/doctest`) |
+| Inter | 4.1 | SIL Open Font License 1.1 (`assets/fonts/OFL.txt`) | UI font |
+| Mozilla CA certificate bundle (via curl.se) | 2026 | MPL-2.0 | trusted root certificates (`assets/cacert.pem`) |
+
+## License
+Cloud Gallery is released under the [MIT License](LICENSE). The bundled third-party components keep their own licenses (see above).

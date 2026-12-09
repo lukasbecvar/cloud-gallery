@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+
+<!-- CSRF Token -->
+<meta name="csrf-token" content="FIXTURE_CSRF">
+
+<title>    ImageBam
+</title>
+<meta name='description' content='Image Hosting, Image Upload, Picture Hosting'>
+
+<meta name='keywords' content='hosting, webhosting, dedicated servers, image hosting'>
+<link rel="shortcut icon" href="https://imagebam.com/favicon.ico" type="image/x-icon">
+<!-- <script src="https://adsmediabox.com/ads.js?z=233&ad_height=300&adstrade=654871&t=bT1zdXY1JnI9"></script> -->
+
+<!-- Styles -->
+<link href="https://imagebam.com/css/app.css?v=7" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.11.2/css/all.min.css"/>
+<meta name="exoclick-site-verification" content="5ae52cd7c95b6a2da56a8ba2d8227784">
+            <!-- Google tag (gtag.js) -->
+            <script async src="https://www.googletagmanager.com/gtag/js?id=G-HP8JD2WVP5"></script>
+            <script>
+                window.dataLayer = window.dataLayer || [];
+                function gtag(){dataLayer.push(arguments);}
+                gtag('js', new Date());
+
+                gtag('config', 'G-HP8JD2WVP5');
+            </script>
+        <!--
+        <script type="text/javascript">
+
+            var _gaq = _gaq || [];
+            _gaq.push(
+                ['_setAccount', 'UA-2424497-2'],
+                ['_trackPageview']
+            );
+
+            (function () {
+                var ga = document.createElement('script');
+                ga.type = 'text/javascript';
+                ga.async = true;
+                ga.src = ('https:' == document.location.protocol ? 'https://ssl' : 'http://www') + '.google-analytics.com/ga.js';
+                var s = document.getElementsByTagName('script')[0];
+                s.parentNode.insertBefore(ga, s);
+            })();
+
+        </script>-->
+        <script src="https://imagebam.com/vendor/jquery/jquery.min.js"></script>
+    <script src="https://imagebam.com/js/bootstrap.min.js"></script>
+    <script>
+        $.ajaxSetup({
+            headers: {
+                'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
+            }
+        });
+    </script>
+</head>
+<body class="theme--light">
+
+
+    <div id="app">
+        <nav class="navbar navbar-expand-md awn-ignore fixed-top">
+    <div class="container-fluid justify-content-lg-center justify-content-end">
+        <a class="navbar-brand" href="https://imagebam.com">
+            <img src="/images/imagebam_light.png"
+                 data-theme-dark="/images/imagebam_dark.png" data-theme-light="/images/imagebam_light.png" height="40"/>
+        </a>
+
+        
+
+
+        <div class="collapse navbar-collapse flex-grow-0" id="main-menu">
+            <ul class="navbar-nav m-auto">
+                <li class="nav-item">
+                    <a class="nav-link" href="https://imagebam.com">Image Upload</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link" href="https://sendvid.com/?src=ib_nav"
+                       target="_blank">Video Upload</a>
+                </li>
+                                
+                                    <li class="nav-item">
+                        <a class="nav-link" href="https://imagebam.com/auth/login">Log in</a>
+                    </li>
+                    <li class="nav-item">
+                        <a class="nav-link" href="https://imagebam.com/auth/register">Sign up</a>
+                    </li>
+                    <li class="nav-item theme-dropdown-selector text-center mb-4">
+                        <label class="theme-selector position-relative" for="theme-selector-logged-in">
+                            <span class="title">Theme</span>
+                            <input type="checkbox"  id="theme-selector-logged-in">
+                            <span class="slider">
+                                <img src="/images/icons/moon.svg" class="icon moon">
+                                <img src="/images/icons/sun.svg" class="icon sun">
+                            </span>
+                        </label>
+                    </li>
+                
+            </ul>
+        </div>
+
+        <label class="theme-selector position-relative d-lg-block" for="theme-selector" style="display: none;">
+            <input type="checkbox"  id="theme-selector">
+            <span class="slider">
+                <img src="/images/icons/moon.svg" class="icon moon">
+                <img src="/images/icons/sun.svg" class="icon sun">
+            </span>
+        </label>
+
+        <button class="navbar-toggler" type="button" aria-label="Toggle navigation">
+            <span class="navbar-icon">
+                <span></span>
+                <span></span>
+                <span></span>
+                <span></span>
+            </span>
+        </button>
+    </div>
+</nav>
+        <main class="py-5">
+                    <script>
+        if(typeof(gtag) !== 'undefined'){
+            gtag('event','view',{
+                'content_type':'sfw'
+            })
+        }
+    </script>
+    <div class="text-center mt-n4 mb-3">
+                                    <!-- ads desktop top -->
+<div style="text-align:center; margin-top:0px;">
+    <div style="display: inline-block;width:300px;height:250px">
+
+        <div data-cl-spot="2086888"></div>
+        </div>
+
+    <div style="display: inline-block;width:300px;height:250px">
+        <div data-cl-spot="2086890"></div>
+    </div>
+    <div style="display: inline-block;width:300px;height:250px">
+
+        <div data-cl-spot="2086892"></div>
+      </div>
+</div>
+                        </div><!--banner_top-->
+
+    <div class="container ">
+                    <div class="main-content py-3">
+                <header class="p-0">
+                    <div class="header-top pb-3 mb-3">
+                        <h1 class="content-name">
+                            <span class="name text-ellipsis">test1.png</span>
+                            <span class="count text-uppercase">
+                                png
+                                                                    &bull; 7.67 KB
+                                                            </span>
+                        </h1>
+                        <div class="view-switches view-page">
+                            <a id="view-page-dropdown" href="javascript:void(0);" class="active" role="button"
+                               data-toggle="dropdown" aria-haspopup="true" aria-expanded="false">
+                                <i class="fa fa-ellipsis-v"></i>
+                            </a>
+                            <div class="dropdown-menu dropdown-menu-right" aria-labelledby="view-page-dropdown">
+                                <a class="dropdown-item text-capitalize" href="https://images5.imagebam.com/da/7c/1f/ME1EJAEP_o.png" target="_blank">
+                                    Download image
+                                </a>
+                                <a class="dropdown-item text-capitalize" href="#" data-toggle="modal" data-target="#modal-share-image">
+                                    Share image
+                                </a>
+                                                            </div>
+                        </div>
+                    </div>
+                </header>
+
+                <div class="view-image">
+                                                                        <div style="text-align: center;margin: 5px 0;">
+    <style>
+        #sp_11800767_node > video {
+            max-height: 240px;
+        }
+    </style>
+    <div id="sp_11800767_node" style="max-width:426px;max-height:240px;display:none;margin:0 auto;">&nbsp;</div>
+    <script charset="utf-8">
+        if (typeof NextGenVibesCtrl == "undefined") {
+            var NextGenVibesCtrlRecs = [];
+            var NextGenVibesCtrl = {
+                add: function (ag) {
+                    NextGenVibesCtrlRecs.push(ag)
+                }
+            };
+            var js = document.createElement('script');
+            js.setAttribute("src", "//display.digitalclickstime.com/loadeactrl.go?pid=48838&spaceid=11800767&ctrlid=16591");
+            document.head.appendChild(js);
+        }
+
+        NextGenVibesCtrl.add({
+            "plugin": "inpage_video",
+            "sid": 11800767,
+            "display": "sp_11800767_node",
+            "skip_btn": true,
+            "auto_hide": false,
+            "controls": false,
+            "muted": true,
+            "autoplay": true,
+            "loop": true,
+            "advertise":""
+        });
+    </script>
+</div>
+                                                                <a href="http://imagebam.com/view/ME1EJAEP?full=1" title="test1.png"
+                       target="_blank" data-toggle="full">
+                        <img src="/images/loader_light.gif"
+                             data-theme-dark="/images/loader_dark.gif" data-theme-light="/images/loader_light.gif"   class="image-loader"/>
+                        <img src="https://images5.imagebam.com/da/7c/1f/ME1EJAEP_o.png" alt="test1.png" class="main-image position-fixed invisible"
+                             style="max-width: 100%"/>
+                    </a>
+                </div>
+                                    <div class="view-navigation mt-0 py-3">
+                                                                            <a class="text-decoration-none" href="https://imagebam.com/view/GAIRWJ">
+                                <i class="fas fa-reply"></i><span>Back to gallery</span>
+                            </a>
+                                                                            <a class="text-decoration-none" title="Next: test2.png"
+                               href="https://imagebam.com/view/ME1EJAEQ">
+                                <i class="fas fa-chevron-right fa-fw"></i>
+                            </a>
+                                            </div>
+                                <div class="view-navigation mt-0 pt-3 pb-0">
+                    <a class="text-decoration-none" href="https://sendvid.com/?src=ib_nav" target="_blank">
+                        <i class="fas fa-video"></i><span>Upload video</span>
+                    </a>
+                    <a class="text-decoration-none" href="https://imagebam.com" target="_blank">
+                        <i class="fas fa-image"></i><span>Upload image</span>
+                    </a>
+                                    </div>
+            </div>
+            </div>
+
+    <div class="text-center">
+                                                        <!-- ads desktop footer -->
+<div style="text-align:center; margin-top:0px;">
+    <div style="display: inline-block;width:300px;height:250px">
+
+        <div data-cl-spot="2086888"></div>
+     </div>
+
+    <div style="display: inline-block;width:300px;height:250px">
+        <div data-cl-spot="2086890"></div>
+    </div>
+    <div style="display: inline-block;width:300px;height:250px">
+        <div data-cl-spot="2086892"></div>
+     </div>
+</div>
+
+<script data-cfasync="false">
+    (function ($) {
+        var isChrome = function () {
+            var isChromium = window.chrome;
+            var winNav = window.navigator;
+            var vendorName = winNav.vendor;
+            var isOpera = typeof window.opr !== "undefined";
+            var isIEedge = winNav.userAgent.indexOf("Edg") > -1;
+            var isIOSChrome = winNav.userAgent.match("CriOS");
+            if (isIOSChrome || (
+                isChromium !== null &&
+                typeof isChromium !== "undefined" &&
+                vendorName === "Google Inc." &&
+                isOpera === false &&
+                isIEedge === false
+            )) {
+                return true;
+            } else {
+                return false;
+            }
+        }
+        if (false) {//isChrome() && typeof __ads !== 'undefined'
+            //post
+            var __position = ["left", "right", "center"], __rotator = !1;
+            __position = __position[Math.floor(3 * Math.random())], function (e) {
+                function t(e) {
+                    e && e.data && "creativeInited" === e.data.type && (p = !0)
+                }
+                var text = "Continue to Imagebam.com..."
+                var n, i = [],
+                    o = "https://display.digitalclickstime.com/fpa.go?spaceid=11799973",
+                    a = e('<div style="display:none;position:fixed;top:0;left:0;z-index:9999999;width:100%;height:100%;background:white;"><div style="text-align: ' + __position + ';font-size: 20px;background:white;padding: 10px 5px;font-weight: bold;"><a data-target-url="" style="color: #000000;padding: 15px 0px;font-size: 15px;text-decoration:none!important;position: relative;top: -3px;" title="Continue to Imagebam.com..." data-close="post-next" href="javascript:void(0);">Please wait, your image is loading...</a> <a data-target-url="" href="javascript:void(0);" style="color:black;border: 1px solid #ccc;padding: 3px 8px;text-decoration:none!important;line-height: 1px;background: #171717;display:none;" title="Continue to Imagebam.com..." >×</a></div><iframe src="' + o + '" style="width:100%;border:0;height:100%" frameBorder="0" scrolling="no"></iframe></div>'),
+                    r = {
+                        epoch: function () {
+                            return Math.round((new Date).getTime() / 1e3)
+                        }, setCookie: function (e, t, n) {
+                            n = 6;
+                            var i = "";
+                            if (n) {
+                                var o = new Date;
+                                o.setTime(o.getTime() + 60 * n * 60 * 1e3), i = "; expires=" + o.toUTCString()
+                            }
+                            document.cookie = e + "=" + t + i + "; path=/"
+                        }, getCookie: function (e) {
+                            for (var t = e + "=", n = document.cookie.split(";"), i = 0; i < n.length; i++) {
+                                for (var o = n[i]; " " == o.charAt(0);) o = o.substring(1, o.length);
+                                if (0 == o.indexOf(t)) return o.substring(t.length, o.length)
+                            }
+                            return null
+                        }, display: function (t, n) {
+                            setTimeout(function () {
+                                a.find('[data-close]').text(text);
+                                a.find("[data-target-url]").attr("href", t)
+                            }, 4000);
+                            e(".container").remove(), r.setCookie("_pre_js", n ? "1" : r.epoch() + "", 12), a.show()
+                        }
+                    }, d = a, s = r.getCookie("_pre_js"), l = !1;
+                s && ((c = parseInt(s)) > 1 && r.epoch() - c > 360 && (l = !0));
+                s && !l || e("body a").click(function () {
+                    if (s = r.getCookie("_pre_js"), l = !1, s) {
+                        var t = parseInt(s);
+                        t > 1 && r.epoch() - t > 360 && (l = !0)
+                    }
+                    e("body").append(d);
+                    var n = e(this);
+                    if (!n.parents(".awn-ignore").length) {
+                        var o = n.attr("href"), a = n.attr("target");
+                        a && "_blank" === a.toLowerCase() && n.removeAttr("target");
+                        var p = -1 !== o.indexOf(window.location.protocol + "//" + window.location.hostname) || 0 === o.indexOf("/");
+                        return !(p && !n[0].hasAttribute("data-target-url") && (e(i).each(function () {
+                            0 < n.parents(this).length && (p = !1)
+                        }), p && (r.display(o, l), t = !0), 1))
+                    }
+                });
+                var p = !1, c = !1;
+                window.addEventListener("message", t), requestAnimationFrame(function e() {
+                    var n;
+                    p && c ? ((n = a.get(0).querySelector("iframe")).contentWindow.postMessage({
+                        id: n.name,
+                        type: "creativeShown"
+                    }, "*"), window.removeEventListener("message", t)) : requestAnimationFrame(e)
+                })
+            }(jQuery);
+        } else {
+            (function ($) {
+                var config = {
+                    url: 'https://adv.clickadu.net/2086871/',
+                    ttl: 6,
+                    ignoreSelector: '.awn-ignore',
+                    selector: 'a',
+                    cookieName: '__bamrxm1_p',
+                    abp: {
+                        enabled: (typeof __ads === 'undefined'),
+                        url: 'https://adv.clickadu.net/2086871/',
+                        ttl: 6,
+                        cookieName: '__trxbam_m1_abp',
+                    },
+                };
+                var utils = {
+                    setCookie: function (name, value, hours) {
+                        var expires = '';
+                        if (hours) {
+                            var date = new Date();
+                            date.setTime(date.getTime() + (hours * 60 * 60 * 1000));
+                            expires = '; expires=' + date.toUTCString();
+                        }
+                        document.cookie = name + '=' + value + expires + '; path=/';
+                    },
+                    trackEvent: function (category, action, label, value) {
+                        if (typeof (_gaq) !== 'undefined') {
+                            _gaq.push(['_trackEvent', category, action, label, value]);
+                        } else if (typeof (ga) !== 'undefined') {
+                            ga('send', 'event', category, action, label, value);
+                        }else if(typeof(gtag) !== 'undefined'){
+                            gtag('event','pop',{
+                                'category':category,
+                                'action':action,
+                                'label':label,
+                                'value':value
+                            })
+                        }
+                    },
+                    getCookie: function (name) {
+                        var nameEQ = name + '=';
+                        var ca = document.cookie.split(';');
+                        for (var i = 0; i < ca.length; i++) {
+                            var c = ca[i];
+                            while (c.charAt(0) == ' ') c = c.substring(1, c.length);
+                            if (c.indexOf(nameEQ) == 0) return c.substring(nameEQ.length, c.length);
+                        }
+                        return null;
+                    },
+                };
+
+                if (!utils.getCookie(config.cookieName) && !utils.getCookie(config.abp.cookieName)) {
+                    $(config.selector).click(function () {
+                        var shouldPop = !utils.getCookie(config.cookieName) && !utils.getCookie(config.abp.cookieName);
+                        if (config.ignoreSelector && $(this).parents(config.ignoreSelector).length > 0) {
+                            shouldPop = false;
+                        }
+                        if (shouldPop) {
+                            if (config.abp && config.abp.enabled) {
+                                var c = $(this).attr('href');
+                                if (c.indexOf('http') !== -1 || c.indexOf('/') !== -1 || c.indexOf('.php') !== -1) {
+                                    utils.setCookie(config.abp.cookieName, '1', config.abp.ttl);
+                                    $(this).attr('href', config.abp.url);
+                                    window.open(c, 's' + Math.floor(Math.random() * 5000), "");
+                                    utils.trackEvent('pop', 'pop', 'abp', 'true');
+                                }
+                            } else {
+                                utils.setCookie(config.cookieName, '1', config.ttl);
+                                window.open(config.url, '_blank', 'width=1280,height=720,top=0,toolbar=no,status=no,menubar=no,location=yes,left=0');
+                                window.focus();
+                                utils.trackEvent('pop', 'pop', 'normal', 'true');
+                            }
+                        }
+                        return true;
+                    });
+                }
+
+            })(jQuery);
+
+        }
+    })(jQuery);
+</script>
+
+<script data-cfasync="false">!function(){"use strict";for(var t="cmeccZYhfZb^W^[_`PURNLXWMYIQXJKEDNK>EI?M!K;B@@B3553A0>4:=))%$7*4&-.4\"d/~&*{&!tuvT~{nuy~}t|xqeonjnrr^j^_s^^fddhbeQVhSSNYMMKRHPREJDBJ?=D><D@@F>825=/00,00,>/&:.1(! 2\"*{z{{{&}{{ww' ~yxmlksrqlj{kcbsgot`cqp]^m\\g[]ZYdg_ZQQ[[[JMSELFCSDRJ>NBGEdcru'&tq,TTiXW1Uffffffffffffffffffffffffffllllllllllllllllllllllllll!!!!!!!!!!$kNH ~h;@@jWkgrfd4`]Yq_4?<\\Y+?/<<&%(0$$%&111.$( $&xu e& \"otqs~}xz@@43@@*]d*'%n$9%mk\\\",YS]cTRN`LvDE('37)a".replace(/((\x40){2})/g,"$2").split("").map(((t,n)=>{const r=t.charCodeAt(0)-32;return r>=0&&r<95?String.fromCharCode(32+(r+n)%95):t})).join(""),n=[0,7,14,20,26,32,38,44,50,56,60,61,62,72,85,88,91,94,102,105,110,113,120,122,128,134,140,153,157,159,160,166,171,172,174,176,178,181,184,188,192,197,203,210,218,224,232,234,235,240,242,246,247,247,248,310,311,312,315,331,336,337,344,351,357,369,377,387,388,393,398,403,404,405,411],r=0;r<n.length-1;r++)n[r]=t.substring(n[r],n[r+1]);var s=[n[0],n[1],n[2],n[3],n[4],n[5],n[6],n[7],n[8]];s.push(s[0]+n[9]);var o=window,e=o.Math,c=o.Error,i=o.RegExp,l=o.document,u=o.Uint8Array,f=o.Date.now,h=e.floor,a=e.random,d=o.JSON.stringify,v=o.String.fromCharCode;r=[s[5],n[10]+s[6],n[11]+s[6],n[12],n[13],n[14],n[15],n[16],n[17]];const w=n[18]+s[7],p={2:w+n[19],15:w+n[19],9:w+s[3],16:w+s[3],10:w+s[2],17:w+s[2],19:w+n[20],20:w+n[20],21:w+n[20]},g=n[21]+s[7],x={2:s[1],15:s[1],9:s[3],16:s[3],10:s[2],17:s[2],5:n[22],7:n[22],19:n[20],20:n[20],21:n[20]},E={15:n[23],16:n[24],17:n[25],19:s[4],20:s[4],21:s[4]},y=n[26],$=y+n[27],m=y+s[5],Y=n[28]+s[0]+n[29],q=n[30],B=q+n[31],D=q+(s[0]+n[32]),N=q+s[9],S=q+(s[9]+n[33]),k=[n[34],n[35],n[36],n[37],n[38],n[39],n[40],n[41],n[42],n[43]];const J=t=>{const[s]=t.split(n[46]);let[o,e,l]=((t,n)=>{let[r,s,...o]=t.split(n);return s=[s,...o].join(n),[r,s,!!o.length]})(t,n[47]);var u;l&&function(t,r){try{return n[44],t()}catch(t){if(r)return r(t)}}((()=>{throw new c(n[48])}),typeof handleException===n[45]?t=>{null===handleException||void 0===handleException||handleException(t)}:u);const f=new i(n[49]+s+n[50],n[51]),[h,...a]=o.replace(f,n[52]).split(n[53]);return{protocol:s,origin:o,[r[0]]:h,path:a.join(n[53]),search:e}},M=36e5,R=n[54],j=[[97,122],[65,90],[48,57]],K=(t,n)=>h(a()*(n-t+1))+t;function Q(t){let r=n[52];for(let n=0;n<t;n++)r+=R.charAt(h(a()*R.length));return r}const T=()=>{const t=k[K(0,k.length-1)],r=K(0,1)?K(1,999999):(t=>{let r=n[52];for(let n=0;n<t;n++)r+=v(K(97,122));return r})(K(2,6));return t+n[55]+r},W=(t,r)=>(null==t?void 0:t.length)?t.split(n[56]).map((t=>{const s=t.indexOf(n[55])+1,o=t.slice(0,s),e=t.slice(s);return o+r(e)})).join(n[56]):n[52],Z=(t,r)=>{const{search:s,origin:e}=J(t),c=s?s.split(n[56]):[],[i,l]=((t,n)=>{const r=[],s=[];return t.forEach((t=>{t.indexOf(n)>-1?s.push(t):r.push(t)})),[r,s]})(c,y);if(!i.length)return t;const u=((t,n)=>{const r=[],s=K(t,n);for(let t=0;t<s;t++)r.push(T());return r})(...c.length>4?[0,2]:[5,9]),f=n[57]+r;i.find((t=>t===f))||i.push(f);const d=(t=>{const n=[...t];let r=n.length;for(;0!==r;){const t=h(a()*r);r--,[n[r],n[t]]=[n[t],n[r]]}return n})([...i,...u]);let w=((t,r)=>{const s=(t=>{let n=t%71387;return()=>n=(23251*n+12345)%71387})((t=>t.split(n[52]).reduce(((t,n)=>31*t+n.charCodeAt(0)&33554431),19))(t)),e=(c=r,W(c,o.decodeURIComponent)).split(n[52]).map((t=>((t,n)=>{const r=t.charCodeAt(0);for(const t of j){const[s,o]=t;if(r>=s&&r<=o){const t=o-s+1,e=s+(r-s+n())%t;return v(e)}}return t})(t,s))).join(n[52]);var c;return t+n[56]+(t=>W(t,o.encodeURIComponent))(e)})(Q(K(2,6))+n[55]+Q(K(2,6)),d.join(n[56]));return l.length>0&&(w+=n[56]+l.join(n[56])),e+n[47]+w};function _(t,r){const s=function(t){const r=new i(m+n[58]).exec(t.location.href);return r&&r[1]?r[1]:null}(t);return s?r.replace(n[59],n[60]+s+n[53]):r}const b=n[62];function z(){if(((t,s=o)=>{const[e]=((t,s)=>{let o;try{if(o=s[t],!o)return[!1,o];const e=n[28]+t+n[61];return o[r[1]](e,e),o[r[2]](e)!==e?[!1,o]:(o[r[3]](e),[!0])}catch(t){return[!1,o,t]}})(t,s);return e})(n[64]))try{const t=o.localStorage[r[2]](b);return[t?o.JSON.parse(t):null,!1]}catch(t){return[null,!0]}return[null,!0]}function L(t,r,s){let o=(/https?:\/\//.test(t)?n[52]:n[65])+t;return r&&(o+=n[53]+r),s&&(o+=n[47]+s),o}const X=(()=>{var t;const[s,e]=z();if(!e){const e=null!==(t=function(t){if(!t)return null;const r={};return o.Object.keys(t).forEach((s=>{const e=t[s];(function(t){const r=null==t?void 0:t[0],s=null==t?void 0:t[1];return typeof r===n[63]&&o.isFinite(+s)&&s>f()})(e)&&(r[s]=e)})),r}(s))&&void 0!==t?t:{};o.localStorage[r[1]](b,d(e))}return{get:t=>{const[n]=z();return null==n?void 0:n[t]},set:(t,n,s)=>{const c=[n,f()+1e3*s],[i]=z(),l=null!=i?i:{};l[t]=c,e||o.localStorage[r[1]](b,d(l))}}})(),F=(H=X,(t,n)=>{const{[r[0]]:s,path:o,search:e}=J(t),c=H.get(s);if(c)return[L(c[0],o,e),!1];if((null==n?void 0:n[r[4]])&&(null==n?void 0:n[r[5]])){const{[r[0]]:t}=J(null==n?void 0:n[r[4]]);return t!==s&&H.set(s,n[r[4]],n[r[5]]),[L(n[r[4]],o,e),!0]}return[t,!1]});var H;const I=t=>K(t-M,t+M),P=t=>{const r=new i($+n[66]).exec(t.location.href),s=r&&r[1]&&+r[1];return s&&!o.isNaN(s)?(null==r?void 0:r[2])?I(s):s:I(f())},U=[1,3,6,5,8,9,10,11,12,13,14,18,22];class V{constructor(t,n,s,e){this.t=t,this.o=n,this.i=s,this.l=e,this.u=t=>this.h.then((n=>n[r[6]](this.v(t)))),this.p=t=>u.from(o.atob(t),(t=>t.charCodeAt(0))),this.$=t=>0!=+t,this.m=l.currentScript,this.h=this.Y()}q(){o[this.B()]={};const t=U.map((t=>this.u(t).then((n=>{const r=n?_(o,n):void 0;return o[this.B()][t]=r,r}))));return o.Promise[r[7]](t).then((t=>(o[this.D()]=t,!0)))}v(t){var r,s;const e=o.navigator?o.navigator.userAgent:n[52],c=o.location.hostname||n[52],i=o.innerHeight,u=o.innerWidth,f=o.sessionStorage?1:0,h=null!==(s=null===(r=l.cookie)||void 0===r?void 0:r.length)&&void 0!==s?s:0,a=this.N();return[i,u,f,P(o),0,t,c.slice(0,100),h,a,e.slice(0,15),this.l].join(n[67])}N(){const t=(new o.Date).getTimezoneOffset();return!t||t>720||t<-720?0:720+t}Y(){const t=o.WebAssembly&&o.WebAssembly.instantiate;return t?t(this.p(this.t),{}).then((({[r[8]]:{exports:t}})=>{const s=t.memory,e=t[r[6]],c=new o.TextEncoder,i=new o.TextDecoder(n[68]);return{[r[6]]:t=>{const n=c.encode(t),r=new u(s.buffer,0,n.length);r.set(n);const o=r.byteOffset+n.length,l=e(r,n.length,o),f=new u(s.buffer,o,l);return i.decode(f)}}})):o.Promise.resolve(void 0)}S(){const t=l.createElement(s[8]);return o.Object.assign(t.dataset,{k:n[69]},this.m?this.m.dataset:{}),t.async=!0,t}}class A extends V{constructor(t,n,r,s){super(t,n,r,s),this.D=()=>B,this.B=()=>D,this.J=t=>_(o,t),o[Y]=this.q(),o[S]=Z}in(t){!this.$(t)||o[g+x[t]]||o[p[t]]||this.M(t)}M(t){this.u(t).then((r=>{o[N+x[t]]=this.o;const e=this.S(),i=E[t],[u]=F(this.J(r)),f=u;if(i){const r=n[70]+i,o=l.querySelector(s[8]+n[71]+r+n[72]);if(!o)throw new c(n[73]+t);const u=o.getAttribute(r).trim();o.removeAttribute(r),e.setAttribute(r,u)}e.src=f,l.head.appendChild(e)}))}}!function(){const t=new A("AGFzbQEAAAABJAZgAAF/YAR/f39/AX9gA39/fwF+YAN/f38Bf2ABfwBgAX8BfwMJCAABAgMABAUABAUBcAEBAQUGAQGAAoACBgkBfwFB0IjAAgsHZwcGbWVtb3J5AgADdXJsAAMZX19pbmRpcmVjdF9mdW5jdGlvbl90YWJsZQEAEF9fZXJybm9fbG9jYXRpb24ABwlzdGFja1NhdmUABAxzdGFja1Jlc3RvcmUABQpzdGFja0FsbG9jAAYK8wcIIQEBf0HACEHACCgCAEETbEGhHGpBh8LXL3AiADYCACAAC8ABAQV/EAAgASAAa0EBanAgAGoiBQRAIAJBAUchB0EAIQBBAyEBA0AgAUEDIABBA3AiCBshARAAIgRBFHBBkAhqLQAAIQICfyAGQQAgCBtFBEBBACAEIAFwDQEaIARBBnBBgAhqLQAAIQILQQELIQYCQCAHDQAQACIEIARBCm4iBEEKbGsNACAEQQpwQaQIai0AACECCyAAIANqIAJBtAgtAABrOgAAIAFBAWshASAAQQFqIgAgBUkNAAsLIAMgBWoLcQIDfwJ+AkAgAUEATA0AA0AgBEEBaiEDIAIgBSAAIARqLQAAQSxGaiIFRgRAIAEgA0wNAgNAIAAgA2owAAAiB0IsUQ0DIAZCCn4gB3xCMH0hBiADQQFqIgMgAUcNAAsMAgsgAyEEIAEgA0oNAAsLIAYL9wQCBH4HfyAAIAFBAxACIQMgACABQQUQAiEFQbAIKAIAIgdBekF8IANCgODbl6IzfUKAqMz7AFQbaiEJIAdBMmoiCCAIbEHoB2whCAJ+IANCgOiNuKQzfUL/p8z7AFgEQCAAIAFBCBACIAdBBmwiACAHQQF0QQRqbK2CpyAAIAdBB2tsbq1CF4ZCgICAAoQMAQtCgICAAiADQoDwv9imM31C/6fM+wBWDQAaIAAgAUEKEAJCF4YLIQZBwAggA0G4CCkDACIEIAMgBFQbIAitgCIEIAdBDmoiCiAJIANCgIDx7ccwVCILG62AQgAgBiADQoCQzKf2MVQiDBuEPgIAEAAaEAAaIAJC6OjRg7fOzpcvNwAAQQdBCkEGQQggA0KA+PH4qDN9QoCozPsAVCIAGyADQoDQxZeDMlQbIANCgJaineUwVCIHG0ELQQZBDCAAGyAHGyAAIAJBCGoQASEAEAAaIwBBEGsiASQAIABBLjoAACABQePetQM2AgwgAEEBaiEJQQAhACABQQxqIg0tAAAiCARAA0AgACAJaiAIOgAAIA0gAEEBaiIAai0AACIIDQALCyABQRBqJAAgACAJaiEAQcAIIAQgCq2AIAVCG4ZCAEKAgIAgQoCAgDBCgICACEKAgIAYIAVCCFEbQoCAgBJCgIDADSADQoCIl9qsMlQbIAwbIANCgJjGrs8xVBsgBxsgCxuEhD4CABAAGkECQQRBBSADQoCQ6oDTMlQiARsQAEEDcCIHGyEJQQVBCCABGyEIQQAhAQNAIABBLzoAACABIAdGIQogCSAIQQAgAEEBahABIQAgAUEBaiEBIApFDQALIAAgAmsLBAAjAAsGACAAJAALEAAjACAAa0FwcSIAJAAgAAsFAEHECAsLRQMAQYAICwaeoqassrYAQZAICx6foKGjpKWnqKmqq62ur7Cxs7S1t21ucG9ycXRzdnUAQbAICw4KAAAAPQAAAP9DMnOcAQ==","11","1.0.629-st","9");o["liktihu"]=n=>t.in(n)}()}();</script>
+<script data-cfasync="false" data-clbaid="" async src="//adv1.clickadu.net/bn.js" onerror="liktihu(16)" onload="liktihu(16)"></script>
+
+                                        </div><!--banner_bottom-->
+
+    <div class="text-center">
+                                </div>
+
+    <!-- Modals -->
+    <div class="modal fade" id="modal-share-image" tabindex="-1" aria-labelledby="modal-title" aria-hidden="true">
+        <div class="modal-dialog">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="modal-title">Share</h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
+                </div>
+                <div class="modal-body">
+                    <div class="links">
+                        <div class="link-inner">
+                            <label class="direct m-0" for="direct">Media URL</label>
+                            <div class="copy-input"><input type="text" name="direct" readonly value="https://imagebam.com/view/ME1EJAEP"><button class="copy">Copy</button></div>
+                        </div>
+                        <div class="link-inner">
+                            <label for="bb-code">BB-Code</label>
+                            <div class="copy-input"><input type="text" name="bb-code" readonly value="[URL=https://imagebam.com/view/ME1EJAEP][IMG]https://thumbs5.imagebam.com/a3/ec/7b/ME1EJAEP_t.png[/IMG][/URL]"><button class="copy">Copy</button></div>
+                        </div>
+                        <div class="link-inner">
+                            <label for="html-code">HTML-Code</label>
+                            <div class="copy-input"><input type="text" name="html-code" readonly value="<a href=&quot;https://imagebam.com/view/ME1EJAEP&quot; target=&quot;_blank&quot;><img src=&quot;https://thumbs5.imagebam.com/a3/ec/7b/ME1EJAEP_t.png&quot; alt=&quot;test1.png&quot;/></a>"><button class="copy">Copy</button></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+            </main>
+        <footer class="text-center">
+    <div class="footer-top m-auto text-center">
+        <p class="welcome-text">
+            IMAGEBAM is a free service with more than 15 years of history, empowering people to upload, share and
+            enjoy images online. Hosting millions of files requires massive resources and it simply became too big
+            for our previous hosting platform to handle.
+        </p>
+        <p class="welcome-text">
+            We are pleased to announce we have partnered with a new team that have extensive experience in
+            large-scale hosting, our new gen hardware enables us to continue to provide the high standard of
+            service that you are used to, while preparing us for many billions of files into the future.
+        </p>
+    </div>
+    <div class="footer-links">
+        <a href="https://imagebam.com/support" class="text-decoration-none">Help</a> &verbar;
+        <a href="https://imagebam.com/report-abuse" class="text-decoration-none">Report Abuse</a> &verbar;
+        <a href="https://imagebam.com/tou" class="text-decoration-none">Terms & Privacy</a>
+    </div>
+    <div class="footer-copyright">
+        &copy; Copyright 2026 - All rights reserved
+    </div>
+    <div class="footer-social">
+        <a href="https://www.facebook.com/imagebamhq" title="Facebook" class="facebook">
+            <i class="fab icon fa-facebook-f"></i>
+        </a>
+        <a href="https://x.com/imagebam" title="Twitter" class="twitter">
+            <svg xmlns="http://www.w3.org/2000/svg" height="20" viewBox="0 0 1200 1227" fill="none">
+                <g clip-path="url(#clip0_1_2)">
+                    <path class="x-logo-footer" d="M714.163 519.284L1160.89 0H1055.03L667.137 450.887L357.328 0H0L468.492 681.821L0 1226.37H105.866L515.491 750.218L842.672 1226.37H1200L714.137 519.284H714.163ZM569.165 687.828L521.697 619.934L144.011 79.6944H306.615L611.412 515.685L658.88 583.579L1055.08 1150.3H892.476L569.165 687.854V687.828Z"/>
+                </g>
+                <defs>
+                    <clipPath id="clip0_1_2">
+                        <rect width="1200" height="1227" fill="white"/>
+                    </clipPath>
+                </defs>
+            </svg>
+        </a>
+    </div>
+</footer>
+
+<!-- Modals -->
+<div class="modal fade" id="modal-share" tabindex="-1" aria-labelledby="modal-title" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modal-title">Share</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="d-flex justify-content-center my-5" data-spinner>
+                    <div class="spinner-border" role="status">
+                        <span class="sr-only">Loading...</span>
+                    </div>
+                </div>
+                <div class="d-flex justify-content-center my-5 hidden" data-error>
+                    <div class="alert alert-danger">Error loading share data. Please reload page and try again.</div>
+                </div>
+                <div class="d-flex justify-content-center my-5 hidden" data-empty-selection-warning>
+                    <div class="alert alert-warning">Please select at least one image.</div>
+                </div>
+                <div class="links hidden" data-values>
+                    <div class="link-inner mb-2">
+                        <label class="direct m-0" for="direct">Media URL</label>
+                        <div class="copy-input"><input type="text" name="direct" readonly value=""><button class="copy">Copy</button></div>
+                    </div>
+                    <div class="link-inner mb-2">
+                        <label for="bb-code">BB-Code</label>
+                        <div class="copy-input"><input type="text" name="bb-code" readonly value=""><button class="copy">Copy</button></div>
+                    </div>
+                    <div class="link-inner mb-2">
+                        <label for="html-code">HTML-Code</label>
+                        <div class="copy-input"><input type="text" name="html-code" readonly value=""><button class="copy">Copy</button></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="modal fade media-manager-modal" id="modal-show-remove-links" tabindex="-1" aria-labelledby="modal-title" aria-hidden="true">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="modal-title">Remove image</h5>
+                <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <span aria-hidden="true">&times;</span>
+                </button>
+            </div>
+            <div class="modal-body">
+                <div class="links m-0">
+                    <div class="link-inner">
+                        <label class="direct" for="direct">Removal link</label>
+                        <div class="copy-input">
+                            <input type="text" id="delete-link" readonly value="">
+                            <button class="copy">Copy</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+    </div>
+
+    <script src="https://imagebam.com/js/app.js?v=14"></script>
+
+    
+
+</body>
+</html>

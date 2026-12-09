@@ -1,0 +1,30 @@
+name: Run tests
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Unit tests + native build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/compiler-image
+        with:
+          target: linux
+      - name: Unit tests
+        run: JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh test
+      - name: Native build
+        run: JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh native

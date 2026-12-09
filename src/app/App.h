@@ -1,0 +1,219 @@
+#pragma once
+
+#include "app/Settings.h"
+#include "db/Database.h"
+#include "hosts/Providers.h"
+#include "media/Video.h"
+#include "sync/ImageLoader.h"
+#include "sync/UploadQueue.h"
+#include "ui/Ui.h"
+#include <SDL3/SDL.h>
+#include <atomic>
+#include <map>
+#include <memory>
+#include <functional>
+#include <set>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace cg
+{
+#ifndef CG_VERSION
+#define CG_VERSION "dev"
+#endif
+    inline constexpr const char *kAppName = "Cloud Gallery";
+    inline constexpr const char *kAppVersion = CG_VERSION;
+    inline constexpr const char *kAllImagesId = "*all*";
+
+    struct TexEntry
+    {
+        SDL_Texture *tex = nullptr;
+        int w = 0, h = 0;
+        bool loading = false;
+        std::string error;
+        uint64_t lastUsed = 0;
+    };
+
+    struct ImageItem
+    {
+        ImageRow row;
+        std::vector<ImageHostRow> hosts;
+        std::vector<MediaPart> parts;
+        std::vector<PartHostRow> partHosts;
+        int okHosts() const;
+        std::string state() const;
+        std::string errors() const;
+    };
+
+    struct ImportBatch; // files of one "add images" action being prepared (App.cpp)
+
+    struct Chrome
+    {
+        float titleH = 0;
+        std::vector<Rect> noDrag;
+        bool maximized = false;
+        float scale = 1;
+    };
+
+    class App
+    {
+        public:
+            App(SDL_Window *window, SDL_Renderer *renderer, std::string dataDir, std::string cacheDir, bool portable);
+            ~App();
+            bool init(std::string *error);
+            void frame(Ui &ui);
+            bool busy() const;
+            bool requestQuit();
+            bool quitConfirmed() const { return m_quit; }
+            void dropFiles(const std::vector<std::string> &paths);
+            void onBack();
+            void setDropHover(bool on) { m_dropHover = on; }
+            void openDialogByName(const std::string &name);
+            Chrome &chrome() { return m_chrome; }
+            Settings &settings() { return m_settings; }
+            std::string createGallery(const std::string &name, std::vector<std::string> hosts);
+            void addFiles(const std::string &galleryId, const std::vector<std::string> &paths);
+            bool exportLibrary(const std::string &path, bool secrets, std::string *message);
+            bool importLibrary(const std::string &path, std::string *message);
+            void openViewer(int index, bool present = false);
+
+        private:
+            friend struct Views;
+            friend struct ViewerView;
+            friend void drawVideoViewer(App &app, Ui &ui, const ImageItem &it); // split-part video rendering
+            friend struct DialogViews;
+            void reloadGalleries();
+            void reloadImages();
+            void refreshImage(const std::string &imageId);
+            void refreshSource(const ImageRow &img);
+            void selectGallery(const std::string &id);
+            const GalleryRow *currentGallery() const;
+            bool allMode() const { return m_current == kAllImagesId; }
+            std::string &imageSort() { return allMode() ? m_settings.allImageSort : m_settings.imageSort; } // per-view sort mode
+            void reshuffle();
+            void applySortToGalleries();
+            void applySortToImages();
+            void renameGallery(const std::string &id, const std::string &name);
+            void deleteGallery(const std::string &id);
+            void removeImage(const std::string &imageId);
+            void setCover(const std::string &imageId);
+            void retryFailed(const std::string &galleryId);
+            void commitImageOrder();
+            void commitGalleryOrder();
+            void chooseFilesToAdd(const std::string &galleryId);
+            void chooseExport(bool secrets);
+            void chooseImport();
+            void chooseSaveOriginal(const std::string &imageId);
+            std::vector<std::pair<std::string, std::string>> galleryLinks(const std::string &galleryId) const;
+            std::string imageCode(const ImageItem &it, const std::string &format) const;
+            std::string galleryCode(const std::string &galleryId, const std::string &format);
+            std::string hostName(const std::string &id) const;
+            void toast(const std::string &msg);
+            void copy(const std::string &text, const std::string &what);
+            void openUrl(const std::string &url);
+            void setTheme(bool dark);
+            void refresh();
+            TexEntry *texture(const std::string &imageId, int size);
+            void retryTexture(const std::string &imageId, int size);
+            void resetVideo(bool cancelDownloads = true);
+            std::string videoSource(const std::string &imageId, std::string *error = nullptr, std::atomic<bool> *cancelled = nullptr); // worker-safe
+            void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done); // never blocks the UI thread
+            void prefetchRemoteVideos(); // start restoring every complete remote-only video in the background
+            void evictTextures();
+            void flushImports();
+            SDL_Window *m_window;
+            SDL_Renderer *m_renderer;
+            std::string m_dataDir, m_cacheDir;
+            bool m_portable;
+            std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+            Settings m_settings;
+            Database m_db;
+            std::unique_ptr<ProviderRegistry> m_registry;
+            std::unique_ptr<ImageLoader> m_loader;
+            std::unique_ptr<UploadQueue> m_queue;
+            std::unique_ptr<VideoPlayer> m_videoPlayer;
+            SDL_Texture *m_videoTex = nullptr;
+            std::string m_videoImageId, m_videoSource, m_videoError;
+            int m_videoW = 0, m_videoH = 0;
+            uint64_t m_videoSerial = 0;
+            std::set<std::string> m_videoSourcePending;
+            std::map<std::string, std::shared_ptr<std::atomic<bool>>> m_videoSourceCancels;
+            std::atomic<int64_t> m_videoSourceReceived{0};
+            std::atomic<int64_t> m_videoSourceTotal{0};
+            std::atomic<int> m_videoSourcePart{0};
+            std::atomic<int> m_videoSourceParts{0};
+            std::map<std::string, std::vector<std::function<void(std::string source, std::string error)>>> m_videoSourceWaiters;
+            std::unique_ptr<ThreadPool> m_preparePool;
+            Chrome m_chrome;
+            std::vector<GalleryRow> m_galleries;
+            std::string m_current;
+            std::vector<ImageItem> m_images;
+            uint64_t m_shuffleSeed = 0;
+            bool m_galleriesDirty = true, m_imagesDirty = true;
+            int m_importing = 0;
+            std::vector<std::shared_ptr<ImportBatch>> m_imports;
+            int64_t m_lastStats = 0, m_lastImportFlush = 0, m_lastGalleriesReload = 0, m_lastImagesReload = 0;
+            int m_statPending = 0, m_statFailed = 0;
+            std::map<std::string, TexEntry> m_textures;
+            uint64_t m_frameNo = 0;
+            int m_maxTexture = 8192;
+            std::string m_search;
+            bool m_drawerOpen = false;
+            bool m_uploadPanelOpen = true;
+            
+            struct Toast
+            {
+                std::string text;
+                double until = 0;
+            };
+            Toast m_toast;
+            
+            struct Drag
+            {
+                bool active = false;
+                bool gallery = false;
+                int from = -1, to = -1;
+                float grabDx = 0, grabDy = 0;
+            } m_drag;
+            bool m_dropHover = false;
+            
+            struct Viewer
+            {
+                bool open = false;
+                int index = 0;
+                float zoom = 1, panX = 0, panY = 0;
+                bool playing = false;
+                int interval = 5;
+                double lastSlide = 0;
+                bool info = false;
+                bool uiVisible = true;
+                double lastMove = 0;
+                bool enteredFullscreen = false;
+                float pinchStartZoom = 1;
+                float slideX = 0;
+            } m_viewer;
+            
+            enum class Dialog { None, NewGallery, Rename, Confirm, UploadTarget, Settings, Info };
+            struct DialogState
+            {
+                Dialog kind = Dialog::None;
+                std::string text, title, body, confirmLabel;
+                std::string targetId;
+                std::vector<std::string> pendingFiles;
+                std::vector<std::string> hosts;
+                bool useExisting = true;
+                int existingIndex = 0;
+                bool exportSecrets = true;
+                bool danger = true;
+                std::function<void()> onConfirm;
+                double openedAt = 0;
+            } m_dialog;
+            
+            void openDialog(Dialog d);
+            void closeDialog() { m_dialog.kind = Dialog::None; }
+            void confirm(const std::string &title, const std::string &body, const std::string &label, std::function<void()> fn, bool danger = true);
+            bool m_quit = false;
+            bool m_quitRequested = false;
+    };
+}

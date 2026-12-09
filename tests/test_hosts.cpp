@@ -1,0 +1,106 @@
+// host parsers against recorded responses (tests/fixtures)
+#include "core/Util.h"
+#include "hosts/Providers.h"
+#include <doctest.h>
+#include <algorithm>
+
+using namespace cg;
+
+static std::string fixture(const std::string &rel)
+{
+    auto b = readFile(std::string(CG_FIXTURES_DIR) + "/" + rel);
+    REQUIRE(b);
+    return std::string(b->begin(), b->end());
+}
+
+TEST_CASE("imgbox parsers")
+{
+    CHECK(ImgboxProvider::parseCsrfToken(fixture("imgbox/home.html")) == "FIXTURE_CSRF");
+    const auto g = ImgboxProvider::parseTokenResponse(fixture("imgbox/token_generate.json"), true);
+    CHECK(g.galleryUrl == "https://imgbox.com/g/anUEP6BEAU");
+    CHECK(g.editUrl == "https://imgbox.com/upload/edit/964742740/FIXTURE_TOKEN_SECRET");
+    CHECK(g.extra["gallery_secret"] == "FIXTURE_GALLERY_SECRET");
+    CHECK_THROWS_AS(ImgboxProvider::parseTokenResponse(R"({"ok":true})", true), HostError);
+
+    const auto img = ImgboxProvider::parseUploadResponse(fixture("imgbox/upload_process.json"));
+    CHECK(img.imageUrl == "https://images4.imgbox.com/16/75/fZteTWGt_o.png");
+    CHECK(img.thumbUrl == "https://thumbs4.imgbox.com/16/75/fZteTWGt_t.png");
+    CHECK(img.pageUrl == "https://imgbox.com/fZteTWGt");
+
+    const auto e = ImgboxProvider::parseGalleryPage(fixture("imgbox/gallery.html"));
+    REQUIRE(e.size() == 2);
+    CHECK(e[0].first == "https://imgbox.com/fZteTWGt");
+    CHECK(e[1].second == "https://thumbs4.imgbox.com/63/ef/0lDwn03p_b.png");
+    CHECK(ImgboxProvider::parseImagePage(fixture("imgbox/image_page.html")) == "https://images4.imgbox.com/16/75/fZteTWGt_o.png");
+}
+
+TEST_CASE("imagebam parsers")
+{
+    CHECK(ImageBamProvider::parseCsrfToken(fixture("imagebam/home.html")) == "FIXTURE_CSRF");
+    const std::string html = fixture("imagebam/upload_complete.html");
+    const auto e = ImageBamProvider::parseMediaList(html);
+    REQUIRE(e.size() == 2);
+    CHECK(e[0].duid == "ME1EJAEQ"); // newest first
+    CHECK(e[0].title == "test2.png");
+    CHECK(e[0].pageUrl == "https://imagebam.com/view/ME1EJAEQ");
+    CHECK(e[0].thumbUrl == "https://thumbs5.imagebam.com/13/2e/6c/ME1EJAEQ_t.png");
+    CHECK(e[1].title == "test1.png");
+    CHECK(ImageBamProvider::parseGalleryLink(html) == "https://imagebam.com/view/GAIRWJ");
+    CHECK(ImageBamProvider::parseImagePage(fixture("imagebam/image_page.html")) == "https://images5.imagebam.com/da/7c/1f/ME1EJAEP_o.png");
+    CHECK_FALSE(ImageBamProvider::isInterstitial(fixture("imagebam/image_page.html")));
+    const std::string inter = fixture("imagebam/image_page_interstitial.html");
+    CHECK(ImageBamProvider::isInterstitial(inter));
+    CHECK(ImageBamProvider::parseImagePage(inter).empty());
+}
+
+TEST_CASE("pixhost parsers")
+{
+    const auto img = PixhostProvider::parseUploadResponse(fixture("pixhost/upload.json"));
+    CHECK(img.pageUrl == "https://pixhost.to/show/7744/822669372_test1.png");
+    CHECK(img.thumbUrl == "https://t3.pixhost.to/thumbs/7744/822669372_test1.png");
+    CHECK(img.deleteOrEditUrl == "https://pixhost.to/manage/FIXTURE");
+    CHECK_THROWS_AS(PixhostProvider::parseUploadResponse("{}"), HostError);
+    CHECK(PixhostProvider::parseShowPage(fixture("pixhost/show.html")) == "https://img3.pixhost.to/images/7744/822669372_test1.png");
+}
+
+TEST_CASE("catbox parsers")
+{
+    const auto img = CatboxProvider::parseUploadResponse(fixture("catbox/upload.txt"));
+    CHECK(img.imageUrl == "https://files.catbox.moe/fixture123.png");
+    CHECK(img.pageUrl.empty());
+    CHECK(img.thumbUrl.empty());
+    CHECK(img.deleteOrEditUrl.empty());
+
+    auto kindOf = [](const std::string &body)
+    {
+        try
+        {
+            CatboxProvider::parseUploadResponse(body);
+        }
+        catch (const HostError &e)
+        {
+            return e.kind();
+        }
+        return HostError::Kind::Network;
+    };
+    CHECK(kindOf("") == HostError::Kind::Transient);
+    CHECK(kindOf(fixture("catbox/error.txt")) == HostError::Kind::Rejected);
+    CHECK(kindOf(fixture("catbox/too_large.txt")) == HostError::Kind::TooLarge);
+    CHECK(kindOf("Invalid uploader") == HostError::Kind::Transient);
+    CHECK(kindOf("No files given.") == HostError::Kind::FormatChanged);
+    CHECK(kindOf("https://files.catbox.moe/a.png\nhttps://files.catbox.moe/b.png") == HostError::Kind::Rejected);
+}
+
+TEST_CASE("catbox provider metadata")
+{
+    ProviderRegistry registry;
+    const HostProvider *p = registry.get("catbox");
+    REQUIRE(p);
+    CHECK(p->displayName() == "Catbox");
+    CHECK_FALSE(p->supportsGalleries());
+    CHECK(p->maxFileSize() == 190 * 1024 * 1024);
+    CHECK(p->maxParallelUploadsPerHost() == 1);
+    const auto defaults = registry.defaultPhotoHosts();
+    CHECK(std::find(defaults.begin(), defaults.end(), "catbox") == defaults.end());
+    CHECK(std::find(defaults.begin(), defaults.end(), "pixhost") != defaults.end());
+}

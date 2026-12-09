@@ -1,0 +1,27 @@
+name: Publish files
+description: Upload build results to the release or as an artifact
+inputs:
+  name:
+    description: Artifact name
+    required: true
+  files:
+    description: Space-separated file globs
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Attach to the release
+      if: env.TAG != ''
+      shell: bash
+      run: gh release upload "$TAG" ${{ inputs.files }} --clobber
+    - name: Collect
+      if: env.TAG == ''
+      shell: bash
+      run: mkdir -p build/publish && cp ${{ inputs.files }} build/publish/
+    - name: Keep as artifact
+      if: env.TAG == ''
+      uses: actions/upload-artifact@v4
+      with:
+        name: ${{ inputs.name }}
+        path: build/publish/
+        if-no-files-found: error

@@ -1,0 +1,72 @@
+#pragma once
+
+#include "core/Tasks.h"
+#include "media/Image.h"
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace cg
+{
+    class HttpSession;
+    struct ImageSource
+    {
+        std::string sha256;
+        std::string stagedPath;
+        bool isVideo = false;
+        struct Url
+        {
+            std::string hostId, url, sha256;
+        };
+        std::vector<Url> urls;
+    };
+
+    class ImageLoader
+    {
+        public:
+            using Done = std::function<void(Bitmap bmp, std::string error)>;
+            ImageLoader(std::string cacheDir, int64_t limitBytes);
+            ~ImageLoader();
+            void setSource(const std::string &imageId, ImageSource src);
+            void removeSource(const std::string &imageId);
+            void setLimit(int64_t bytes);
+            int64_t usage() const;
+            void clearCache();
+            void adoptFile(const std::string &sha256, const std::string &path);
+            void load(const std::string &imageId, int maxSide, bool thumb, Done done);
+            void cancelPending() { m_pool.clearPending(); }
+            Bytes originalBytes(const std::string &imageId, std::string *error);
+
+        private:
+            Bytes obtainBytes(const std::string &imageId, std::string *error);
+            Bytes download(const std::string &url, std::string *error);
+            bool coolingDown(const std::string &host);
+
+        public:
+            void resetCooldowns();
+
+        private:
+            void coolDown(const std::string &host);
+            void trim();
+
+        public:
+            std::string fullPath(const std::string &sha) const;
+
+        private:
+            std::string thumbPath(const std::string &sha, int side) const;
+            std::shared_ptr<std::mutex> lockFor(const std::string &sha);
+            std::string m_dir;
+            std::atomic<int64_t> m_limit;
+            std::unique_ptr<HttpSession> m_http;
+            mutable std::mutex m_mutex;
+            std::map<std::string, ImageSource> m_sources;
+            std::map<std::string, int64_t> m_cooldown;
+            std::map<std::string, std::weak_ptr<std::mutex>> m_shaLocks;
+            std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+            ThreadPool m_pool{4, true};
+    };
+}

@@ -1,0 +1,11 @@
+name: Release version
+description: Set VERSION for build.sh
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        if [ -n "${TAG:-}" ]; then v=${TAG#v}
+        else v=$(sed -n 's/^project(CloudGallery VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt); fi
+        echo "VERSION=$v" >> "$GITHUB_ENV"
+        echo "version: $v"

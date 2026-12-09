@@ -1,0 +1,843 @@
+#include "sync/UploadQueue.h"
+#include "core/Log.h"
+#include "core/Util.h"
+#include "hosts/Providers.h"
+#include "media/Image.h"
+#include "sync/VideoParts.h"
+#include <algorithm>
+#include <limits>
+
+namespace cg
+{
+    namespace
+    {
+        bool isVideoMime(const std::string &mime)
+        {
+            return startsWith(mime, "video/");
+        }
+
+        bool isPermanent(HostError::Kind k)
+        {
+            return k == HostError::Kind::FormatChanged || k == HostError::Kind::Rejected || k == HostError::Kind::TooLarge || k == HostError::Kind::LocalFile || k == HostError::Kind::Unsupported;
+        }
+
+        int64_t backoff(int attempts)
+        {
+            return nowMs() + std::min<int64_t>(3600, int64_t(30) << std::min(attempts - 1, 7)) * 1000;
+        }
+    }
+
+    UploadQueue::UploadQueue(Database &db, ProviderRegistry &registry): m_db(db), m_registry(registry) {}
+
+    UploadQueue::~UploadQueue()
+    {
+        *m_alive = false;
+    }
+
+    void UploadQueue::start()
+    {
+        m_db.resetInterrupted();
+        kick();
+    }
+
+    void UploadQueue::tick()
+    {
+        // kicks are coalesced: with thousands of jobs a pass is not free, and every finished upload kicks
+        const int64_t now = nowMs();
+        if ((m_dirty && now - m_lastSchedule >= kScheduleIntervalMs) || (m_nextWake && now >= m_nextWake))
+        {
+            m_dirty = false;
+            m_nextWake = 0;
+            m_lastSchedule = now;
+            schedule();
+        }
+    }
+
+    int UploadQueue::maxPerHost(const std::string &hostId) const
+    {
+        const HostProvider *p = m_registry.get(hostId);
+        return p ? p->maxParallelUploadsPerHost() : kMaxPerHost;
+    }
+
+    bool UploadQueue::saturated() const
+    {
+        for (const auto &id : m_registry.ids())
+        {
+            auto it = m_activePerHost.find(id);
+            if (it == m_activePerHost.end() || it->second < maxPerHost(id))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    std::vector<UploadQueue::Active> UploadQueue::active() const
+    {
+        std::vector<Active> out;
+        for (const auto &[k, a] : m_active)
+        {
+            out.push_back(a);
+        }
+        return out;
+    }
+
+    double UploadQueue::progress(const std::string &imageId, const std::string &hostId) const
+    {
+        auto it = m_active.find(key(imageId, hostId));
+        return it == m_active.end() ? 0.0 : it->second.progress();
+    }
+
+    double UploadQueue::partProgress(const std::string &partId, const std::string &hostId) const
+    {
+        auto it = m_active.find(key(partId, hostId + ":part"));
+        return it == m_active.end() ? 0.0 : it->second.progress();
+    }
+
+    int64_t UploadQueue::effectiveLimit(const std::string &hostId) const
+    {
+        const auto *p = m_registry.get(hostId);
+        const int64_t declared = p ? p->maxFileSize() : std::numeric_limits<int64_t>::max();
+        auto it = m_learnedLimit.find(hostId);
+        return it == m_learnedLimit.end() ? declared : std::min(declared, it->second);
+    }
+
+    std::string UploadQueue::sourcePath(const ImageRow &img) const
+    {
+        if (!img.stagedPath.empty() && fileExists(img.stagedPath))
+        {
+            return img.stagedPath;
+        }
+        if (cachedOriginal)
+        {
+            const std::string c = cachedOriginal(img.sha256);
+            if (!c.empty() && fileExists(c))
+            {
+                return c;
+            }
+        }
+        return {};
+    }
+
+    std::string UploadQueue::uploadPath(const ImageHostRow &job, const ImageRow &img) const
+    {
+        return !job.variantPath.empty() ? job.variantPath : sourcePath(img);
+    }
+
+    void UploadQueue::schedule()
+    {
+        const int64_t now = nowMs();
+        auto wakeAt = [&](int64_t t)
+        {
+            if (!m_nextWake || t < m_nextWake)
+            {
+                m_nextWake = t;
+            }
+        };
+        if (saturated())
+        {
+            return;
+        }
+        std::set<std::string> blocked;
+        std::map<std::string, std::optional<GalleryHostRow>> galleryHosts;
+        for (const QueueJob &qj : m_db.queueJobs())
+        {
+            const ImageHostRow &job = qj.row;
+            const std::string k = key(job.imageId, job.hostId);
+            if (m_active.count(k) || m_compressing.count(k))
+            {
+                continue;
+            }
+            if (job.nextAttemptAt && job.nextAttemptAt > now)
+            {
+                wakeAt(job.nextAttemptAt);
+                continue;
+            }
+            HostProvider *p = m_registry.get(job.hostId);
+            if (!p)
+            {
+                ImageHostRow r = job;
+                r.status = HostStatus::Failed;
+                r.error = "Unknown host " + job.hostId;
+                m_db.saveImageHost(r);
+                continue;
+            }
+            if (m_activePerHost[job.hostId] >= maxPerHost(job.hostId))
+            {
+                continue;
+            }
+            const std::string gk = key(qj.galleryId, job.hostId);
+            if (blocked.count(gk))
+            {
+                continue;
+            }
+            std::optional<GalleryHostRow> gh;
+            if (p->supportsGalleries())
+            {
+                auto cached = galleryHosts.find(gk);
+                if (cached == galleryHosts.end())
+                {
+                    cached = galleryHosts.emplace(gk, m_db.galleryHost(qj.galleryId, job.hostId)).first;
+                }
+                gh = cached->second;
+                if (!gh || !gh->created())
+                {
+                    blocked.insert(gk);
+                    if (!m_creating.count(gk))
+                    {
+                        auto retry = m_galleryRetryAt.find(gk);
+                        if (retry != m_galleryRetryAt.end() && retry->second > now)
+                        {
+                            wakeAt(retry->second);
+                        }
+                        else
+                        {
+                            createRemoteGallery(qj.galleryId, job.hostId);
+                        }
+                    }
+                    continue;
+                }
+                if (m_activePerGalleryHost[gk] >= p->maxParallelUploadsPerGallery())
+                {
+                    blocked.insert(gk);
+                    continue;
+                }
+            }
+            const auto img = m_db.image(job.imageId);
+            if (!img)
+            {
+                continue;
+            }
+            const std::string path = uploadPath(job, *img);
+            if (path.empty() || !fileExists(path))
+            {
+                ImageHostRow r = job;
+                r.status = HostStatus::Failed;
+                r.error = "The image is not available locally any more – open it once so it is downloaded, then retry";
+                m_db.saveImageHost(r);
+                changed(img->galleryId, img->id);
+                continue;
+            }
+            if (isVideoMime(img->mime))
+            {
+                ImageHostRow r = job;
+                r.status = HostStatus::Skipped;
+                r.error = "video uses split parts";
+                m_db.saveImageHost(r);
+                changed(img->galleryId, img->id);
+                continue;
+            }
+            if (fileSize(path) > effectiveLimit(job.hostId))
+            {
+                ImageHostRow r = job;
+                r.status = HostStatus::Failed;
+                ++r.tooLarge;
+                r.error = "File too large for " + p->displayName();
+                m_db.saveImageHost(r);
+                ensureMinCopies(job.imageId);
+                maybeComplete(job.imageId);
+                changed(img->galleryId, img->id);
+                continue;
+            }
+            startJob(job, *img, gh);
+            if (saturated())
+            {
+                break;
+            }
+        }
+        scheduleVideo();
+    }
+
+    void UploadQueue::scheduleVideo()
+    {
+        const std::string hostId = "catbox";
+        HostProvider *p = m_registry.get(hostId);
+        if (!p)
+        {
+            return;
+        }
+        const int64_t now = nowMs();
+        auto wakeAt = [&](int64_t t)
+        {
+            if (!m_nextWake || t < m_nextWake)
+            {
+                m_nextWake = t;
+            }
+        };
+        auto fail = [&](PartHostRow ph, const ImageRow &img, const std::string &message)
+        {
+            ph.status = HostStatus::Failed;
+            ph.error = message;
+            ph.nextAttemptAt = 0;
+            m_db.savePartHost(ph);
+            changed(img.galleryId, img.id);
+            maybeComplete(img.id);
+        };
+
+        for (const PartHostRow &job : m_db.openPartJobs())
+        {
+            if (job.hostId != hostId)
+            {
+                continue;
+            }
+            const std::string k = key(job.partId, job.hostId + ":part");
+            if (m_active.count(k))
+            {
+                continue;
+            }
+            if (job.nextAttemptAt && job.nextAttemptAt > now)
+            {
+                wakeAt(job.nextAttemptAt);
+                continue;
+            }
+            if (m_activePerHost[hostId] >= maxPerHost(hostId))
+            {
+                return;
+            }
+            const auto part = m_db.mediaPart(job.partId);
+            if (!part)
+            {
+                continue;
+            }
+            const auto image = m_db.image(part->imageId);
+            if (!image)
+            {
+                continue;
+            }
+            if (!isVideoMime(image->mime))
+            {
+                fail(job, *image, "split parts are only used for video");
+                continue;
+            }
+            if (part->sizeBytes <= 0 || part->sha256.empty())
+            {
+                fail(job, *image, "invalid empty video part");
+                continue;
+            }
+            if (part->sizeBytes > effectiveLimit(hostId))
+            {
+                fail(job, *image, "File too large for " + p->displayName());
+                continue;
+            }
+            const std::string source = sourcePath(*image);
+            if (source.empty() || !fileExists(source) || fileSize(source) < part->offsetBytes + part->sizeBytes)
+            {
+                fail(job, *image, "The video is not available locally any more; retry from the original file");
+                continue;
+            }
+            startPartJob(job, *image, *part, source);
+            if (m_activePerHost[hostId] >= maxPerHost(hostId))
+            {
+                return;
+            }
+        }
+    }
+
+    void UploadQueue::startPartJob(PartHostRow job, const ImageRow &img, const MediaPart &part, const std::string &source)
+    {
+        HostProvider *p = m_registry.get(job.hostId);
+        const std::string k = key(job.partId, job.hostId + ":part");
+        job.status = HostStatus::Uploading;
+        m_db.savePartHost(job);
+        Active a{img.id, job.hostId, img.galleryId, img.originalFilename + " part " + std::to_string(part.partIndex + 1), std::make_shared<std::atomic<int64_t>>(0), std::make_shared<std::atomic<int64_t>>(part.sizeBytes)};
+        m_active[k] = a;
+        ++m_activePerHost[job.hostId];
+        changed(img.galleryId, img.id);
+        log::info("queue", "part upload start " + job.hostId + " " + part.id);
+
+        std::string tmpDir = !workDir.empty() ? workDir : parentDir(source);
+        if (tmpDir.empty())
+        {
+            tmpDir = ".";
+        }
+        makeDirs(tmpDir);
+        const std::string temp = joinPath(tmpDir, "part-" + part.id + ".part");
+        auto alive = m_alive;
+        const std::string galleryId = img.galleryId;
+        const std::string imageId = img.id;
+        const std::string originalFilename = img.originalFilename;
+        m_pool.submit([=, this]
+        {
+            std::optional<UploadedImage> up;
+            std::optional<HostError> err;
+            try
+            {
+                if (!extractFilePart(source, part.offsetBytes, part.sizeBytes, temp))
+                {
+                    throw HostError(job.hostId, HostError::Kind::LocalFile, "cannot read this video part from the local copy");
+                }
+                if (sha256FileRange(temp, 0, part.sizeBytes) != part.sha256)
+                {
+                    throw HostError(job.hostId, HostError::Kind::LocalFile, "video part changed before upload (SHA-256 mismatch)");
+                }
+                up = p->upload(temp, nullptr, [a](int64_t sent, int64_t total)
+                {
+                    *a.sent = sent;
+                    if (total > 0)
+                    {
+                        *a.total = total;
+                    }
+                });
+            }
+            catch (const HostError &e)
+            {
+                err = e;
+            }
+            catch (const std::exception &e)
+            {
+                err = HostError(job.hostId, HostError::Kind::Network, e.what());
+            }
+            removeFile(temp);
+            MainQueue::post([=, this]
+            {
+                if (!*alive)
+                {
+                    return;
+                }
+                PartHostRow r = job;
+                r.attempts = job.attempts + 1;
+                if (up)
+                {
+                    r.status = HostStatus::Ok;
+                    r.error.clear();
+                    r.url = up->imageUrl;
+                    r.pageUrl = up->pageUrl.empty() ? up->imageUrl : up->pageUrl;
+                    r.extra = up->extra;
+                    r.nextAttemptAt = 0;
+                    m_db.savePartHost(r);
+                    log::info("queue", "part upload ok " + job.hostId + " " + part.id + " #" + std::to_string(part.partIndex));
+                    maybeComplete(imageId);
+                }
+                else
+                {
+                    r.error = err ? err->message() : "unknown upload error";
+                    const HostError::Kind kind = err ? err->kind() : HostError::Kind::Network;
+                    if (isPermanent(kind) || r.attempts >= kMaxAttempts)
+                    {
+                        r.status = HostStatus::Failed;
+                        r.nextAttemptAt = 0;
+                        if (kind != HostError::Kind::TooLarge && onFailed)
+                        {
+                            onFailed(originalFilename + " part " + std::to_string(part.partIndex + 1), p->displayName(), r.error);
+                        }
+                    }
+                    else
+                    {
+                        r.status = HostStatus::Pending;
+                        r.nextAttemptAt = backoff(r.attempts);
+                    }
+                    log::warn("queue", "part upload failed " + job.hostId + " " + part.id + ": " + r.error);
+                    m_db.savePartHost(r);
+                    if (r.status == HostStatus::Failed)
+                    {
+                        maybeComplete(imageId);
+                    }
+                }
+                auto it = m_active.find(k);
+                if (it != m_active.end())
+                {
+                    --m_activePerHost[it->second.hostId];
+                    m_active.erase(it);
+                }
+                changed(galleryId, imageId);
+                kick();
+            });
+        });
+    }
+
+    void UploadQueue::createRemoteGallery(const std::string &galleryId, const std::string &hostId)
+    {
+        const auto g = m_db.gallery(galleryId);
+        HostProvider *p = m_registry.get(hostId);
+        if (!g || !p)
+        {
+            return;
+        }
+        const std::string gk = key(galleryId, hostId);
+        m_creating.insert(gk);
+        log::info("queue", "creating remote gallery on " + hostId);
+        auto alive = m_alive;
+        const std::string title = g->name;
+        m_pool.submit([=, this]
+        {
+            std::optional<RemoteGallery> rg;
+            std::optional<HostError> err;
+            try
+            {
+                rg = p->createGallery(title);
+            }
+            catch (const HostError &e)
+            {
+                err = e;
+            }
+            catch (const std::exception &e)
+            {
+                err = HostError(hostId, HostError::Kind::Network, e.what());
+            }
+            MainQueue::post([=, this]
+            {
+                if (!*alive)
+                {
+                    return;
+                }
+                m_creating.erase(gk);
+                if (rg)
+                {
+                    m_galleryAttempts.erase(gk);
+                    m_db.saveGalleryHost({galleryId, hostId, rg->galleryUrl, rg->editUrl, rg->extra});
+                    if (onGalleryChanged)
+                    {
+                        onGalleryChanged(galleryId);
+                    }
+                }
+                else
+                {
+                    const int attempts = ++m_galleryAttempts[gk];
+                    log::warn("queue", "gallery creation failed on " + hostId + ": " + err->message());
+                    if (isPermanent(err->kind()) || attempts >= kMaxAttempts)
+                    {
+                        failGalleryJobs(galleryId, hostId, err->message());
+                        m_galleryAttempts.erase(gk);
+                    }
+                    else
+                    {
+                        m_galleryRetryAt[gk] = backoff(attempts);
+                    }
+                }
+                kick();
+            });
+        });
+    }
+
+    void UploadQueue::failGalleryJobs(const std::string &galleryId, const std::string &hostId, const std::string &error)
+    {
+        for (const QueueJob &qj : m_db.queueJobs())
+        {
+            if (qj.row.hostId != hostId || qj.galleryId != galleryId)
+            {
+                continue;
+            }
+            const ImageHostRow &job = qj.row;
+            ImageHostRow r = job;
+            r.status = HostStatus::Failed;
+            r.error = error;
+            m_db.saveImageHost(r);
+            changed(galleryId, job.imageId);
+        }
+    }
+
+    void UploadQueue::startJob(ImageHostRow job, const ImageRow &img, const std::optional<GalleryHostRow> &gh)
+    {
+        HostProvider *p = m_registry.get(job.hostId);
+        const std::string k = key(job.imageId, job.hostId);
+        const std::string gk = key(img.galleryId, job.hostId);
+        const std::string path = uploadPath(job, img);
+
+        job.status = HostStatus::Uploading;
+        m_db.saveImageHost(job);
+        Active a{img.id, job.hostId, img.galleryId, img.originalFilename, std::make_shared<std::atomic<int64_t>>(0), std::make_shared<std::atomic<int64_t>>(fileSize(path))};
+        m_active[k] = a;
+        ++m_activePerHost[job.hostId];
+        ++m_activePerGalleryHost[gk];
+        changed(img.galleryId, img.id);
+        log::info("queue", "upload start " + job.hostId + " " + img.id);
+
+        std::optional<RemoteGallery> remote;
+        if (gh)
+        {
+            remote = RemoteGallery{gh->galleryUrl, gh->editUrl, gh->extra};
+        }
+        auto alive = m_alive;
+        const std::string galleryId = img.galleryId;
+        m_pool.submit([=, this]
+        {
+            std::optional<UploadedImage> up;
+            std::optional<HostError> err;
+            try
+            {
+                up = p->upload(path, remote ? &*remote : nullptr, [a](int64_t sent, int64_t total)
+                {
+                    *a.sent = sent;
+                    if (total > 0)
+                    {
+                        *a.total = total;
+                    }
+                });
+            }
+            catch (const HostError &e)
+            {
+                err = e;
+            }
+            catch (const std::exception &e)
+            {
+                err = HostError(job.hostId, HostError::Kind::Network, e.what());
+            }
+            MainQueue::post([=, this]
+            {
+                if (!*alive)
+                {
+                    return;
+                }
+                ImageHostRow r = job;
+                r.attempts = job.attempts + 1;
+                if (up)
+                {
+                    r.status = HostStatus::Ok;
+                    r.error.clear();
+                    r.imageUrl = up->imageUrl;
+                    r.thumbUrl = up->thumbUrl;
+                    r.pageUrl = up->pageUrl;
+                    r.deleteUrl = up->deleteOrEditUrl;
+                    r.extra = up->extra;
+                    r.nextAttemptAt = 0;
+                    m_db.saveImageHost(r);
+                    if (up->extra.contains("gallery_url") && up->extra["gallery_url"].is_string())
+                    {
+                        auto row = m_db.galleryHost(galleryId, job.hostId);
+                        if (row && row->galleryUrl.empty())
+                        {
+                            row->galleryUrl = up->extra["gallery_url"].get<std::string>();
+                            m_db.saveGalleryHost(*row);
+                            if (onGalleryChanged)
+                            {
+                                onGalleryChanged(galleryId);
+                            }
+                        }
+                    }
+                    log::info("queue", "upload ok " + job.hostId + " " + job.imageId + (job.variantSha.empty() ? "" : " (compressed copy)"));
+                    ensureMinCopies(job.imageId);
+                    maybeComplete(job.imageId);
+                }
+                else
+                {
+                    r.error = err->message();
+                    if (err->kind() == HostError::Kind::TooLarge)
+                    {
+                        ++r.tooLarge;
+                        const int64_t sent = fileSize(path);
+                        if (sent > 0 && sent <= p->maxFileSize())
+                        {
+                            auto it = m_learnedLimit.find(job.hostId);
+                            m_learnedLimit[job.hostId] = std::min(it == m_learnedLimit.end() ? sent : it->second, sent - 1);
+                            log::info("queue", job.hostId + " rejects files of " + std::to_string(sent) + " bytes; learned limit lowered");
+                        }
+                    }
+                    if (isPermanent(err->kind()) || r.attempts >= kMaxAttempts)
+                    {
+                        r.status = HostStatus::Failed;
+                        r.nextAttemptAt = 0;
+                        if (err->kind() != HostError::Kind::TooLarge && onFailed)
+                        {
+                            onFailed(m_active.count(k) ? m_active[k].filename : job.imageId, p->displayName(), err->message());
+                        }
+                    }
+                    else
+                    {
+                        r.status = HostStatus::Pending;
+                        r.nextAttemptAt = backoff(r.attempts);
+                    }
+                    log::warn("queue", "upload failed " + job.hostId + " " + job.imageId + ": " + err->message());
+                    m_db.saveImageHost(r);
+                    if (r.status == HostStatus::Failed)
+                    {
+                        ensureMinCopies(job.imageId);
+                        maybeComplete(job.imageId);
+                    }
+                }
+                finishJob(k);
+                changed(galleryId, job.imageId);
+            });
+        });
+    }
+
+    void UploadQueue::finishJob(const std::string &k)
+    {
+        auto it = m_active.find(k);
+        if (it == m_active.end())
+        {
+            return;
+        }
+        --m_activePerHost[it->second.hostId];
+        --m_activePerGalleryHost[key(it->second.galleryId, it->second.hostId)];
+        m_active.erase(it);
+        kick();
+    }
+
+    void UploadQueue::ensureMinCopies(const std::string &imageId)
+    {
+        const auto img = m_db.image(imageId);
+        if (!img)
+        {
+            return;
+        }
+        auto hosts = m_db.imageHosts(imageId);
+        int alive = 0;
+        for (const auto &h : hosts)
+            if ((h.status != HostStatus::Failed && h.status != HostStatus::Skipped) || m_compressing.count(key(imageId, h.hostId)))
+            {
+                ++alive;
+            }
+        std::vector<ImageHostRow> tooLarge;
+        for (const auto &id : m_registry.ids())
+        {
+            for (const auto &h : hosts)
+            {
+                if (h.hostId == id && (h.status == HostStatus::Failed || h.status == HostStatus::Skipped) && h.tooLarge > 0 && !m_compressing.count(key(imageId, h.hostId)))
+                {
+                    tooLarge.push_back(h);
+                }
+            }
+        }
+        int need = kMinCopies - alive;
+        for (ImageHostRow &h : tooLarge)
+        {
+            const auto *p = m_registry.get(h.hostId);
+            if (need > 0 && h.tooLarge <= kMaxCompressions && !sourcePath(*img).empty())
+            {
+                compressFor(h, *img);
+                --need;
+            }
+            else if (need <= 0)
+            {
+                const std::string note = "Too large for " + (p ? p->displayName() : h.hostId) + " – skipped, the image is on " + std::to_string(alive) + " other hosts";
+                if (h.error != note || h.status != HostStatus::Skipped)
+                {
+                    h.error = note;
+                    h.status = HostStatus::Skipped;
+                    m_db.saveImageHost(h);
+                }
+            }
+        }
+    }
+
+    void UploadQueue::compressFor(ImageHostRow row, const ImageRow &img)
+    {
+        const auto *p = m_registry.get(row.hostId);
+        if (!p)
+        {
+            return;
+        }
+        const std::string k = key(img.id, row.hostId);
+        const int64_t lastSize = fileSize(uploadPath(row, img));
+        const int64_t limit = effectiveLimit(row.hostId);
+        const int64_t target = lastSize > p->maxFileSize() ? int64_t(limit * 0.97) : std::min(int64_t(limit * 0.97), int64_t(lastSize * 0.85));
+        const std::string dir = !workDir.empty() ? workDir : parentDir(img.stagedPath);
+        const std::string out = joinPath(dir, img.id + "." + row.hostId + ".v" + std::to_string(row.tooLarge) + ".jpg");
+        m_compressing.insert(k);
+        row.error = "Too large for " + p->displayName() + " – compressing a copy to fit…";
+        m_db.saveImageHost(row);
+        changed(img.galleryId, img.id);
+        log::info("queue", "compressing " + img.id + " for " + row.hostId + " target " + std::to_string(target));
+        auto alive = m_alive;
+        const std::string src = sourcePath(img), galleryId = img.galleryId, imageId = img.id, hostId = row.hostId;
+        m_pool.submit([=, this]
+        {
+            PreparedImage res = compressToFit(src, target, out);
+            MainQueue::post([=, this]
+            {
+                if (!*alive)
+                {
+                    return;
+                }
+                m_compressing.erase(k);
+                auto rows = m_db.imageHosts(imageId);
+                auto it = std::find_if(rows.begin(), rows.end(), [&](const ImageHostRow &h) { return h.hostId == hostId; });
+                if (it == rows.end())
+                {
+                    removeFile(out);
+                    return;
+                }
+                ImageHostRow r = *it;
+                if (!res.ok)
+                {
+                    r.error = "Too large for " + p->displayName() + " and compression failed: " + res.error;
+                }
+                else
+                {
+                    if (!r.variantPath.empty() && r.variantPath != out)
+                    {
+                        removeFile(r.variantPath);
+                    }
+                    r.variantPath = out;
+                    r.variantSha = res.sha256;
+                    r.status = HostStatus::Pending;
+                    r.attempts = 0;
+                    r.nextAttemptAt = 0;
+                    r.error.clear();
+                    log::info("queue", "compressed copy ready: " + std::to_string(res.sizeBytes) + " bytes for " + hostId);
+                }
+                m_db.saveImageHost(r);
+                changed(galleryId, imageId);
+                kick();
+            });
+        });
+    }
+
+    void UploadQueue::maybeComplete(const std::string &imageId)
+    {
+        const auto image = m_db.image(imageId);
+        if (image && isVideoMime(image->mime))
+        {
+            const auto parts = m_db.mediaParts(imageId);
+            if (parts.empty())
+            {
+                return;
+            }
+            for (const MediaPart &part : parts)
+            {
+                bool ok = false;
+                bool pending = false;
+                for (const PartHostRow &h : m_db.partHosts(part.id))
+                {
+                    if (h.status == HostStatus::Pending || h.status == HostStatus::Uploading)
+                    {
+                        pending = true;
+                    }
+                    if (h.status == HostStatus::Ok && !h.url.empty() && h.hostId == "catbox")
+                    {
+                        ok = true;
+                    }
+                }
+                if (pending)
+                {
+                    return;
+                }
+                if (!ok)
+                {
+                    return; // failed or skipped parts leave the local copy for retry
+                }
+            }
+            if (onImageComplete)
+            {
+                onImageComplete(*image);
+            }
+            return;
+        }
+
+        const auto hosts = m_db.imageHosts(imageId);
+        int ok = 0;
+        for (const auto &h : hosts)
+        {
+            if (h.status == HostStatus::Pending || h.status == HostStatus::Uploading || m_compressing.count(key(imageId, h.hostId)))
+            {
+                return;
+            }
+            if (h.status == HostStatus::Ok)
+            {
+                ++ok;
+            }
+        }
+        // keep the local copy while there are fewer than the minimum copies (allows retry)
+        if (ok < std::min<int>(kMinCopies, int(hosts.size())))
+        {
+            return;
+        }
+        if (onImageComplete)
+        {
+            if (auto img = m_db.image(imageId))
+            {
+                onImageComplete(*img);
+            }
+        }
+    }
+}

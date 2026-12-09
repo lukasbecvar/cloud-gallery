@@ -1,0 +1,94 @@
+#pragma once
+
+#include "core/Tasks.h"
+#include "db/Database.h"
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace cg
+{
+    class ProviderRegistry;
+    class UploadQueue
+    {
+        public:
+            static constexpr int kMaxPerHost = 2;
+            static constexpr int kMaxAttempts = 6;
+            static constexpr int kMinCopies = 2;
+            static constexpr int kMaxCompressions = 6;
+            static constexpr int64_t kScheduleIntervalMs = 150;
+
+            struct Active
+            {
+                std::string imageId, hostId, galleryId, filename;
+                std::shared_ptr<std::atomic<int64_t>> sent, total;
+                double progress() const
+                {
+                    const int64_t t = *total;
+                    return t > 0 ? double(*sent) / double(t) : 0.0;
+                }
+            };
+
+            UploadQueue(Database &db, ProviderRegistry &registry);
+            ~UploadQueue();
+            void start();
+            void kick() { m_dirty = true; }
+            void tick();
+            std::vector<Active> active() const;
+            double progress(const std::string &imageId, const std::string &hostId) const;
+            double partProgress(const std::string &partId, const std::string &hostId) const;
+            bool busy() const { return m_dirty || !m_active.empty() || !m_creating.empty() || !m_compressing.empty(); }
+            std::function<void(const ImageRow &)> onImageComplete;
+            std::function<void(const std::string &galleryId, const std::string &imageId)> onImageChanged;
+            std::function<void(const std::string &galleryId)> onGalleryChanged;
+            std::function<void(const std::string &file, const std::string &host, const std::string &error)> onFailed;
+            std::function<std::string(const std::string &sha256)> cachedOriginal;
+            std::string workDir;
+
+        private:
+            void schedule();
+            void scheduleVideo();
+            bool saturated() const;
+            int maxPerHost(const std::string &hostId) const;
+            void startJob(ImageHostRow job, const ImageRow &img, const std::optional<GalleryHostRow> &gh);
+            void startPartJob(PartHostRow job, const ImageRow &img, const MediaPart &part, const std::string &source);
+            void createRemoteGallery(const std::string &galleryId, const std::string &hostId);
+            void finishJob(const std::string &key);
+            void failGalleryJobs(const std::string &galleryId, const std::string &hostId, const std::string &error);
+            void ensureMinCopies(const std::string &imageId);
+            void compressFor(ImageHostRow row, const ImageRow &img);
+            void maybeComplete(const std::string &imageId);
+            int64_t effectiveLimit(const std::string &hostId) const;
+            std::string sourcePath(const ImageRow &img) const;
+            std::string uploadPath(const ImageHostRow &job, const ImageRow &img) const;
+            static std::string key(const std::string &a, const std::string &b) { return a + "|" + b; }
+            void changed(const std::string &galleryId, const std::string &imageId)
+            {
+                if (onImageChanged)
+                {
+                    onImageChanged(galleryId, imageId);
+                }
+            }
+
+            Database &m_db;
+            ProviderRegistry &m_registry;
+            std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+            bool m_dirty = true;
+            int64_t m_nextWake = 0;
+            int64_t m_lastSchedule = 0;
+            std::map<std::string, Active> m_active;
+            std::map<std::string, int> m_activePerHost;
+            std::map<std::string, int> m_activePerGalleryHost;
+            std::set<std::string> m_creating;
+            std::set<std::string> m_compressing;
+            std::map<std::string, int> m_galleryAttempts;
+            std::map<std::string, int64_t> m_galleryRetryAt;
+            std::map<std::string, int64_t> m_learnedLimit;
+            ThreadPool m_pool{6};
+    };
+}

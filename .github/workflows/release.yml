@@ -1,0 +1,157 @@
+name: Release build
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and upload to (e.g. v1.0.0); empty = test build with artifacts"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  linux:
+    name: Linux binary + AppImage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - uses: ./.github/actions/release-version
+      - uses: ./.github/actions/compiler-image
+        with:
+          target: linux
+      - name: Build
+        run: JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh test && JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh appimage
+      - run: mv dist/cloud-gallery "dist/cloud-gallery-$VERSION-linux-x86_64"
+      - uses: ./.github/actions/publish
+        with:
+          name: linux
+          files: dist/cloud-gallery-*-linux-x86_64 dist/*.AppImage
+
+  deb:
+    name: Debian package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - uses: ./.github/actions/release-version
+      - uses: ./.github/actions/compiler-image
+        with:
+          target: linux
+      - run: JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh deb
+      - uses: ./.github/actions/publish
+        with:
+          name: deb
+          files: dist/*.deb
+
+  rpm:
+    name: Fedora package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - uses: ./.github/actions/release-version
+      - uses: ./.github/actions/compiler-image
+        with:
+          target: linux
+      - run: JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh rpm
+      - uses: ./.github/actions/publish
+        with:
+          name: rpm
+          files: dist/*.rpm
+
+  windows:
+    name: Windows exe
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - uses: ./.github/actions/release-version
+      - uses: ./.github/actions/compiler-image
+        with:
+          target: windows
+      - run: JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh windows
+      - uses: ./.github/actions/publish
+        with:
+          name: windows
+          files: dist/*.exe
+
+  android:
+    name: Android apk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - uses: ./.github/actions/release-version
+      - uses: ./.github/actions/compiler-image
+        with:
+          target: android
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            mkdir -p build
+            echo "$KEYSTORE_B64" | base64 -d > build/release.jks
+            {
+              echo "ANDROID_KEYSTORE=build/release.jks"
+              echo "ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+              echo "ANDROID_KEY_ALIAS=$KEY_ALIAS"
+            } >> "$GITHUB_ENV"
+          else
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with a throw-away key."
+          fi
+      - run: JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh android
+      - uses: ./.github/actions/publish
+        with:
+          name: android
+          files: dist/*.apk
+
+  checksums:
+    name: SHA256SUMS
+    needs: [linux, deb, rpm, windows, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Release files
+        if: env.TAG != ''
+        run: mkdir -p dist && cd dist && gh release download "$TAG" --repo "$GITHUB_REPOSITORY" && rm -f SHA256SUMS
+      - name: Test build files
+        if: env.TAG == ''
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS
+      - name: Attach to the release
+        if: env.TAG != ''
+        run: gh release upload "$TAG" dist/SHA256SUMS --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Keep as artifact
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: dist/SHA256SUMS

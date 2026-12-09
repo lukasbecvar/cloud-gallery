@@ -1,0 +1,13 @@
+Package: cloud-gallery
+Version: @VERSION@
+Section: graphics
+Priority: optional
+Architecture: amd64
+Installed-Size: @SIZE@
+Depends: libc6 (>= 2.35)
+Recommends: libgl1, libegl1, libxkbcommon0, libwayland-client0, libx11-6, libdbus-1-3
+Maintainer: Cloud Gallery <cloud-gallery@users.noreply.github.com>
+Description: Photo galleries backed up on free image hosts
+ Cloud Gallery keeps every photo on at least two free image hosts
+ (Pixhost, Imgbox, ImageBam) and stores only the links locally.
+ Images are downloaded back on demand and verified by SHA-256.

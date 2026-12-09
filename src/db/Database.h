@@ -1,0 +1,182 @@
+#pragma once
+
+#include "core/Types.h"
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+struct sqlite3;
+
+namespace cg
+{
+    namespace HostStatus
+    {
+        inline const std::string Pending = "pending";
+        inline const std::string Uploading = "uploading";
+        inline const std::string Ok = "ok";
+        inline const std::string Failed = "failed";
+        inline const std::string Skipped = "skipped";
+    }
+
+    struct GalleryRow
+    {
+        std::string id;
+        std::string name;
+        int64_t createdAt = 0;
+        int64_t updatedAt = 0;
+        std::string coverImageId;
+        int position = 0;
+        int imageCount = 0;
+        int pendingCount = 0;
+        int failedCount = 0;
+    };
+
+    struct GalleryHostRow
+    {
+        std::string galleryId;
+        std::string hostId;
+        std::string galleryUrl;
+        std::string editUrl;
+        Json extra = Json::object();
+        bool created() const { return !extra.empty(); }
+    };
+
+    struct ImageRow
+    {
+        std::string id;
+        std::string galleryId;
+        int position = 0;
+        std::string originalFilename;
+        std::string sha256;
+        std::string mime;
+        int width = 0;
+        int height = 0;
+        int64_t sizeBytes = 0;
+        int64_t createdAt = 0;
+        std::string stagedPath;
+    };
+
+    struct ImageHostRow
+    {
+        std::string imageId;
+        std::string hostId;
+        std::string imageUrl;
+        std::string thumbUrl;
+        std::string pageUrl;
+        std::string deleteUrl;
+        Json extra = Json::object();
+        std::string status = HostStatus::Pending;
+        std::string error;
+        int attempts = 0;
+        int64_t nextAttemptAt = 0;
+        std::string variantSha;
+        std::string variantPath;
+        int tooLarge = 0;
+    };
+
+    // one raw byte range of a split video. Parts are reassembled in partIndex order
+    struct MediaPart
+    {
+        std::string id;
+        std::string imageId;
+        int partIndex = 0;
+        int64_t offsetBytes = 0;
+        int64_t sizeBytes = 0;
+        std::string sha256;
+    };
+
+    // one uploaded copy of a MediaPart. Catbox needs only url; pageUrl/extra keep room for other hosts
+    struct PartHostRow
+    {
+        std::string partId;
+        std::string hostId;
+        std::string url;
+        std::string pageUrl;
+        Json extra = Json::object();
+        std::string status = HostStatus::Pending;
+        std::string error;
+        int attempts = 0;
+        int64_t nextAttemptAt = 0;
+    };
+
+    // an open upload job with the gallery of its image (lets the scheduler skip jobs without extra queries)
+    struct QueueJob
+    {
+        ImageHostRow row;
+        std::string galleryId;
+    };
+
+    struct StatusCounts
+    {
+        int pending = 0; // pending + uploading
+        int failed = 0;
+    };
+
+    struct ImportStats
+    {
+        int galleriesAdded = 0;
+        int galleriesUpdated = 0;
+        int imagesAdded = 0;
+        int linksAdded = 0;
+    };
+
+    class Database
+    {
+        public:
+            static constexpr int kSchemaVersion = 4;
+            static constexpr int kExportVersion = 2;
+            Database() = default;
+            ~Database();
+            Database(const Database &) = delete;
+            Database &operator=(const Database &) = delete;
+            bool open(const std::string &path, std::string *error);
+            std::vector<GalleryRow> galleries() const;
+            std::optional<GalleryRow> gallery(const std::string &id) const;
+            GalleryRow createGallery(const std::string &name, const std::vector<std::string> &hostIds);
+            void renameGallery(const std::string &id, const std::string &name);
+            void deleteGallery(const std::string &id);
+            void setCover(const std::string &galleryId, const std::string &imageId);
+            void setGalleryOrder(const std::vector<std::string> &ids);
+            std::vector<std::string> galleryHostIds(const std::string &galleryId) const;
+            std::vector<GalleryHostRow> galleryHosts(const std::string &galleryId) const;
+            std::optional<GalleryHostRow> galleryHost(const std::string &galleryId, const std::string &hostId) const;
+            void saveGalleryHost(const GalleryHostRow &row);
+            std::vector<ImageRow> images(const std::string &galleryId) const;
+            std::vector<ImageRow> allImages() const;
+            std::optional<ImageRow> image(const std::string &id) const;
+            void insertImage(ImageRow &row, const std::vector<std::string> &hostIds);
+            void insertImages(std::vector<ImageRow> &rows, const std::vector<std::string> &hostIds); // one transaction
+            void insertVideo(ImageRow &row, std::vector<MediaPart> parts, const std::string &hostId = "catbox"); // one transaction
+            void removeImage(const std::string &id);
+            void setImageOrder(const std::string &galleryId, const std::vector<std::string> &ids);
+            void clearStaged(const std::string &imageId);
+            std::vector<ImageHostRow> imageHosts(const std::string &imageId) const;
+            std::map<std::string, std::vector<ImageHostRow>> imageHostsForGallery(const std::string &galleryId) const;
+            std::vector<ImageHostRow> allImageHosts() const;
+            void saveImageHost(const ImageHostRow &row);
+            std::vector<MediaPart> mediaParts(const std::string &imageId) const;
+            std::optional<MediaPart> mediaPart(const std::string &partId) const;
+            void insertMediaParts(const std::vector<MediaPart> &parts); // one transaction
+            std::vector<PartHostRow> partHosts(const std::string &partId) const;
+            std::vector<PartHostRow> partHostsForImage(const std::string &imageId) const;
+            void addPartHost(const std::string &partId, const std::string &hostId); // pending
+            void savePartHost(const PartHostRow &row);
+            std::vector<PartHostRow> openPartJobs() const;
+            std::vector<ImageHostRow> openJobs() const;
+            std::vector<QueueJob> queueJobs() const;
+            StatusCounts statusCounts() const;
+            void resetInterrupted();
+            int retryFailed(const std::string &galleryId = {});
+            Json exportData(bool includeSecrets, int *imageCount = nullptr) const;
+            bool importData(const Json &data, ImportStats *stats, std::string *error);
+            sqlite3 *handle() const { return m_db; }
+
+        private:
+            bool migrate(std::string *error);
+            void touchGallery(const std::string &galleryId);
+            bool exec(const char *sql) const;
+            sqlite3 *m_db = nullptr;
+    };
+}

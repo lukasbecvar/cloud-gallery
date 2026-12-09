@@ -1,0 +1,599 @@
+// core: DB repository, export/import, image preparation, no network
+#include "app/Settings.h"
+#include "core/Util.h"
+#include "db/Database.h"
+#include "media/Image.h"
+#include "net/Http.h"
+#include <doctest.h>
+#include <algorithm>
+#include <filesystem>
+
+using namespace cg;
+
+namespace
+{
+    struct TempDir
+    {
+        std::string path;
+        TempDir()
+        {
+            path = (std::filesystem::temp_directory_path() / ("cg-test-" + newUuid())).string();
+            makeDirs(path);
+        }
+        ~TempDir()
+        {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+        std::string file(const std::string &n) const { return joinPath(path, n); }
+    };
+
+    Bitmap gradient(int w, int h, bool noisy = false)
+    {
+        Bitmap b;
+        b.w = w;
+        b.h = h;
+        b.rgba.resize(size_t(w) * h * 4);
+        for (int y = 0; y < h; ++y)
+        {
+            for (int x = 0; x < w; ++x)
+            {
+                uint8_t *p = &b.rgba[(size_t(y) * w + x) * 4];
+                p[0] = uint8_t(x * 255 / w);
+                p[1] = uint8_t(noisy ? (x * y / 7 + x * 13) & 255 : y * 255 / h);
+                p[2] = uint8_t(noisy ? (x ^ (y * 3)) & 255 : 128);
+                p[3] = 255;
+            }
+        }
+        return b;
+    }
+
+    // insert a fake EXIF APP1 segment with a "GPS" marker right after SOI
+    Bytes withExif(const Bytes &jpeg)
+    {
+        std::string payload("Exif\0\0", 6);
+        payload += "GPS-SECRET-LOCATION";
+        Bytes seg = {0xFF, 0xE1, uint8_t((payload.size() + 2) >> 8), uint8_t((payload.size() + 2) & 0xFF)};
+        seg.insert(seg.end(), payload.begin(), payload.end());
+        Bytes out(jpeg.begin(), jpeg.begin() + 2);
+        out.insert(out.end(), seg.begin(), seg.end());
+        out.insert(out.end(), jpeg.begin() + 2, jpeg.end());
+        return out;
+    }
+
+    bool contains(const Bytes &b, const std::string &needle)
+    {
+        return std::search(b.begin(), b.end(), needle.begin(), needle.end()) != b.end();
+    }
+}
+
+TEST_CASE("download to file reports progress and cancellation")
+{
+    TempDir dir;
+    HttpSession http;
+    const std::string source = std::string(CG_FIXTURES_DIR) + "/video/sample.mp4";
+    const std::string output = dir.file("downloaded.mp4");
+    int progressCalls = 0;
+    int64_t lastSent = 0;
+    const HttpResponse r = http.getToFile("file://" + source, output, {}, 30'000, {}, [&](int64_t sent, int64_t)
+    {
+        ++progressCalls;
+        lastSent = sent;
+    });
+    REQUIRE_MESSAGE(r.error.empty(), (r.error + "; HTTP " + std::to_string(r.status)));
+    CHECK(progressCalls > 0);
+    CHECK(lastSent == fileSize(source));
+    CHECK(r.receivedBytes == fileSize(source));
+    CHECK(readFile(output) == readFile(source));
+
+    const HttpResponse cancelled = http.getToFile("file://" + source, dir.file("cancelled.mp4"), {}, 30'000, [] { return true; });
+    CHECK_FALSE(cancelled.ok());
+}
+
+TEST_CASE("gallery lifecycle")
+{
+    TempDir dir;
+    Database db;
+    std::string err;
+    REQUIRE(db.open(dir.file("t.sqlite"), &err));
+
+    const auto g = db.createGallery("Dovolená", {"pixhost", "imgbox"});
+    CHECK(db.galleries().size() == 1);
+    CHECK(db.galleryHostIds(g.id) == std::vector<std::string>{"pixhost", "imgbox"});
+
+    ImageRow a;
+    a.galleryId = g.id;
+    a.originalFilename = "a.jpg";
+    a.sha256 = "aa";
+    ImageRow b;
+    b.galleryId = g.id;
+    b.originalFilename = "b.jpg";
+    b.sha256 = "bb";
+    db.insertImage(a, {"pixhost", "imgbox"});
+    db.insertImage(b, {"pixhost", "imgbox"});
+    CHECK(a.position == 0);
+    CHECK(b.position == 1);
+    CHECK(db.gallery(g.id)->coverImageId == a.id);
+    CHECK(db.openJobs().size() == 4);
+
+    auto jobs = db.imageHosts(a.id);
+    jobs[0].status = HostStatus::Uploading;
+    db.saveImageHost(jobs[0]);
+    jobs[1].status = HostStatus::Failed;
+    jobs[1].error = "boom";
+    db.saveImageHost(jobs[1]);
+    db.resetInterrupted();
+    CHECK(db.imageHosts(a.id)[0].status == HostStatus::Pending);
+    CHECK(db.gallery(g.id)->failedCount == 1);
+    CHECK(db.retryFailed(g.id) == 1);
+
+    db.setImageOrder(g.id, {b.id, a.id});
+    CHECK(db.images(g.id).front().id == b.id);
+    db.renameGallery(g.id, "Léto 2026");
+    CHECK(db.gallery(g.id)->name == "Léto 2026");
+
+    db.removeImage(a.id);
+    CHECK(db.gallery(g.id)->coverImageId == b.id);
+    CHECK(db.imageHosts(a.id).empty());
+
+    db.saveGalleryHost({g.id, "imgbox", "https://imgbox.com/g/x", "edit", Json{{"token_id", "1"}}});
+    CHECK(db.galleryHost(g.id, "imgbox")->created());
+    CHECK_FALSE(db.galleryHost(g.id, "pixhost")->created());
+
+    auto h = db.imageHosts(b.id).front();
+    h.tooLarge = 2;
+    h.variantSha = "v";
+    h.variantPath = "/tmp/x.jpg";
+    db.saveImageHost(h);
+    CHECK(db.imageHosts(b.id).front().tooLarge == 2);
+    CHECK(db.imageHosts(b.id).front().variantSha == "v");
+
+    // batch insert (large imports): one transaction, positions continue after the existing images
+    std::vector<ImageRow> batch(3);
+    for (size_t i = 0; i < batch.size(); ++i)
+    {
+        batch[i].galleryId = g.id;
+        batch[i].originalFilename = "batch" + std::to_string(i) + ".jpg";
+        batch[i].sha256 = "s" + std::to_string(i);
+    }
+    db.insertImages(batch, {"pixhost", "imgbox"});
+    CHECK(batch[0].position == 1); // only b (position 0) is left
+    CHECK(batch[2].position == 3);
+    CHECK(db.images(g.id).size() == 4);
+    const auto queue = db.queueJobs();
+    CHECK(queue.size() == 8); // 3 × 2 new + both rows of b
+    CHECK(std::all_of(queue.begin(), queue.end(), [&](const QueueJob &j) { return j.galleryId == g.id; }));
+    auto failed = db.imageHosts(batch[1].id).front();
+    failed.status = HostStatus::Failed;
+    db.saveImageHost(failed);
+    const StatusCounts counts = db.statusCounts();
+    CHECK(counts.pending == 7);
+    CHECK(counts.failed == 1);
+
+    db.deleteGallery(g.id);
+    CHECK(db.galleries().empty());
+    CHECK(db.openJobs().empty());
+}
+
+TEST_CASE("split-part storage for videos")
+{
+    TempDir dir;
+    Database db;
+    std::string err;
+    REQUIRE(db.open(dir.file("video.sqlite"), &err));
+    CHECK(Database::kSchemaVersion == 4);
+
+    const auto g = db.createGallery("Videos", {"catbox"});
+    ImageRow video;
+    video.galleryId = g.id;
+    video.originalFilename = "clip.mp4";
+    video.sha256 = "whole";
+    video.mime = "video/mp4";
+    db.insertImage(video, {}); // split videos use part_hosts, not image_hosts
+
+    std::vector<MediaPart> parts;
+    parts.push_back({newUuid(), video.id, 0, 0, 190 * 1024 * 1024, "part0"});
+    parts.push_back({newUuid(), video.id, 1, 190 * 1024 * 1024, 1234, "part1"});
+    db.insertMediaParts(parts);
+
+    const auto stored = db.mediaParts(video.id);
+    REQUIRE(stored.size() == 2);
+    CHECK(stored[0].partIndex == 0);
+    CHECK(stored[1].partIndex == 1);
+    CHECK(stored[1].offsetBytes == 190 * 1024 * 1024);
+    CHECK(stored[1].sizeBytes == 1234);
+    CHECK(stored[0].sha256 == "part0");
+    CHECK(db.mediaPart(parts[1].id)->sha256 == "part1");
+
+    db.addPartHost(parts[0].id, "catbox");
+    db.addPartHost(parts[1].id, "catbox");
+    CHECK(db.openPartJobs().size() == 2);
+    CHECK(db.partHosts(parts[0].id).size() == 1);
+
+    PartHostRow host;
+    host.partId = parts[0].id;
+    host.hostId = "catbox";
+    host.url = "https://files.catbox.moe/a.mp4";
+    host.pageUrl = host.url;
+    host.status = HostStatus::Ok;
+    host.attempts = 1;
+    db.savePartHost(host);
+    const auto forImage = db.partHostsForImage(video.id);
+    REQUIRE(forImage.size() == 2);
+    CHECK(forImage[0].url == "https://files.catbox.moe/a.mp4");
+    CHECK(forImage[0].status == HostStatus::Ok);
+    CHECK(forImage[1].status == HostStatus::Pending);
+    CHECK(db.openPartJobs().size() == 1);
+
+    db.removeImage(video.id);
+    CHECK(db.mediaParts(video.id).empty());
+    CHECK(db.partHosts(parts[0].id).empty());
+    CHECK(db.partHostsForImage(video.id).empty());
+}
+
+TEST_CASE("insert a split video without photo host copies")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("insert-video.sqlite"), nullptr));
+    const auto g = db.createGallery("Video", {"catbox"});
+    ImageRow video;
+    video.galleryId = g.id;
+    video.originalFilename = "clip.mp4";
+    video.sha256 = "whole-video";
+    video.mime = "video/mp4";
+    video.width = 1920;
+    video.height = 1080;
+    video.sizeBytes = 42;
+    video.stagedPath = dir.file("clip.mp4");
+
+    std::vector<MediaPart> parts;
+    parts.push_back({newUuid(), "", 0, 0, 30, "a"});
+    parts.push_back({newUuid(), "", 1, 30, 12, "b"});
+    db.insertVideo(video, parts, "catbox");
+
+    CHECK(video.position == 0);
+    CHECK(!video.id.empty());
+    const auto stored = db.mediaParts(video.id);
+    REQUIRE(stored.size() == 2);
+    CHECK(stored[0].imageId == video.id);
+    CHECK(stored[1].offsetBytes == 30);
+    CHECK(db.imageHosts(video.id).empty());
+    CHECK(db.partHostsForImage(video.id).size() == 2);
+    CHECK(db.openPartJobs().size() == 2);
+    CHECK(db.openJobs().empty());
+    CHECK(db.image(video.id)->mime == "video/mp4");
+}
+
+TEST_CASE("size refusals of images already on 2 hosts become skipped")
+{
+    TempDir dir;
+    std::string imgId, smallId;
+    {
+        Database db;
+        REQUIRE(db.open(dir.file("t.sqlite"), nullptr));
+        const auto g = db.createGallery("G", {"pixhost", "imgbox", "imagebam"});
+        ImageRow big;
+        big.galleryId = g.id;
+        big.originalFilename = "big.jpg";
+        big.sha256 = "b1";
+        ImageRow one;
+        one.galleryId = g.id;
+        one.originalFilename = "one.jpg";
+        one.sha256 = "o1";
+        db.insertImage(big, {"pixhost", "imgbox", "imagebam"});
+        db.insertImage(one, {"pixhost", "imgbox", "imagebam"});
+        imgId = big.id;
+        smallId = one.id;
+        for (auto h : db.imageHosts(big.id)) // stored twice, ImageBam refused the size
+        {
+            if (h.hostId == "imagebam")
+            {
+                h.status = HostStatus::Failed;
+                h.tooLarge = 1;
+                h.error = "Local copy for upload is missing";
+            }
+            else
+            {
+                h.status = HostStatus::Ok;
+            }
+            db.saveImageHost(h);
+        }
+        for (auto h : db.imageHosts(one.id)) // only one copy: a real failure, stays failed
+        {
+            if (h.hostId == "pixhost")
+            {
+                h.status = HostStatus::Ok;
+            }
+            else
+            {
+                h.status = HostStatus::Failed;
+                h.tooLarge = 1;
+            }
+            db.saveImageHost(h);
+        }
+    }
+    Database db;
+    REQUIRE(db.open(dir.file("t.sqlite"), nullptr));
+    for (const auto &h : db.imageHosts(imgId))
+    {
+        if (h.hostId == "imagebam")
+        {
+            CHECK(h.status == HostStatus::Skipped);
+            CHECK(h.error.find("skipped") != std::string::npos);
+        }
+    }
+    int failed = 0;
+    for (const auto &h : db.imageHosts(smallId))
+    {
+        failed += h.status == HostStatus::Failed;
+    }
+    CHECK(failed == 2);
+    CHECK(db.retryFailed("") == 2); // retry leaves skipped hosts alone
+    for (const auto &h : db.imageHosts(imgId))
+    {
+        if (h.hostId == "imagebam")
+        {
+            CHECK(h.status == HostStatus::Skipped);
+        }
+    }
+}
+
+TEST_CASE("gallery order: new galleries at the bottom")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("t.sqlite"), nullptr));
+    const auto a = db.createGallery("A", {"pixhost", "imgbox"});
+    const auto b = db.createGallery("B", {"pixhost", "imgbox"});
+    CHECK(db.galleries().back().id == b.id);
+    db.setGalleryOrder({b.id, a.id});
+    CHECK(db.galleries().front().id == b.id);
+    const auto c = db.createGallery("C", {"pixhost", "imgbox"});
+    CHECK(db.galleries().back().id == c.id);
+}
+
+TEST_CASE("export / import round trip")
+{
+    TempDir dir;
+    Database a;
+    REQUIRE(a.open(dir.file("a.sqlite"), nullptr));
+    const auto g = a.createGallery("Trip", {"pixhost", "imgbox"});
+    a.saveGalleryHost({g.id, "imgbox", "https://imgbox.com/g/x", "https://imgbox.com/upload/edit/1/SECRET", Json{{"token_secret", "SECRET"}}});
+    ImageRow i1;
+    i1.galleryId = g.id;
+    i1.originalFilename = "1.jpg";
+    i1.sha256 = "s1";
+    ImageRow i2;
+    i2.galleryId = g.id;
+    i2.originalFilename = "2.jpg";
+    i2.sha256 = "s2";
+    a.insertImage(i1, {"pixhost", "imgbox"});
+    a.insertImage(i2, {"pixhost", "imgbox"}); // never uploaded -> not exported
+    for (auto h : a.imageHosts(i1.id))
+    {
+        h.status = HostStatus::Ok;
+        h.imageUrl = "https://" + h.hostId + "/1.jpg";
+        h.deleteUrl = "https://" + h.hostId + "/delete/SECRET";
+        a.saveImageHost(h);
+    }
+    int count = 0;
+    const Json withSecrets = a.exportData(true, &count);
+    CHECK(count == 1);
+    CHECK(withSecrets.dump().find("SECRET") != std::string::npos);
+    CHECK(a.exportData(false).dump().find("SECRET") == std::string::npos);
+
+    Database b;
+    REQUIRE(b.open(dir.file("b.sqlite"), nullptr));
+    ImportStats st;
+    std::string err;
+    REQUIRE(b.importData(withSecrets, &st, &err));
+    CHECK(st.galleriesAdded == 1);
+    CHECK(st.imagesAdded == 1);
+    CHECK(st.linksAdded == 2);
+    CHECK(b.galleries().front().name == "Trip");
+    CHECK(b.galleryHost(g.id, "imgbox")->galleryUrl == "https://imgbox.com/g/x");
+    CHECK(b.openJobs().empty());
+
+    REQUIRE(b.importData(withSecrets, &st, &err)); // again: nothing duplicated
+    CHECK(st.galleriesAdded == 0);
+    CHECK(st.imagesAdded == 0);
+    CHECK(st.linksAdded == 0);
+
+    Json legacy = withSecrets; // BamBox exports are accepted
+    legacy["format"] = "bambox-export";
+    CHECK(b.importData(legacy, &st, &err));
+    CHECK_FALSE(b.importData(Json{{"format", "something-else"}}, &st, &err));
+}
+
+TEST_CASE("split-video export / import round trip")
+{
+    TempDir dir;
+    Database a;
+    REQUIRE(a.open(dir.file("video-a.sqlite"), nullptr));
+    const auto g = a.createGallery("Video", {"catbox"});
+    ImageRow video;
+    video.galleryId = g.id;
+    video.originalFilename = "clip.mp4";
+    video.sha256 = "whole-video-sha";
+    video.mime = "video/mp4";
+    video.width = 1920;
+    video.height = 1080;
+    video.sizeBytes = 10;
+    video.stagedPath = dir.file("clip.mp4");
+
+    std::vector<MediaPart> parts;
+    MediaPart first;
+    first.id = newUuid();
+    first.partIndex = 0;
+    first.offsetBytes = 0;
+    first.sizeBytes = 6;
+    first.sha256 = "part-0-sha";
+    parts.push_back(first);
+    MediaPart second;
+    second.id = newUuid();
+    second.partIndex = 1;
+    second.offsetBytes = 6;
+    second.sizeBytes = 4;
+    second.sha256 = "part-1-sha";
+    parts.push_back(second);
+    a.insertVideo(video, parts, "catbox");
+    for (const MediaPart &part : parts)
+    {
+        PartHostRow h;
+        h.partId = part.id;
+        h.hostId = "catbox";
+        h.url = "https://files.catbox.moe/" + std::to_string(part.partIndex) + ".part";
+        h.pageUrl = h.url;
+        h.status = HostStatus::Ok;
+        h.attempts = 1;
+        h.extra = Json{{"part", part.partIndex}};
+        a.savePartHost(h);
+    }
+
+    int count = 0;
+    const Json exported = a.exportData(true, &count);
+    CHECK(exported["version"] == Database::kExportVersion);
+    CHECK(exported["schema"] == Database::kSchemaVersion);
+    CHECK(count == 1);
+    REQUIRE(exported["galleries"].is_array());
+    const Json &im = exported["galleries"][0]["images"][0];
+    CHECK(im["mime"] == "video/mp4");
+    CHECK(im["size_bytes"] == 10);
+    CHECK(im["hosts"].empty());
+    REQUIRE(im["parts"].size() == 2);
+    CHECK(im["parts"][0]["part_index"] == 0);
+    CHECK(im["parts"][0]["offset_bytes"] == 0);
+    CHECK(im["parts"][0]["size_bytes"] == 6);
+    CHECK(im["parts"][0]["sha256"] == "part-0-sha");
+    CHECK(im["parts"][0]["hosts"][0]["url"] == "https://files.catbox.moe/0.part");
+    CHECK(im["parts"][1]["part_index"] == 1);
+    CHECK(im["parts"][1]["offset_bytes"] == 6);
+    CHECK(im["parts"][1]["hosts"][0]["host_id"] == "catbox");
+
+    Database b;
+    REQUIRE(b.open(dir.file("video-b.sqlite"), nullptr));
+    ImportStats stats;
+    std::string error;
+    REQUIRE_MESSAGE(b.importData(exported, &stats, &error), error);
+    CHECK(stats.imagesAdded == 1);
+    CHECK(stats.linksAdded == 2);
+    const auto restoredParts = b.mediaParts(video.id);
+    REQUIRE(restoredParts.size() == 2);
+    CHECK(restoredParts[0].imageId == video.id);
+    CHECK(restoredParts[0].sizeBytes == 6);
+    CHECK(restoredParts[1].offsetBytes == 6);
+    CHECK(restoredParts[1].sha256 == "part-1-sha");
+    const auto restoredLinks = b.partHostsForImage(video.id);
+    REQUIRE(restoredLinks.size() == 2);
+    CHECK(restoredLinks[0].url == "https://files.catbox.moe/0.part");
+    CHECK(restoredLinks[1].url == "https://files.catbox.moe/1.part");
+    CHECK(restoredLinks[0].extra["part"] == 0);
+
+    REQUIRE(b.importData(exported, &stats, &error)); // idempotent
+    CHECK(stats.imagesAdded == 0);
+    CHECK(stats.linksAdded == 0);
+}
+
+TEST_CASE("jpeg metadata stripping is lossless")
+{
+    const Bytes clean = encodeJpeg(gradient(32, 24), 90);
+    const Bytes dirty = withExif(clean);
+    CHECK(contains(dirty, "GPS-SECRET"));
+    const Bytes stripped = stripJpegMetadata(dirty);
+    CHECK_FALSE(contains(stripped, "GPS-SECRET"));
+    CHECK(stripped == clean);
+    CHECK(stripJpegMetadata(Bytes{'n', 'o'}).empty());
+}
+
+TEST_CASE("prepare strips metadata and hashes")
+{
+    TempDir dir;
+    const Bytes jpeg = withExif(encodeJpeg(gradient(40, 30), 90));
+    REQUIRE(writeFileAtomic(dir.file("photo.jpg"), jpeg));
+    const auto p = prepareImage(dir.file("photo.jpg"), "", dir.file("staging"), "id1", {});
+    REQUIRE_MESSAGE(p.ok, p.error);
+    CHECK(p.width == 40);
+    CHECK(p.height == 30);
+    CHECK(p.mime == "image/jpeg");
+    CHECK_FALSE(p.converted);
+    const auto staged = readFile(p.stagedPath);
+    REQUIRE(staged);
+    CHECK_FALSE(contains(*staged, "GPS-SECRET"));
+    CHECK(sha256Hex(*staged) == p.sha256);
+}
+
+TEST_CASE("prepare converts and shrinks")
+{
+    TempDir dir;
+    const Bytes png = encodePng(gradient(1200, 900, true));
+    REQUIRE(writeFileAtomic(dir.file("big.png"), png));
+    ImportOptions opts;
+    opts.maxBytes = 200'000;
+    const auto p = prepareImage(dir.file("big.png"), "", dir.file("staging"), "id2", opts);
+    REQUIRE_MESSAGE(p.ok, p.error);
+    CHECK(p.converted);
+    CHECK(p.sizeBytes <= opts.maxBytes);
+    CHECK_FALSE(prepareImage(dir.file("missing.jpg"), "", dir.path, "x", {}).ok);
+}
+
+TEST_CASE("compressToFit is minimal")
+{
+    TempDir dir;
+    REQUIRE(writeFileAtomic(dir.file("big.jpg"), encodeJpeg(gradient(1600, 1200, true), 98)));
+    const int64_t srcSize = fileSize(dir.file("big.jpg"));
+    const int64_t target = srcSize * 6 / 10;
+    const auto r = compressToFit(dir.file("big.jpg"), target, dir.file("out.jpg"));
+    REQUIRE_MESSAGE(r.ok, r.error);
+    CHECK(r.sizeBytes <= target);
+    CHECK(r.width == 1600); // quality alone was enough
+    const auto tiny = compressToFit(dir.file("big.jpg"), 40'000, dir.file("tiny.jpg"));
+    REQUIRE_MESSAGE(tiny.ok, tiny.error);
+    CHECK(tiny.sizeBytes <= 40'000);
+    CHECK(tiny.width < 1600);
+}
+
+TEST_CASE("exif orientation")
+{
+    // Hand-made EXIF with orientation 6 (rotate 90° CW): 20x10 image becomes 10x20.
+    Bytes jpeg = encodeJpeg(gradient(20, 10), 90);
+    const uint8_t tiff[] = {'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0};
+    std::string payload("Exif\0\0", 6);
+    payload.append(reinterpret_cast<const char *>(tiff), sizeof tiff);
+    Bytes seg = {0xFF, 0xE1, uint8_t((payload.size() + 2) >> 8), uint8_t((payload.size() + 2) & 0xFF)};
+    seg.insert(seg.end(), payload.begin(), payload.end());
+    jpeg.insert(jpeg.begin() + 2, seg.begin(), seg.end());
+    CHECK(jpegOrientation(jpeg) == 6);
+    int w = 0, h = 0;
+    REQUIRE(probeSize(jpeg, w, h));
+    CHECK(w == 10);
+    CHECK(h == 20);
+    const Bitmap bmp = decodeImage(jpeg);
+    CHECK(bmp.w == 10);
+    CHECK(bmp.h == 20);
+}
+
+TEST_CASE("settings keep Catbox off for photos by default")
+{
+    TempDir dir;
+    const std::vector<std::string> known = {"pixhost", "imgbox", "imagebam", "catbox"};
+    const std::vector<std::string> defaults = {"pixhost", "imgbox", "imagebam"};
+    Settings s;
+    s.load(dir.file("settings.json"), known, defaults);
+    CHECK(std::find(s.enabledHosts.begin(), s.enabledHosts.end(), "catbox") == s.enabledHosts.end());
+    REQUIRE(s.setHostEnabled("catbox", true));
+
+    Settings reloaded;
+    reloaded.load(dir.file("settings.json"), known, defaults);
+    CHECK(std::find(reloaded.enabledHosts.begin(), reloaded.enabledHosts.end(), "catbox") != reloaded.enabledHosts.end());
+}
+
+TEST_CASE("utilities")
+{
+    CHECK(naturalCompare("img2.jpg", "img10.jpg") < 0);
+    CHECK(urlHost("https://Images4.imgbox.com/a/b.png") == "images4.imgbox.com");
+    CHECK(urlPath("https://imgbox.com/upload/process?x=1") == "/upload/process");
+    CHECK(htmlUnescape("a &amp; b &#39;c&#39; &lt;") == "a & b 'c' <");
+    CHECK(sha256Hex(std::string("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    CHECK(newUuid().size() == 36);
+}
