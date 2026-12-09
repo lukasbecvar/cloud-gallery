@@ -162,7 +162,8 @@ namespace cg
                     if (old && (old->status == HostStatus::Failed || old->status == HostStatus::Skipped || (old->status == HostStatus::Ok && old->imageUrl.empty())))
                     {
                         const bool canConvertFormat = old->hostId == "imagebam" && typeRejected(old->error) && !endsWith(lower(old->variantPath), ".format.jpg");
-                        if (!retryableFailure(old->error) && !canConvertFormat)
+                        const bool canRetryTypeRejected = has(lower(old->error), "type . not accepted") || has(lower(old->error), "type . not allowed");
+                        if (!retryableFailure(old->error) && !canConvertFormat && !canRetryTypeRejected)
                         {
                             record(report, img, hostId, "upload", old->error.empty() ? "permanently rejected" : old->error);
                             continue;
@@ -230,7 +231,8 @@ namespace cg
                     }
                     if (old && (old->status == HostStatus::Failed || old->status == HostStatus::Skipped || (old->status == HostStatus::Ok && old->url.empty())))
                     {
-                        if (!retryableFailure(old->error))
+                        const bool canRetryTypeRejected = has(lower(old->error), "type . not accepted") || has(lower(old->error), "type . not allowed");
+                        if (!retryableFailure(old->error) && !canRetryTypeRejected)
                         {
                             record(report, img, hostId + " part " + std::to_string(part.partIndex + 1), "upload", old->error.empty() ? "permanently rejected" : old->error);
                             continue;
