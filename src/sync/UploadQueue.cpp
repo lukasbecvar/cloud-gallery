@@ -33,6 +33,35 @@ namespace cg
 
         bool hasSuffix(const std::string &s, const std::string &suffix) { return endsWith(toLower(s), suffix); }
 
+        std::string photoSuffix(const ImageRow &img)
+        {
+            if (std::string suffix = fileSuffix(img.originalFilename); !suffix.empty())
+            {
+                return suffix;
+            }
+            if (std::string suffix = fileSuffix(img.stagedPath); !suffix.empty())
+            {
+                return suffix;
+            }
+            if (img.mime == "image/jpeg")
+            {
+                return "jpg";
+            }
+            if (img.mime == "image/png")
+            {
+                return "png";
+            }
+            if (img.mime == "image/gif")
+            {
+                return "gif";
+            }
+            if (img.mime == "image/webp")
+            {
+                return "webp";
+            }
+            return "jpg";
+        }
+
         int64_t backoff(int attempts)
         {
             return nowMs() + std::min<int64_t>(3600, int64_t(30) << std::min(attempts - 1, 7)) * 1000;
@@ -690,6 +719,30 @@ namespace cg
         const std::string k = key(job.imageId, job.hostId);
         const std::string gk = key(img.galleryId, job.hostId);
         const std::string path = uploadPath(job, img);
+        std::string providerPath = path;
+        std::string temporaryUpload;
+        if (!isVideoMime(img.mime) && !path.empty() && fileSuffix(path).empty())
+        {
+            // Cache originals are named by SHA-256 without an extension. HostProvider::checkLocalFile()
+            // checks the actual upload path, so provide a correctly suffixed per-host copy.
+            const std::string suffix = photoSuffix(img);
+            std::string dir = !workDir.empty() ? workDir : parentDir(path);
+            if (dir.empty())
+            {
+                dir = ".";
+            }
+            makeDirs(dir);
+            const std::string candidate = joinPath(dir, img.id + "." + job.hostId + ".source." + suffix);
+            if (copyFile(path, candidate))
+            {
+                providerPath = candidate;
+                temporaryUpload = candidate;
+            }
+            else
+            {
+                log::warn("queue", "cannot create suffixed upload copy for " + img.id + " host=" + job.hostId + " type=" + suffix);
+            }
+        }
 
         job.status = HostStatus::Uploading;
         m_db.saveImageHost(job);
@@ -713,7 +766,7 @@ namespace cg
             std::optional<HostError> err;
             try
             {
-                up = p->upload(path, remote ? &*remote : nullptr, [a](int64_t sent, int64_t total)
+                up = p->upload(providerPath, remote ? &*remote : nullptr, [a](int64_t sent, int64_t total)
                 {
                     *a.sent = sent;
                     if (total > 0)
@@ -729,6 +782,10 @@ namespace cg
             catch (const std::exception &e)
             {
                 err = HostError(job.hostId, HostError::Kind::Network, e.what());
+            }
+            if (!temporaryUpload.empty())
+            {
+                removeFile(temporaryUpload); // provider reads synchronously before returning
             }
             MainQueue::post([=, this]
             {

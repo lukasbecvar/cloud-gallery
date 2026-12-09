@@ -48,6 +48,29 @@ namespace
             std::string m_id;
     };
 
+    class ExtensionCheckingProvider final : public HostProvider
+    {
+        public:
+            explicit ExtensionCheckingProvider(std::vector<std::string> *received): m_received(received) {}
+            std::string id() const override { return "catbox"; }
+            std::string displayName() const override { return "Fake Catbox"; }
+            bool supportsGalleries() const override { return false; }
+            int64_t maxFileSize() const override { return 10 * 1024 * 1024; }
+            std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif", "part"}; }
+            RemoteGallery createGallery(const std::string &) override { return {}; }
+            UploadedImage upload(const std::string &localPath, const RemoteGallery *, ProgressFn) override
+            {
+                checkLocalFile(localPath); // the real providers check this before sending anything
+                m_received->push_back(localPath);
+                UploadedImage out;
+                out.imageUrl = "https://example.invalid/" + fileName(localPath);
+                return out;
+            }
+
+        private:
+            std::vector<std::string> *m_received;
+    };
+
     class RejectPngProvider final : public HostProvider
     {
         public:
@@ -587,6 +610,63 @@ TEST_CASE("sync actually uploads missing photo copies")
         }
     }
     REQUIRE(done);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("extensionless cached originals get a correctly suffixed provider copy")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-suffix-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Suffix", {"catbox"});
+    const Bytes original{1, 2, 3};
+    const std::string sha = sha256Hex(original);
+    const std::string cached = joinPath(dir, sha); // ImageLoader cache names are SHA-256 without extension
+    REQUIRE(writeFileAtomic(cached, original));
+
+    ImageRow img;
+    img.galleryId = gallery.id;
+    img.originalFilename = "0259.jpg";
+    img.mime = "image/jpeg";
+    img.sha256 = sha;
+    img.sizeBytes = int64_t(original.size());
+    db.insertImage(img, {"catbox"});
+
+    ProviderRegistry registry;
+    std::vector<std::string> received;
+    registry.replaceProvider(std::make_unique<ExtensionCheckingProvider>(&received));
+    UploadQueue queue(db, registry);
+    queue.workDir = dir;
+    queue.cachedOriginal = [&](const std::string &) { return cached; };
+    queue.start();
+    queue.kick();
+
+    bool done = false;
+    for (int i = 0; i < 500 && !done; ++i)
+    {
+        MainQueue::drain();
+        queue.tick();
+        const auto hosts = db.imageHosts(img.id);
+        done = !hosts.empty() && hosts.front().status == HostStatus::Ok;
+        if (!done)
+        {
+            SDL_Delay(10);
+        }
+    }
+    if (!done)
+    {
+        const auto hosts = db.imageHosts(img.id);
+        REQUIRE(!hosts.empty());
+        CHECK_MESSAGE(hosts.front().status == HostStatus::Ok, (hosts.front().error));
+    }
+    REQUIRE(done);
+    REQUIRE(received.size() == 1);
+    CHECK(fileSuffix(received.front()) == "jpg");
+    CHECK(fileName(received.front()).find(".source.jpg") != std::string::npos);
+    CHECK(readFile(received.front()) == std::nullopt); // temporary provider copy is removed
+    CHECK(readFile(cached) == original); // cached original remains untouched
     fs::remove_all(dir);
 }
 
