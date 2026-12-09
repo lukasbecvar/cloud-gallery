@@ -132,7 +132,7 @@ namespace
         const bool maximized = (SDL_GetWindowFlags(win) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) != 0;
         if (!maximized)
         {
-            const float b = 5;
+            const float b = 12;
             const bool l = x < b, r = x >= W - b, t = y < b, bo = y >= H - b;
             if (t && l)
             {
@@ -179,6 +179,22 @@ namespace
             return SDL_HITTEST_DRAGGABLE;
         }
         return SDL_HITTEST_NORMAL;
+    }
+
+    SDL_SystemCursor resizeCursor(SDL_HitTestResult hit)
+    {
+        switch (hit)
+        {
+            case SDL_HITTEST_RESIZE_TOPLEFT: return SDL_SYSTEM_CURSOR_NW_RESIZE;
+            case SDL_HITTEST_RESIZE_TOP: return SDL_SYSTEM_CURSOR_N_RESIZE;
+            case SDL_HITTEST_RESIZE_TOPRIGHT: return SDL_SYSTEM_CURSOR_NE_RESIZE;
+            case SDL_HITTEST_RESIZE_RIGHT: return SDL_SYSTEM_CURSOR_E_RESIZE;
+            case SDL_HITTEST_RESIZE_BOTTOMRIGHT: return SDL_SYSTEM_CURSOR_SE_RESIZE;
+            case SDL_HITTEST_RESIZE_BOTTOM: return SDL_SYSTEM_CURSOR_S_RESIZE;
+            case SDL_HITTEST_RESIZE_BOTTOMLEFT: return SDL_SYSTEM_CURSOR_SW_RESIZE;
+            case SDL_HITTEST_RESIZE_LEFT: return SDL_SYSTEM_CURSOR_W_RESIZE;
+            default: return SDL_SYSTEM_CURSOR_COUNT;
+        }
     }
 
     bool saveScreenshot(SDL_Renderer *r, const std::string &path)
@@ -503,7 +519,7 @@ int main(int argc, char **argv)
         in.moved = false;
 
         // cursor
-        const SDL_SystemCursor c = ui.cursor();
+        SDL_SystemCursor c = ui.cursor();
         if (c == SDL_SYSTEM_CURSOR_COUNT)
         {
             if (!cursorHidden)
@@ -519,6 +535,18 @@ int main(int argc, char **argv)
                 SDL_ShowCursor();
                 cursorHidden = false;
             }
+#ifndef SDL_PLATFORM_ANDROID
+            {
+                float mx = 0, my = 0;
+                SDL_GetMouseState(&mx, &my);
+                const SDL_Point p{int(mx), int(my)};
+                const SDL_SystemCursor rc = resizeCursor(hitTest(window, &p, &hit));
+                if (rc != SDL_SYSTEM_CURSOR_COUNT)
+                {
+                    c = rc;
+                }
+            }
+#endif
             if (!cursors.count(c))
             {
                 cursors[c] = SDL_CreateSystemCursor(c);
