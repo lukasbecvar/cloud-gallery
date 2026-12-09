@@ -35,14 +35,6 @@ namespace cg
 
         std::string photoSuffix(const ImageRow &img)
         {
-            if (std::string suffix = fileSuffix(img.originalFilename); !suffix.empty())
-            {
-                return suffix;
-            }
-            if (std::string suffix = fileSuffix(img.stagedPath); !suffix.empty())
-            {
-                return suffix;
-            }
             if (img.mime == "image/jpeg")
             {
                 return "jpg";
@@ -58,6 +50,14 @@ namespace cg
             if (img.mime == "image/webp")
             {
                 return "webp";
+            }
+            if (std::string suffix = fileSuffix(img.stagedPath); !suffix.empty())
+            {
+                return suffix;
+            }
+            if (std::string suffix = fileSuffix(img.originalFilename); !suffix.empty())
+            {
+                return suffix;
             }
             return "jpg";
         }
