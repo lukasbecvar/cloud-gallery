@@ -207,7 +207,7 @@ namespace
             cacheDir = joinPath(dataDir, "cache");
             return;
         }
-        char *pref = SDL_GetPrefPath("", kAppName);
+        char *pref = SDL_GetPrefPath("", "cloud-gallery");
         dataDir = pref ? pref : ".";
         SDL_free(pref);
         while (!dataDir.empty() && (dataDir.back() == '/' || dataDir.back() == '\\'))
