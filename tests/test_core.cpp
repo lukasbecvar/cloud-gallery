@@ -573,6 +573,20 @@ TEST_CASE("exif orientation")
     CHECK(bmp.h == 20);
 }
 
+TEST_CASE("cache limit accepts up to 50 GB and rejects invalid sizes")
+{
+    TempDir dir;
+    const std::string path = dir.file("settings.json");
+    const Json tooLarge = {{"cacheLimitMb", Settings::kCacheMaxMb + 1}};
+    const std::string serialized = tooLarge.dump();
+    REQUIRE(writeFileAtomic(path, serialized.data(), serialized.size()));
+    Settings s;
+    s.load(path, {});
+    CHECK(s.cacheLimitMb == Settings::kCacheMaxMb);
+    CHECK(Settings::kCacheMaxMb == 50 * 1024);
+    CHECK(Settings::kCacheMinMb == 100);
+}
+
 TEST_CASE("settings keep Catbox off for photos by default")
 {
     TempDir dir;

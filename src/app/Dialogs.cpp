@@ -420,7 +420,7 @@ namespace cg
                 }
 
                 section(ui, x, y, "STORAGE");
-                static const int steps[] = {100, 250, 500, 750, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 10240};
+                static const int steps[] = {100, 250, 500, 750, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 10240, 16384, 20480, 30720, 51200};
                 const int nSteps = int(std::size(steps));
                 int cur = 0;
                 for (int i = 0; i < nSteps; ++i)

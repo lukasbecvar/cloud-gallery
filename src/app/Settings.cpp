@@ -64,7 +64,7 @@ namespace cg
                 enabledHosts = known;
             }
         }
-        cacheLimitMb = std::clamp(cacheLimitMb, 100, 10240);
+        cacheLimitMb = std::clamp(cacheLimitMb, kCacheMinMb, kCacheMaxMb);
         thumbSize = std::clamp(thumbSize, 120, 360);
     }
 

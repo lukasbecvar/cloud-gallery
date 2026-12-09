@@ -8,9 +8,11 @@ namespace cg
     struct Settings
     {
             static constexpr int kMinHosts = 2;
+            static constexpr int kCacheMinMb = 100;
+            static constexpr int kCacheMaxMb = 50 * 1024;
             std::vector<std::string> hostOrder; // all hosts, priority order (download order)
             std::vector<std::string> enabledHosts; // new uploads go to these (>= kMinHosts)
-            int cacheLimitMb = 500; // 100 … 10240
+            int cacheLimitMb = 500; // kCacheMinMb … kCacheMaxMb
             bool darkTheme = true;
             bool stripMetadata = true;
             bool adultContent = false;
