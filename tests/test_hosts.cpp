@@ -91,6 +91,16 @@ TEST_CASE("catbox parsers")
     CHECK(kindOf("https://files.catbox.moe/a.png\nhttps://files.catbox.moe/b.png") == HostError::Kind::Rejected);
 }
 
+TEST_CASE("HTTP rate limiting is retryable")
+{
+    HttpResponse r;
+    r.status = 429;
+    r.url = "https://example.invalid/upload";
+    const HostError e = errorFromHttp("test", r);
+    CHECK(e.kind() == HostError::Kind::Transient);
+    CHECK(e.message().find("429") != std::string::npos);
+}
+
 TEST_CASE("catbox provider metadata")
 {
     ProviderRegistry registry;
