@@ -368,6 +368,11 @@ namespace cg
                 m_db.saveImageHost(h);
             }
             m_db.clearStaged(img.id);
+            if (isVideoMime(img.mime))
+            {
+                retryTexture(img.id, 256);
+                retryTexture(img.id, 512);
+            }
             refreshImage(img.id);
         };
         m_queue->onImageChanged = [this](const std::string &galleryId, const std::string &imageId)
