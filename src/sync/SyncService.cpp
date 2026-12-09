@@ -17,6 +17,11 @@ namespace cg
 
         bool copyPresent(const ImageHostRow &h) { return h.status == HostStatus::Ok && !h.imageUrl.empty(); }
         bool partPresent(const PartHostRow &h) { return h.status == HostStatus::Ok && !h.url.empty(); }
+        bool typeRejected(const std::string &error)
+        {
+            const std::string e = lower(error);
+            return has(e, "not accepted") || has(e, "type not accepted") || has(e, "file type not allowed") || has(e, "type not allowed") || has(e, "unsupported file type") || has(e, "file type not supported") || has(e, "unsupported type") || has(e, "invalid file type") || has(e, "format not supported");
+        }
 
         void record(SyncReport &report, const ImageRow &img, const std::string &host, const std::string &phase, const std::string &error)
         {
@@ -174,7 +179,8 @@ namespace cg
                     }
                     if (old && (old->status == HostStatus::Failed || old->status == HostStatus::Skipped || (old->status == HostStatus::Ok && old->imageUrl.empty())))
                     {
-                        if (!retryableFailure(old->error))
+                        const bool canConvertFormat = old->hostId == "imagebam" && typeRejected(old->error) && !endsWith(lower(old->variantPath), ".format.jpg");
+                        if (!retryableFailure(old->error) && !canConvertFormat)
                         {
                             record(report, img, hostId, "upload", old->error.empty() ? "permanently rejected" : old->error);
                             continue;

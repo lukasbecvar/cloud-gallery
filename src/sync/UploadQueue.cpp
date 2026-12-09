@@ -26,6 +26,13 @@ namespace cg
             log::fail("upload", file + " → " + host + ": " + error);
         }
 
+        bool typeRejected(const std::string &error)
+        {
+            return containsI(error, "not accepted") || containsI(error, "type not accepted") || containsI(error, "file type not allowed") || containsI(error, "type not allowed") || containsI(error, "unsupported file type") || containsI(error, "file type not supported") || containsI(error, "unsupported type") || containsI(error, "invalid file type") || containsI(error, "format not supported");
+        }
+
+        bool hasSuffix(const std::string &s, const std::string &suffix) { return endsWith(toLower(s), suffix); }
+
         int64_t backoff(int attempts)
         {
             return nowMs() + std::min<int64_t>(3600, int64_t(30) << std::min(attempts - 1, 7)) * 1000;
@@ -638,7 +645,14 @@ namespace cg
                             log::info("queue", job.hostId + " rejects files of " + std::to_string(sent) + " bytes; learned limit lowered");
                         }
                     }
-                    if ((err && isPermanent(err->kind())) || r.attempts >= kMaxAttempts)
+                    const bool convertibleTypeRejected = err && err->kind() == HostError::Kind::Rejected && typeRejected(r.error) && job.hostId == "imagebam" && !isVideoMime(img.mime) && !hasSuffix(job.variantPath, ".format.jpg") && !m_compressing.count(k);
+                    if (convertibleTypeRejected)
+                    {
+                        // ImageBam rejected the source format. Create a per-host JPEG variant; original bytes stay intact for other hosts.
+                        convertFormatFor(job, img, k);
+                        log::warn("queue", "upload format rejected for " + job.hostId + " " + job.imageId + "; converting to JPEG: " + r.error);
+                    }
+                    else if ((err && isPermanent(err->kind())) || r.attempts >= kMaxAttempts)
                     {
                         r.status = HostStatus::Failed;
                         r.nextAttemptAt = 0;
@@ -648,18 +662,17 @@ namespace cg
                         {
                             onFailed(file, p->displayName(), r.error);
                         }
+                        log::warn("queue", "upload failed " + job.hostId + " " + job.imageId + ": " + r.error);
+                        m_db.saveImageHost(r);
+                        ensureMinCopies(job.imageId);
+                        maybeComplete(job.imageId);
                     }
                     else
                     {
                         r.status = HostStatus::Pending;
                         r.nextAttemptAt = backoff(r.attempts);
-                    }
-                    log::warn("queue", "upload failed " + job.hostId + " " + job.imageId + ": " + r.error);
-                    m_db.saveImageHost(r);
-                    if (r.status == HostStatus::Failed)
-                    {
-                        ensureMinCopies(job.imageId);
-                        maybeComplete(job.imageId);
+                        log::warn("queue", "upload failed " + job.hostId + " " + job.imageId + ": " + r.error);
+                        m_db.saveImageHost(r);
                     }
                 }
                 finishJob(k);
@@ -726,6 +739,110 @@ namespace cg
                 }
             }
         }
+    }
+
+    void UploadQueue::convertFormatFor(ImageHostRow row, const ImageRow &img, const std::string &key)
+    {
+        HostProvider *p = m_registry.get(row.hostId);
+        if (!p)
+        {
+            return;
+        }
+        const std::string k = key;
+        const std::string source = uploadPath(row, img);
+        if (source.empty() || !fileExists(source))
+        {
+            ImageHostRow r = row;
+            r.status = HostStatus::Failed;
+            r.error = "Cannot convert image format for " + p->displayName() + ": local source is not available";
+            r.nextAttemptAt = 0;
+            m_db.saveImageHost(r);
+            noteFailed(img.originalFilename, p->displayName(), r.error);
+            changed(img.galleryId, img.id);
+            return;
+        }
+
+        std::string dir = !workDir.empty() ? workDir : parentDir(source);
+        if (dir.empty())
+        {
+            dir = ".";
+        }
+        makeDirs(dir);
+        const std::string out = joinPath(dir, img.id + "." + row.hostId + ".format.jpg");
+        const std::string oldVariant = row.variantPath;
+        m_compressing.insert(k);
+        row.error = "Converting image format for " + p->displayName() + "…";
+        row.status = HostStatus::Pending;
+        row.nextAttemptAt = 0;
+        m_db.saveImageHost(row);
+        changed(img.galleryId, img.id);
+        log::info("queue", "converting image format for " + row.hostId + " " + img.id + " source=" + fileSuffix(source));
+        auto alive = m_alive;
+        const std::string galleryId = img.galleryId, imageId = img.id, originalFilename = img.originalFilename, hostId = row.hostId, displayName = p->displayName();
+        m_pool.submit([=, this]
+        {
+            bool converted = false;
+            if (const auto bytes = readFile(source); bytes)
+            {
+                const Bitmap bmp = decodeImage(*bytes); // first frame for GIF; original bytes are left untouched
+                if (bmp.valid())
+                {
+                    const Bytes encoded = encodeJpeg(bmp, 95);
+                    converted = !encoded.empty() && writeFileAtomic(out, encoded);
+                }
+            }
+            MainQueue::post([=, this]
+            {
+                if (!*alive)
+                {
+                    return;
+                }
+                m_compressing.erase(k);
+                if (converted)
+                {
+                    auto rows = m_db.imageHosts(imageId);
+                    auto it = std::find_if(rows.begin(), rows.end(), [&](const ImageHostRow &h) { return h.hostId == hostId; });
+                    if (it == rows.end())
+                    {
+                        removeFile(out);
+                        return;
+                    }
+                    ImageHostRow r = *it;
+                    r.variantPath = out;
+                    r.variantSha = sha256Hex(readFile(out).value_or(Bytes{}));
+                    r.status = HostStatus::Pending;
+                    r.error.clear();
+                    r.attempts = 0;
+                    r.nextAttemptAt = 0;
+                    m_db.saveImageHost(r);
+                    if (!oldVariant.empty() && oldVariant != out)
+                    {
+                        removeFile(oldVariant);
+                    }
+                    log::info("queue", "format conversion ready: " + out);
+                }
+                else
+                {
+                    removeFile(out);
+                    ImageHostRow r;
+                    auto rows = m_db.imageHosts(imageId);
+                    auto it = std::find_if(rows.begin(), rows.end(), [&](const ImageHostRow &h) { return h.hostId == hostId; });
+                    if (it != rows.end())
+                    {
+                        r = *it;
+                    }
+                    r.imageId = imageId;
+                    r.hostId = hostId;
+                    r.status = HostStatus::Failed;
+                    r.error = "Cannot convert image format for " + displayName + ": image cannot be decoded or converted to JPEG";
+                    r.nextAttemptAt = 0;
+                    m_db.saveImageHost(r);
+                    noteFailed(originalFilename, displayName, r.error);
+                }
+                changed(galleryId, imageId);
+                kick();
+            });
+        });
     }
 
     void UploadQueue::compressFor(ImageHostRow row, const ImageRow &img)

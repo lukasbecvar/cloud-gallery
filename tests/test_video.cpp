@@ -48,6 +48,33 @@ namespace
             std::string m_id;
     };
 
+    class RejectPngProvider final : public HostProvider
+    {
+        public:
+            explicit RejectPngProvider(std::vector<std::string> *received): m_received(received) {}
+            std::string id() const override { return "imagebam"; }
+            std::string displayName() const override { return "Fake ImageBam"; }
+            bool supportsGalleries() const override { return false; }
+            int64_t maxFileSize() const override { return 10 * 1024 * 1024; }
+            std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif"}; }
+            RemoteGallery createGallery(const std::string &) override { return {}; }
+            UploadedImage upload(const std::string &localPath, const RemoteGallery *, ProgressFn) override
+            {
+                const std::string suffix = fileSuffix(localPath);
+                m_received->push_back(suffix);
+                if (suffix != "jpg" && suffix != "jpeg")
+                {
+                    throw HostError(id(), HostError::Kind::Rejected, fileName(localPath) + ": type ." + suffix + " not accepted");
+                }
+                UploadedImage out;
+                out.imageUrl = "https://example.invalid/imagebam/" + fileName(localPath);
+                return out;
+            }
+
+        private:
+            std::vector<std::string> *m_received;
+    };
+
     class FakeCatbox final : public HostProvider
     {
         public:
@@ -539,6 +566,76 @@ TEST_CASE("sync actually uploads missing photo copies")
         }
     }
     REQUIRE(done);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("ImageBam type rejection retries with per-host JPEG without changing original")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-format-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    const std::string source = joinPath(dir, "original.png");
+    Bitmap bmp;
+    bmp.w = bmp.h = 8;
+    bmp.rgba.resize(size_t(bmp.w) * bmp.h * 4);
+    for (size_t i = 0; i < bmp.rgba.size(); i += 4)
+    {
+        bmp.rgba[i] = 255;
+        bmp.rgba[i + 3] = 255;
+    }
+    const Bytes originalPng = encodePng(bmp);
+    REQUIRE(!originalPng.empty());
+    REQUIRE(writeFileAtomic(source, originalPng));
+
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Format", {"imagebam"});
+    ImageRow img;
+    img.galleryId = gallery.id;
+    img.originalFilename = "original.png";
+    img.mime = "image/png";
+    img.sizeBytes = int64_t(originalPng.size());
+    img.sha256 = sha256Hex(originalPng);
+    img.stagedPath = source;
+    db.insertImage(img, {"imagebam"});
+
+    ProviderRegistry registry;
+    std::vector<std::string> received;
+    registry.replaceProvider(std::make_unique<RejectPngProvider>(&received));
+    UploadQueue queue(db, registry);
+    queue.workDir = dir;
+    queue.cachedOriginal = [&](const std::string &sha) { return joinPath(dir, sha); };
+    queue.start();
+    queue.kick();
+
+    bool done = false;
+    for (int i = 0; i < 500 && !done; ++i)
+    {
+        MainQueue::drain();
+        queue.tick();
+        const auto hosts = db.imageHosts(img.id);
+        done = !hosts.empty() && hosts.front().status == HostStatus::Ok;
+        if (!done)
+        {
+            SDL_Delay(10);
+        }
+    }
+    if (!done)
+    {
+        const auto hosts = db.imageHosts(img.id);
+        REQUIRE(!hosts.empty());
+        CHECK_MESSAGE(hosts.front().status == HostStatus::Ok, (hosts.front().error));
+    }
+    REQUIRE(done);
+    CHECK(std::find(received.begin(), received.end(), "png") != received.end());
+    CHECK(std::find(received.begin(), received.end(), "jpg") != received.end()); // converted retry
+    CHECK(received.size() == 2);
+    const auto originalBytes = readFile(source);
+    REQUIRE(originalBytes);
+    CHECK(*originalBytes == originalPng); // original for other hosts is untouched
+    const auto hosts = db.imageHosts(img.id);
+    REQUIRE(!hosts.empty());
+    CHECK(!hosts.front().variantSha.empty()); // a per-host JPEG copy was created
     fs::remove_all(dir);
 }
 

@@ -62,6 +62,7 @@ namespace cg
             void failGalleryJobs(const std::string &galleryId, const std::string &hostId, const std::string &error);
             void ensureMinCopies(const std::string &imageId);
             void compressFor(ImageHostRow row, const ImageRow &img);
+            void convertFormatFor(ImageHostRow row, const ImageRow &img, const std::string &key);
             void maybeComplete(const std::string &imageId);
             int64_t effectiveLimit(const std::string &hostId) const;
             std::string sourcePath(const ImageRow &img) const;
