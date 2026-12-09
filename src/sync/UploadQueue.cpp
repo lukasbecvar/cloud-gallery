@@ -21,6 +21,11 @@ namespace cg
             return k == HostError::Kind::FormatChanged || k == HostError::Kind::Rejected || k == HostError::Kind::TooLarge || k == HostError::Kind::LocalFile || k == HostError::Kind::Unsupported;
         }
 
+        void noteFailed(const std::string &file, const std::string &host, const std::string &error)
+        {
+            log::fail("upload", file + " → " + host + ": " + error);
+        }
+
         int64_t backoff(int attempts)
         {
             return nowMs() + std::min<int64_t>(3600, int64_t(30) << std::min(attempts - 1, 7)) * 1000;
@@ -160,6 +165,8 @@ namespace cg
                 r.status = HostStatus::Failed;
                 r.error = "Unknown host " + job.hostId;
                 m_db.saveImageHost(r);
+                noteFailed(job.imageId, job.hostId, r.error);
+                changed(qj.galleryId, job.imageId);
                 continue;
             }
             if (m_activePerHost[job.hostId] >= maxPerHost(job.hostId))
@@ -215,6 +222,7 @@ namespace cg
                 r.status = HostStatus::Failed;
                 r.error = "The image is not available locally any more – open it once so it is downloaded, then retry";
                 m_db.saveImageHost(r);
+                noteFailed(img->originalFilename, p->displayName(), r.error);
                 changed(img->galleryId, img->id);
                 continue;
             }
@@ -234,6 +242,7 @@ namespace cg
                 ++r.tooLarge;
                 r.error = "File too large for " + p->displayName();
                 m_db.saveImageHost(r);
+                noteFailed(img->originalFilename, p->displayName(), r.error);
                 ensureMinCopies(job.imageId);
                 maybeComplete(job.imageId);
                 changed(img->galleryId, img->id);
@@ -270,6 +279,7 @@ namespace cg
             ph.error = message;
             ph.nextAttemptAt = 0;
             m_db.savePartHost(ph);
+            noteFailed(img.originalFilename + " part " + ph.partId, p ? p->displayName() : ph.hostId, message);
             changed(img.galleryId, img.id);
             maybeComplete(img.id);
         };
@@ -416,9 +426,11 @@ namespace cg
                     {
                         r.status = HostStatus::Failed;
                         r.nextAttemptAt = 0;
+                        const std::string file = originalFilename + " part " + std::to_string(part.partIndex + 1);
+                        noteFailed(file, p->displayName(), r.error);
                         if (kind != HostError::Kind::TooLarge && onFailed)
                         {
-                            onFailed(originalFilename + " part " + std::to_string(part.partIndex + 1), p->displayName(), r.error);
+                            onFailed(file, p->displayName(), r.error);
                         }
                     }
                     else
@@ -493,10 +505,12 @@ namespace cg
                 else
                 {
                     const int attempts = ++m_galleryAttempts[gk];
-                    log::warn("queue", "gallery creation failed on " + hostId + ": " + err->message());
-                    if (isPermanent(err->kind()) || attempts >= kMaxAttempts)
+                    const std::string error = err ? err->message() : "unknown gallery creation error";
+                    const HostError::Kind kind = err ? err->kind() : HostError::Kind::Network;
+                    log::warn("queue", "gallery creation failed on " + hostId + ": " + error);
+                    if (isPermanent(kind) || attempts >= kMaxAttempts)
                     {
-                        failGalleryJobs(galleryId, hostId, err->message());
+                        failGalleryJobs(galleryId, hostId, error);
                         m_galleryAttempts.erase(gk);
                     }
                     else
@@ -522,6 +536,8 @@ namespace cg
             r.status = HostStatus::Failed;
             r.error = error;
             m_db.saveImageHost(r);
+            const auto img = m_db.image(job.imageId);
+            noteFailed(img ? img->originalFilename : job.imageId, hostId, error);
             changed(galleryId, job.imageId);
         }
     }
@@ -610,8 +626,8 @@ namespace cg
                 }
                 else
                 {
-                    r.error = err->message();
-                    if (err->kind() == HostError::Kind::TooLarge)
+                    r.error = err ? err->message() : "unknown upload error";
+                    if (err && err->kind() == HostError::Kind::TooLarge)
                     {
                         ++r.tooLarge;
                         const int64_t sent = fileSize(path);
@@ -622,13 +638,15 @@ namespace cg
                             log::info("queue", job.hostId + " rejects files of " + std::to_string(sent) + " bytes; learned limit lowered");
                         }
                     }
-                    if (isPermanent(err->kind()) || r.attempts >= kMaxAttempts)
+                    if ((err && isPermanent(err->kind())) || r.attempts >= kMaxAttempts)
                     {
                         r.status = HostStatus::Failed;
                         r.nextAttemptAt = 0;
-                        if (err->kind() != HostError::Kind::TooLarge && onFailed)
+                        const std::string file = m_active.count(k) ? m_active[k].filename : job.imageId;
+                        noteFailed(file, p->displayName(), r.error);
+                        if ((!err || err->kind() != HostError::Kind::TooLarge) && onFailed)
                         {
-                            onFailed(m_active.count(k) ? m_active[k].filename : job.imageId, p->displayName(), err->message());
+                            onFailed(file, p->displayName(), r.error);
                         }
                     }
                     else
@@ -636,7 +654,7 @@ namespace cg
                         r.status = HostStatus::Pending;
                         r.nextAttemptAt = backoff(r.attempts);
                     }
-                    log::warn("queue", "upload failed " + job.hostId + " " + job.imageId + ": " + err->message());
+                    log::warn("queue", "upload failed " + job.hostId + " " + job.imageId + ": " + r.error);
                     m_db.saveImageHost(r);
                     if (r.status == HostStatus::Failed)
                     {

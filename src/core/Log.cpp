@@ -11,6 +11,8 @@ namespace cg::log
     {
         std::mutex g_mutex;
         std::FILE *g_file = nullptr;
+        std::FILE *g_failedFile = nullptr;
+        std::string g_failedPath;
         bool g_debug = false;
     }
 
@@ -26,6 +28,12 @@ namespace cg::log
             std::filesystem::rename(path, path + ".1", ec);
         }
         g_file = std::fopen(path.c_str(), "a");
+        g_failedPath = joinPath(logDir, "failed-uploads.log");
+        if (std::filesystem::file_size(g_failedPath, ec) > 2 * 1024 * 1024 && !ec)
+        {
+            std::filesystem::rename(g_failedPath, g_failedPath + ".1", ec);
+        }
+        g_failedFile = std::fopen(g_failedPath.c_str(), "a");
     }
 
     void setDebug(bool on)
@@ -57,5 +65,32 @@ namespace cg::log
             std::fprintf(g_file, "%s.%03d [%s] %s: %s\n", ts, int(ms % 1000), names[int(level)], category, message.c_str());
             std::fflush(g_file);
         }
+    }
+
+    void fail(const char *category, const std::string &message)
+    {
+        write(Level::Error, category, message);
+        const int64_t ms = nowMs();
+        const std::time_t t = std::time_t(ms / 1000);
+        std::tm tm{};
+#ifdef _WIN32
+        localtime_s(&tm, &t);
+#else
+        localtime_r(&t, &tm);
+#endif
+        char ts[32];
+        std::strftime(ts, sizeof ts, "%Y-%m-%dT%H:%M:%S", &tm);
+        std::lock_guard l(g_mutex);
+        if (g_failedFile)
+        {
+            std::fprintf(g_failedFile, "%s.%03d [%s] %s\n", ts, int(ms % 1000), category, message.c_str());
+            std::fflush(g_failedFile);
+        }
+    }
+
+    std::string failedLogPath()
+    {
+        std::lock_guard l(g_mutex);
+        return g_failedPath;
     }
 }

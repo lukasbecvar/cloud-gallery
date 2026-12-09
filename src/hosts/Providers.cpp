@@ -84,7 +84,7 @@ namespace cg
         }
         if (r.status == 429)
         {
-            return HostError(host, HostError::Kind::Rejected, "rate limited (HTTP 429)");
+            return HostError(host, HostError::Kind::Transient, "rate limited (HTTP 429); retry later");
         }
         return HostError(host, HostError::Kind::Http, "HTTP " + std::to_string(r.status) + " from " + urlPath(r.url));
     }

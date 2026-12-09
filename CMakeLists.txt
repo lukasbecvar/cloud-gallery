@@ -97,6 +97,7 @@ add_library(cg_core STATIC
     src/db/Database.cpp src/db/Exchange.cpp
     src/media/Image.cpp src/media/Video.cpp src/media/StbImpl.cpp
     src/sync/UploadQueue.cpp src/sync/VideoParts.cpp src/sync/ImageLoader.cpp
+    src/sync/SyncService.cpp
     src/app/Settings.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/assets.cpp)
 target_include_directories(cg_core PUBLIC src third_party/stb third_party)

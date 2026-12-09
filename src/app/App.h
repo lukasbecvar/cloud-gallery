@@ -65,6 +65,7 @@ namespace cg
             void frame(Ui &ui);
             bool busy() const;
             void openDrawer() { m_drawerOpen = true; }
+            void syncAll(); // check every media on every supported host and queue missing copies
             bool requestQuit();
             bool quitConfirmed() const { return m_quit; }
             void dropFiles(const std::vector<std::string> &paths);

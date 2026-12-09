@@ -155,6 +155,7 @@ namespace cg
             std::vector<ImageHostRow> imageHosts(const std::string &imageId) const;
             std::map<std::string, std::vector<ImageHostRow>> imageHostsForGallery(const std::string &galleryId) const;
             std::vector<ImageHostRow> allImageHosts() const;
+            bool ensureImageHost(const std::string &imageId, const std::string &hostId); // insert a pending copy if missing
             void saveImageHost(const ImageHostRow &row);
             std::vector<MediaPart> mediaParts(const std::string &imageId) const;
             std::optional<MediaPart> mediaPart(const std::string &partId) const;

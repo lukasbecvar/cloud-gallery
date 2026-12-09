@@ -621,6 +621,13 @@ namespace cg
             ui.openMenu(shareR.x, shareR.bottom() + 4, items, 290);
         }
         right -= shareW + 4;
+        const float syncW = narrow ? 44 : 84;
+        const Rect syncR{right - syncW, hy, syncW, hh};
+        if (ui.button(ui.id("sync"), syncR, narrow ? "" : "Sync", "refresh", ButtonStyle::Ghost))
+        {
+            app.syncAll();
+        }
+        right -= syncW + 4;
         const Rect refreshR{right - 44, hy, 44, hh};
         if (ui.iconButton(ui.id("refresh"), refreshR, "refresh", "Refresh (F5)"))
         {

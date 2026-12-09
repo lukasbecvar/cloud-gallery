@@ -5,6 +5,7 @@
 #include "core/Util.h"
 #include "media/Video.h"
 #include "net/Http.h"
+#include "sync/SyncService.h"
 #include "sync/VideoParts.h"
 #include <algorithm>
 #include <atomic>
@@ -860,6 +861,27 @@ namespace cg
         m_galleriesDirty = true;
         m_queue->kick();
         toast(n ? "Retrying " + std::to_string(n) + " uploads" : "Nothing to retry");
+    }
+
+    void App::syncAll()
+    {
+        if (!m_registry || !m_loader || !m_queue)
+        {
+            return;
+        }
+        SyncService sync(m_db, *m_registry, *m_loader, *m_queue);
+        const SyncReport report = sync.checkAndQueue();
+        reloadImages();
+        reloadGalleries();
+        m_galleriesDirty = m_imagesDirty = true;
+        m_lastStats = 0;
+        const int inProgress = report.queued + report.retried + report.alreadyPending;
+        std::string msg = "Sync: " + std::to_string(report.checked) + " checked, " + std::to_string(report.complete) + " complete, " + std::to_string(inProgress) + " queued/retrying";
+        if (report.failed > 0)
+        {
+            msg += ", " + std::to_string(report.failed) + " failed – " + log::failedLogPath();
+        }
+        toast(msg);
     }
 
     void App::commitImageOrder()

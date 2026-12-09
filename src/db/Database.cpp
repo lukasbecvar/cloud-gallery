@@ -530,6 +530,13 @@ namespace cg
         return out;
     }
 
+    bool Database::ensureImageHost(const std::string &imageId, const std::string &hostId)
+    {
+        const int64_t before = sqlite3_total_changes(m_db);
+        Stmt(m_db, "INSERT OR IGNORE INTO image_hosts(image_id, host_id, status) VALUES(?,?,'pending')").bind(imageId, hostId).run();
+        return sqlite3_total_changes(m_db) > before;
+    }
+
     void Database::saveImageHost(const ImageHostRow &r)
     {
         Stmt(m_db,

@@ -1,5 +1,6 @@
 // core: DB repository, export/import, image preparation, no network
 #include "app/Settings.h"
+#include "core/Log.h"
 #include "core/Util.h"
 #include "db/Database.h"
 #include "media/Image.h"
@@ -571,6 +572,19 @@ TEST_CASE("exif orientation")
     const Bitmap bmp = decodeImage(jpeg);
     CHECK(bmp.w == 10);
     CHECK(bmp.h == 20);
+}
+
+TEST_CASE("failed upload log is separate and includes the reason")
+{
+    TempDir dir;
+    cg::log::init(dir.path);
+    cg::log::fail("upload", "photo.jpg → Pixhost: rejected – type not accepted");
+    const auto bytes = readFile(cg::log::failedLogPath());
+    REQUIRE(bytes);
+    const std::string text(bytes->begin(), bytes->end());
+    CHECK(text.find("photo.jpg → Pixhost") != std::string::npos);
+    CHECK(text.find("type not accepted") != std::string::npos);
+    CHECK(cg::log::failedLogPath().find("failed-uploads.log") != std::string::npos);
 }
 
 TEST_CASE("cache limit accepts up to 50 GB and rejects invalid sizes")

@@ -3,10 +3,12 @@
 #include "hosts/Providers.h"
 #include "media/Video.h"
 #include "sync/ImageLoader.h"
+#include "sync/SyncService.h"
 #include "sync/UploadQueue.h"
 #include "sync/VideoParts.h"
 #include <doctest.h>
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -19,6 +21,32 @@ namespace
     {
         return std::string(CG_FIXTURES_DIR) + "/video/sample.mp4";
     }
+
+    class FakeSyncProvider final : public HostProvider
+    {
+        public:
+            explicit FakeSyncProvider(std::string id): m_id(std::move(id)) {}
+            std::string id() const override { return m_id; }
+            std::string displayName() const override { return "Fake " + m_id; }
+            bool supportsGalleries() const override { return false; }
+            int64_t maxFileSize() const override { return 10 * 1024 * 1024; }
+            std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif", "webp", "part"}; }
+            RemoteGallery createGallery(const std::string &) override { return {}; }
+            UploadedImage upload(const std::string &localPath, const RemoteGallery *, ProgressFn progress) override
+            {
+                if (progress)
+                {
+                    progress(fileSize(localPath), fileSize(localPath));
+                }
+                UploadedImage out;
+                out.imageUrl = "https://example.invalid/" + m_id + "/" + fileName(localPath);
+                out.thumbUrl = out.imageUrl;
+                return out;
+            }
+
+        private:
+            std::string m_id;
+    };
 
     class FakeCatbox final : public HostProvider
     {
@@ -377,4 +405,224 @@ TEST_CASE("video parts upload through Catbox one part at a time")
     }
     CHECK(db.imageHosts(video.id).empty());
     fs::remove_all(dir);
+}
+
+TEST_CASE("sync checks photo copies on every host and retries recoverable failures")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-sync-photo-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Sync", {});
+    ImageRow img;
+    img.galleryId = gallery.id;
+    img.originalFilename = "photo.jpg";
+    img.sha256 = "photo-sha";
+    img.mime = "image/jpeg";
+    img.sizeBytes = 3;
+    db.insertImage(img, {});
+
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    const Bytes original{1, 2, 3};
+    REQUIRE(writeFileAtomic(loader.fullPath(img.sha256), original));
+    ProviderRegistry registry;
+    UploadQueue queue(db, registry);
+    SyncService sync(db, registry, loader, queue);
+
+    const auto ids = registry.ids();
+    REQUIRE(ids.size() >= 2);
+    // Keep one copy, leave one transiently failed, leave everything else missing.
+    db.ensureImageHost(img.id, ids[0]);
+    auto hosts = db.imageHosts(img.id);
+    for (auto &h : hosts)
+    {
+        if (h.hostId == ids[0])
+        {
+            h.status = HostStatus::Ok;
+            h.imageUrl = "https://example.invalid/a.jpg";
+            db.saveImageHost(h);
+        }
+    }
+    db.ensureImageHost(img.id, ids[1]);
+    hosts = db.imageHosts(img.id);
+    for (auto &h : hosts)
+    {
+        if (h.hostId == ids[1])
+        {
+            h.status = HostStatus::Failed;
+            h.error = "network error: timeout";
+            h.attempts = 3;
+            h.nextAttemptAt = 12345;
+            db.saveImageHost(h);
+        }
+    }
+
+    const SyncReport report = sync.checkAndQueue();
+    CHECK(report.checked == 1);
+    CHECK(report.photos == 1);
+    CHECK(report.videos == 0);
+    CHECK(report.complete == 0);
+    CHECK(report.queued + report.retried + report.alreadyPending >= ids.size() - 1);
+    CHECK(report.retried >= 1);
+    CHECK(report.failed == 0);
+
+    hosts = db.imageHosts(img.id);
+    CHECK(hosts.size() == ids.size());
+    for (const std::string &id : ids)
+    {
+        const auto it = std::find_if(hosts.begin(), hosts.end(), [&](const ImageHostRow &h) { return h.hostId == id; });
+        REQUIRE(it != hosts.end());
+        if (id == ids[0])
+        {
+            CHECK(it->status == HostStatus::Ok); // already backed up copy is preserved
+        }
+        else
+        {
+            CHECK(it->status == HostStatus::Pending);
+            CHECK(it->error.empty());
+            CHECK(it->attempts == 0);
+            CHECK(it->nextAttemptAt == 0);
+        }
+    }
+    fs::remove_all(dir);
+}
+
+TEST_CASE("sync actually uploads missing photo copies")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-sync-upload-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Sync upload", {});
+    ImageRow img;
+    img.galleryId = gallery.id;
+    img.originalFilename = "photo.jpg";
+    img.sha256 = sha256Hex(Bytes{1, 2, 3});
+    img.mime = "image/jpeg";
+    img.sizeBytes = 3;
+    db.insertImage(img, {});
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    REQUIRE(writeFileAtomic(loader.fullPath(img.sha256), Bytes{1, 2, 3}));
+
+    ProviderRegistry registry;
+    const auto ids = registry.ids();
+    for (const std::string &id : ids)
+    {
+        registry.replaceProvider(std::make_unique<FakeSyncProvider>(id));
+    }
+    UploadQueue queue(db, registry);
+    queue.cachedOriginal = [&loader](const std::string &sha) { return loader.fullPath(sha); };
+    queue.start();
+    SyncService sync(db, registry, loader, queue);
+    const SyncReport report = sync.checkAndQueue();
+    CHECK(report.queued + report.retried + report.alreadyPending >= ids.size());
+
+    bool done = false;
+    for (int i = 0; i < 500 && !done; ++i)
+    {
+        MainQueue::drain();
+        queue.tick();
+        const auto hosts = db.imageHosts(img.id);
+        done = hosts.size() == ids.size() && std::all_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.status == HostStatus::Ok; });
+        if (!done)
+        {
+            SDL_Delay(10);
+        }
+    }
+    if (!done)
+    {
+        for (const ImageHostRow &h : db.imageHosts(img.id))
+        {
+            CHECK_MESSAGE(h.status == HostStatus::Ok, (h.hostId + ": " + h.status + " " + h.error));
+        }
+    }
+    REQUIRE(done);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("sync scans complete and recoverable/permanently rejected video parts")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-sync-video-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Video sync", {"catbox"});
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    ProviderRegistry registry;
+    UploadQueue queue(db, registry);
+    SyncService sync(db, registry, loader, queue);
+
+    ImageRow video;
+    video.galleryId = gallery.id;
+    video.originalFilename = "clip.mp4";
+    video.mime = "video/mp4";
+    video.sha256 = "video-sha";
+    MediaPart part;
+    part.id = "part-id";
+    part.imageId = video.id; // insertVideo assigns a real image id
+    part.partIndex = 0;
+    part.offsetBytes = 0;
+    part.sizeBytes = 4;
+    part.sha256 = "part-sha";
+    // insertVideo needs a real image id; let it create one, then inspect its generated part.
+    video.id = newUuid();
+    part.imageId = video.id;
+    std::vector<MediaPart> parts{part};
+    db.insertVideo(video, parts);
+    REQUIRE(db.mediaParts(video.id).size() == 1);
+    const std::string partId = db.mediaParts(video.id).front().id;
+
+    auto links = db.partHostsForImage(video.id);
+    REQUIRE(links.size() == 1);
+    auto h = links.front();
+    h.status = HostStatus::Ok;
+    h.url = "https://files.catbox.moe/a.part";
+    db.savePartHost(h);
+    SyncReport completeReport = sync.checkAndQueue();
+    CHECK(completeReport.videos == 1);
+    CHECK(completeReport.complete == 1);
+    CHECK(completeReport.queued == 0);
+    CHECK(completeReport.retried == 0);
+
+    h.status = HostStatus::Failed;
+    h.url.clear();
+    h.error = "network error: timeout";
+    h.attempts = UploadQueue::kMaxAttempts;
+    h.nextAttemptAt = 12345;
+    db.savePartHost(h);
+    SyncReport retryReport = sync.checkAndQueue();
+    CHECK(retryReport.retried == 1);
+    links = db.partHostsForImage(video.id);
+    REQUIRE(links.size() == 1);
+    CHECK(links.front().partId == partId);
+    CHECK(links.front().status == HostStatus::Pending);
+    CHECK(links.front().attempts == 0);
+    CHECK(links.front().nextAttemptAt == 0);
+    CHECK(links.front().error.empty());
+    CHECK(retryReport.failed >= 1); // source is not local; no remote video is downloaded
+
+    h.status = HostStatus::Failed;
+    h.error = "catbox: rejected: type .part not accepted";
+    db.savePartHost(h);
+    const SyncReport permanentReport = sync.checkAndQueue();
+    CHECK(permanentReport.retried == 0);
+    links = db.partHostsForImage(video.id);
+    REQUIRE(links.size() == 1);
+    CHECK(links.front().status == HostStatus::Failed);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("sync retry classification avoids permanently rejected uploads")
+{
+    CHECK(SyncService::retryableFailure("network error: timeout"));
+    CHECK(SyncService::retryableFailure("HTTP 500 from /upload"));
+    CHECK(SyncService::retryableFailure("rate limited (HTTP 429)"));
+    CHECK_FALSE(SyncService::retryableFailure("x: type .foo not accepted"));
+    CHECK_FALSE(SyncService::retryableFailure("File type not allowed."));
+    CHECK_FALSE(SyncService::retryableFailure("host changed its page/response format; provider needs an update"));
+    CHECK_FALSE(SyncService::retryableFailure("cannot read local copy"));
+    CHECK_FALSE(SyncService::retryableFailure("unknown host"));
 }
