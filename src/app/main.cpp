@@ -230,8 +230,23 @@ namespace
         {
             dataDir.pop_back();
         }
-        cacheDir = joinPath(dataDir, "cache");
+        const char *home = SDL_getenv("HOME");
+#ifdef _WIN32
+        if (!home || !*home)
+        {
+            home = SDL_getenv("USERPROFILE");
+        }
+#endif
+        if (home && *home)
+        {
+            cacheDir = joinPath(joinPath(home, ".cache"), "cloud-gallery");
+        }
+        else
+        {
+            cacheDir = joinPath(dataDir, "cache");
+        }
         makeDirs(dataDir);
+        makeDirs(cacheDir);
         const std::string db = joinPath(dataDir, "cloud-gallery.sqlite");
         if (!fileExists(db))
         {
