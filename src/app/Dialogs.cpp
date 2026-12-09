@@ -13,15 +13,20 @@ namespace cg
         {
             Gfx &g = ui.g;
             const Theme &t = ui.t;
-            w = std::min(w, ui.W - 24);
-            h = std::min(h, ui.H - 24);
+            const bool mobile = ui.W < 600;
+            const float pad = mobile ? 12 : 24;
+            const float margin = mobile ? 8 : 12;
+            w = std::clamp(w, 1.f, std::max(1.f, ui.W - 2 * margin));
+            h = std::clamp(h, 1.f, std::max(1.f, ui.H - 2 * margin));
+            const float header = mobile ? 52 : 64;
+            const float footerH = mobile ? 108 : 72;
             const float a = ui.anim(ui.id("dlg-anim", animKey), 1.f, 18.f, 0.f);
             g.fillRect({0, 0, ui.W, ui.H}, t.scrim.alpha(a));
             const Rect r{ui.W / 2 - w / 2, ui.H / 2 - h / 2 + (1 - a) * 16, w, h};
             g.shadow(r, 8, 24, Color::rgb(0x000000, uint8_t(0x70 * a)));
             g.fillRect(r, t.surface, 8);
             g.strokeRect(r, t.border, 8);
-            g.text(FontWeight::SemiBold, 20, r.x + 24, r.y + 20, title, t.text);
+            g.text(FontWeight::SemiBold, mobile ? 18 : 20, r.x + pad, r.y + (mobile ? 12 : 20), title, t.text);
             if (ui.in.key(SDLK_ESCAPE) || ui.in.key(SDLK_AC_BACK))
             {
                 closeReq = true;
@@ -30,30 +35,54 @@ namespace cg
             {
                 closeReq = true;
             }
-            return {r.x + 24, r.y + 64, r.w - 48, r.h - 64 - 72};
+            return {r.x + pad, r.y + header, r.w - 2 * pad, std::max(0.f, r.h - header - footerH)};
         }
 
         int footer(Ui &ui, const Rect &content, const char *primary, bool primaryEnabled, bool danger, const char *cancel = "Cancel")
         {
-            const float y = content.bottom() + 16;
+            const bool mobile = ui.W < 600;
+            const float y = content.bottom() + (mobile ? 12 : 16);
             int res = 0;
-            const float pw = std::max(100.f, ui.g.textWidth(FontWeight::SemiBold, 14, primary) + 36);
-            const Rect pr{content.right() - pw, y, pw, 40};
-            if (primaryEnabled)
+            if (mobile)
             {
-                if (ui.button(ui.id("dlg-ok"), pr, primary, "", danger ? ButtonStyle::Danger : ButtonStyle::Primary))
+                const Rect pr{content.x, y, content.w, 42};
+                if (primaryEnabled)
                 {
-                    res = 1;
+                    if (ui.button(ui.id("dlg-ok"), pr, primary, "", danger ? ButtonStyle::Danger : ButtonStyle::Primary))
+                    {
+                        res = 1;
+                    }
+                }
+                else
+                {
+                    ui.g.fillRect(pr, ui.t.surface2, ui.t.radius);
+                    ui.g.textIn(FontWeight::SemiBold, 14, pr, primary, ui.t.textDim, 1);
+                }
+                if (cancel && ui.button(ui.id("dlg-cancel"), {content.x, y + 48, content.w, 42}, cancel, "", ButtonStyle::Ghost))
+                {
+                    res = -1;
                 }
             }
             else
             {
-                ui.g.fillRect(pr, ui.t.surface2, ui.t.radius);
-                ui.g.textIn(FontWeight::SemiBold, 14, pr, primary, ui.t.textDim, 1);
-            }
-            if (cancel && ui.button(ui.id("dlg-cancel"), {pr.x - 104, y, 96, 40}, cancel, "", ButtonStyle::Ghost))
-            {
-                res = -1;
+                const float pw = std::min(content.w, std::max(100.f, ui.g.textWidth(FontWeight::SemiBold, 14, primary) + 36));
+                const Rect pr{content.right() - pw, y, pw, 40};
+                if (primaryEnabled)
+                {
+                    if (ui.button(ui.id("dlg-ok"), pr, primary, "", danger ? ButtonStyle::Danger : ButtonStyle::Primary))
+                    {
+                        res = 1;
+                    }
+                }
+                else
+                {
+                    ui.g.fillRect(pr, ui.t.surface2, ui.t.radius);
+                    ui.g.textIn(FontWeight::SemiBold, 14, pr, primary, ui.t.textDim, 1);
+                }
+                if (cancel && ui.button(ui.id("dlg-cancel"), {std::max(content.x, pr.x - 104), y, 96, 40}, cancel, "", ButtonStyle::Ghost))
+                {
+                    res = -1;
+                }
             }
             if (primaryEnabled && (ui.in.key(SDLK_RETURN) || ui.in.key(SDLK_KP_ENTER)))
             {
@@ -253,9 +282,10 @@ namespace cg
             case App::Dialog::Settings:
             {
                 auto &s = app.m_settings;
-                const Rect c = frame(ui, "Settings", 640, 900, d.openedAt, uint64_t(d.kind), closeReq);
+                const bool mobile = ui.W < 600;
+                const Rect c = frame(ui, "Settings", mobile ? ui.W - 16 : 640, mobile ? ui.H - 16 : 900, d.openedAt, uint64_t(d.kind), closeReq);
                 const Ui::Id sid = ui.id("settings-scroll");
-                const float contentH = 1000;
+                const float contentH = mobile ? 1500 : 1000;
                 const float off = ui.beginScroll(sid, {c.x - 8, c.y, c.w + 16, c.h}, contentH);
                 const float x = c.x;
                 float y = c.y - off;
@@ -273,19 +303,38 @@ namespace cg
                     {
                         app.toast("At least 2 hosts must stay enabled");
                     }
-                    g.text(FontWeight::SemiBold, 14, x + 56, y + 4, std::to_string(i + 1) + ". " + app.hostName(id), t.text);
                     char mb[32];
                     std::snprintf(mb, sizeof mb, "%.0f MB", p ? p->maxFileSize() / 1e6 : 0.0);
-                    g.text(FontWeight::Regular, 12, x + 56, y + 24, std::string(p && p->supportsGalleries() ? "gallery with link" : "images only") + " · max " + mb, t.textDim);
-                    if (i > 0 && ui.iconButton(hid ^ 1, {x + w - 80, y + 4, 36, 36}, "arrow-up", "Higher priority"))
+                    const std::string title = std::to_string(i + 1) + ". " + app.hostName(id);
+                    const std::string meta = std::string(p && p->supportsGalleries() ? "gallery with link" : "images only") + " · max " + mb;
+                    if (mobile)
                     {
-                        s.moveHost(id, -1);
+                        g.textIn(FontWeight::SemiBold, 14, {x + 56, y + 4, w - 56, 18}, title, t.text, 0, true);
+                        g.textIn(FontWeight::Regular, 12, {x + 56, y + 24, w - 56, 18}, meta, t.textDim, 0, true);
+                        if (i > 0 && ui.iconButton(hid ^ 1, {x + w - 80, y + 48, 36, 36}, "arrow-up", "Higher priority"))
+                        {
+                            s.moveHost(id, -1);
+                        }
+                        if (i + 1 < s.hostOrder.size() && ui.iconButton(hid ^ 2, {x + w - 40, y + 48, 36, 36}, "arrow-down", "Lower priority"))
+                        {
+                            s.moveHost(id, 1);
+                        }
+                        y += 92;
                     }
-                    if (i + 1 < s.hostOrder.size() && ui.iconButton(hid ^ 2, {x + w - 40, y + 4, 36, 36}, "arrow-down", "Lower priority"))
+                    else
                     {
-                        s.moveHost(id, 1);
+                        g.textIn(FontWeight::SemiBold, 14, {x + 56, y + 4, w - 100, 18}, title, t.text, 0, true);
+                        g.textIn(FontWeight::Regular, 12, {x + 56, y + 24, w - 100, 18}, meta, t.textDim, 0, true);
+                        if (i > 0 && ui.iconButton(hid ^ 1, {x + w - 80, y + 4, 36, 36}, "arrow-up", "Higher priority"))
+                        {
+                            s.moveHost(id, -1);
+                        }
+                        if (i + 1 < s.hostOrder.size() && ui.iconButton(hid ^ 2, {x + w - 40, y + 4, 36, 36}, "arrow-down", "Lower priority"))
+                        {
+                            s.moveHost(id, 1);
+                        }
+                        y += 50;
                     }
-                    y += 50;
                 }
 
                 section(ui, x, y, "UPLOADING");
@@ -318,30 +367,57 @@ namespace cg
                 {
                     s.save();
                 }
-                g.text(FontWeight::Regular, 14, x, y + 9, "Thumbnail size", t.text);
                 float ts = float(s.thumbSize);
-                if (ui.slider(ui.id("set-thumbs"), {x + 130, y, w - 130, 40}, ts, 120, 360, 10))
+                if (mobile)
                 {
-                    s.thumbSize = int(ts);
+                    g.text(FontWeight::Regular, 14, x, y + 4, "Thumbnail size", t.text);
+                    if (ui.slider(ui.id("set-thumbs"), {x, y + 28, w, 40}, ts, 120, 360, 10))
+                    {
+                        s.thumbSize = int(ts);
+                    }
+                    y += 76;
+                }
+                else
+                {
+                    g.text(FontWeight::Regular, 14, x, y + 9, "Thumbnail size", t.text);
+                    if (ui.slider(ui.id("set-thumbs"), {x + 130, y, w - 130, 40}, ts, 120, 360, 10))
+                    {
+                        s.thumbSize = int(ts);
+                    }
+                    y += 48;
                 }
                 if (ui.in.released[0] && ui.activeId() == ui.id("set-thumbs"))
                 {
                     s.save();
                 }
-                y += 48;
 
                 section(ui, x, y, "BACKUP & TRANSFER");
                 y += g.textBlock(FontWeight::Regular, 12, {x, y, w, 40}, "Export all galleries to one small .cgallery file (links only – no image files) and import it on another device. " "Importing merges: nothing is duplicated, newer changes win.", t.textDim) + 8;
                 switchRow("set-secrets", "Include edit/delete links (keep the file private – anyone with it can delete your images)", d.exportSecrets);
-                if (ui.button(ui.id("set-export"), {x, y + 4, 170, 40}, "Export library…", "download", ButtonStyle::Primary))
+                if (mobile)
                 {
-                    app.chooseExport(d.exportSecrets);
+                    if (ui.button(ui.id("set-export"), {x, y + 4, w, 44}, "Export library…", "download", ButtonStyle::Primary))
+                    {
+                        app.chooseExport(d.exportSecrets);
+                    }
+                    if (ui.button(ui.id("set-import"), {x, y + 54, w, 44}, "Import library…", "cloud-upload", ButtonStyle::Ghost))
+                    {
+                        app.chooseImport();
+                    }
+                    y += 104;
                 }
-                if (ui.button(ui.id("set-import"), {x + 180, y + 4, 170, 40}, "Import library…", "cloud-upload", ButtonStyle::Ghost))
+                else
                 {
-                    app.chooseImport();
+                    if (ui.button(ui.id("set-export"), {x, y + 4, 170, 40}, "Export library…", "download", ButtonStyle::Primary))
+                    {
+                        app.chooseExport(d.exportSecrets);
+                    }
+                    if (ui.button(ui.id("set-import"), {x + 180, y + 4, 170, 40}, "Import library…", "cloud-upload", ButtonStyle::Ghost))
+                    {
+                        app.chooseImport();
+                    }
+                    y += 56;
                 }
-                y += 56;
 
                 section(ui, x, y, "STORAGE");
                 static const int steps[] = {100, 250, 500, 750, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 10240};
@@ -355,28 +431,46 @@ namespace cg
                     }
                 }
                 float fv = float(cur);
-                g.text(FontWeight::Regular, 14, x, y + 9, "Cache limit", t.text);
-                if (ui.slider(ui.id("set-cache"), {x + 110, y, w - 190, 40}, fv, 0, float(nSteps - 1), 1))
+                auto limitText = [&]
                 {
-                    s.cacheLimitMb = steps[int(fv)];
-                    app.m_loader->setLimit(int64_t(s.cacheLimitMb) * 1024 * 1024);
+                    const int mb = steps[int(std::lround(fv))];
+                    char lim[32];
+                    if (mb < 1024)
+                    {
+                        std::snprintf(lim, sizeof lim, "%d MB", mb);
+                    }
+                    else
+                    {
+                        std::snprintf(lim, sizeof lim, "%.1f GB", mb / 1024.0);
+                    }
+                    return std::string(lim);
+                };
+                if (mobile)
+                {
+                    g.text(FontWeight::Regular, 14, x, y + 4, "Cache limit", t.text);
+                    if (ui.slider(ui.id("set-cache"), {x, y + 30, w, 40}, fv, 0, float(nSteps - 1), 1))
+                    {
+                        s.cacheLimitMb = steps[int(fv)];
+                        app.m_loader->setLimit(int64_t(s.cacheLimitMb) * 1024 * 1024);
+                    }
+                    g.textIn(FontWeight::SemiBold, 14, {x + w - 74, y + 4, 74, 22}, limitText(), t.text, 2);
+                    y += 82;
+                }
+                else
+                {
+                    g.text(FontWeight::Regular, 14, x, y + 9, "Cache limit", t.text);
+                    if (ui.slider(ui.id("set-cache"), {x + 110, y, w - 190, 40}, fv, 0, float(nSteps - 1), 1))
+                    {
+                        s.cacheLimitMb = steps[int(fv)];
+                        app.m_loader->setLimit(int64_t(s.cacheLimitMb) * 1024 * 1024);
+                    }
+                    g.textIn(FontWeight::SemiBold, 14, {x + w - 74, y, 74, 40}, limitText(), t.text, 2);
+                    y += 46;
                 }
                 if (ui.in.released[0] && ui.activeId() == ui.id("set-cache"))
                 {
                     s.save();
                 }
-                const int mb = steps[int(std::lround(fv))];
-                char lim[32];
-                if (mb < 1024)
-                {
-                    std::snprintf(lim, sizeof lim, "%d MB", mb);
-                }
-                else
-                {
-                    std::snprintf(lim, sizeof lim, "%.1f GB", mb / 1024.0);
-                }
-                g.textIn(FontWeight::SemiBold, 14, {x + w - 74, y, 74, 40}, lim, t.text, 2);
-                y += 46;
                 static int64_t usage = -1;
                 static double usageAt = 0;
                 if (SDL_GetTicks() / 1000.0 - usageAt > 3)
@@ -384,14 +478,28 @@ namespace cg
                     usage = app.m_loader->usage();
                     usageAt = SDL_GetTicks() / 1000.0;
                 }
-                g.text(FontWeight::Regular, 13, x, y + 10, "Used: " + formatSize(std::max<int64_t>(0, usage)), t.textDim);
-                if (ui.button(ui.id("set-clear"), {x + w - 140, y, 140, 38}, "Clear cache", "", ButtonStyle::Ghost))
+                if (mobile)
                 {
-                    app.m_loader->clearCache();
-                    usageAt = 0;
-                    app.toast("Cache cleared");
+                    g.text(FontWeight::Regular, 13, x, y + 4, "Used: " + formatSize(std::max<int64_t>(0, usage)), t.textDim);
+                    if (ui.button(ui.id("set-clear"), {x, y + 26, w, 40}, "Clear cache", "", ButtonStyle::Ghost))
+                    {
+                        app.m_loader->clearCache();
+                        usageAt = 0;
+                        app.toast("Cache cleared");
+                    }
+                    y += 76;
                 }
-                y += 50;
+                else
+                {
+                    g.text(FontWeight::Regular, 13, x, y + 10, "Used: " + formatSize(std::max<int64_t>(0, usage)), t.textDim);
+                    if (ui.button(ui.id("set-clear"), {x + w - 140, y, 140, 38}, "Clear cache", "", ButtonStyle::Ghost))
+                    {
+                        app.m_loader->clearCache();
+                        usageAt = 0;
+                        app.toast("Cache cleared");
+                    }
+                    y += 50;
+                }
                 y += g.textBlock(FontWeight::Regular, 12, {x, y, w, 40}, "Data: " + app.m_dataDir, t.textDim);
                 g.text(FontWeight::Regular, 12, x, y + 4, std::string(kAppName) + " " + kAppVersion, t.textDim);
                 ui.endScroll();
