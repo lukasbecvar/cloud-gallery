@@ -542,6 +542,85 @@ TEST_CASE("sync actually uploads missing photo copies")
     fs::remove_all(dir);
 }
 
+TEST_CASE("sync retries and uploads missing video parts from local source")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-sync-video-upload-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    const std::string source = joinPath(dir, "source.mp4");
+    Bytes bytes(1024);
+    for (size_t i = 0; i < bytes.size(); ++i)
+    {
+        bytes[i] = uint8_t(i % 251);
+    }
+    REQUIRE(writeFileAtomic(source, bytes));
+
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Video sync upload", {"catbox"});
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    ProviderRegistry registry;
+    auto received = std::make_shared<std::vector<Bytes>>();
+    registry.replaceProvider(std::make_unique<FakeCatbox>(received));
+    UploadQueue queue(db, registry);
+    queue.workDir = dir;
+    queue.cachedOriginal = [&loader](const std::string &sha) { return loader.fullPath(sha); };
+    queue.start();
+    SyncService sync(db, registry, loader, queue);
+
+    ImageRow video;
+    video.galleryId = gallery.id;
+    video.originalFilename = "clip.mp4";
+    video.mime = "video/mp4";
+    video.sha256 = sha256Hex(bytes); // not the split-part hash; source integrity is checked per part
+    video.sizeBytes = int64_t(bytes.size());
+    video.stagedPath = source;
+    std::vector<MediaPart> parts(1);
+    parts[0].partIndex = 0;
+    parts[0].offsetBytes = 0;
+    parts[0].sizeBytes = int64_t(bytes.size());
+    parts[0].sha256 = sha256FileRange(source, 0, int64_t(bytes.size()));
+    db.insertVideo(video, parts); // assigns image/part ids and adds pending Catbox
+    REQUIRE(db.mediaParts(video.id).size() == 1);
+    const std::string partId = db.mediaParts(video.id).front().id;
+
+    auto failed = db.partHosts(partId);
+    REQUIRE(failed.size() == 1);
+    auto h = failed.front();
+    h.status = HostStatus::Failed;
+    h.error = "network error: timeout";
+    h.attempts = 1;
+    h.nextAttemptAt = 12345;
+    db.savePartHost(h);
+
+    const SyncReport report = sync.checkAndQueue();
+    CHECK(report.retried == 1);
+    CHECK(report.queued == 0);
+    bool done = false;
+    for (int i = 0; i < 500 && !done; ++i)
+    {
+        MainQueue::drain();
+        queue.tick();
+        const auto links = db.partHosts(partId);
+        done = !links.empty() && links.front().status == HostStatus::Ok && !links.front().url.empty();
+        if (!done)
+        {
+            SDL_Delay(10);
+        }
+    }
+    if (!done)
+    {
+        for (const PartHostRow &h : db.partHosts(partId))
+        {
+            CHECK_MESSAGE(h.status == HostStatus::Ok, (h.hostId + ": " + h.status + " " + h.error));
+        }
+    }
+    REQUIRE(done);
+    REQUIRE(received->size() == 1);
+    CHECK(received->front() == bytes);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("sync scans complete and recoverable/permanently rejected video parts")
 {
     namespace fs = std::filesystem;
