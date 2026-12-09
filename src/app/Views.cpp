@@ -918,6 +918,17 @@ namespace cg
 
     void Views::grid(App &app, Ui &ui, const Rect &r, bool narrow)
     {
+        if (ui.in.ctrl() && ui.in.wheelY != 0 && ui.hovering(r))
+        {
+            int delta = int(std::lround(ui.in.wheelY * 10.f));
+            if (delta == 0)
+            {
+                delta = ui.in.wheelY > 0 ? 1 : -1;
+            }
+            app.m_settings.thumbSize = std::clamp(app.m_settings.thumbSize + delta, 120, 360);
+            app.m_settings.save();
+            ui.in.wheelY = 0; // Ctrl+scroll resizes thumbnails instead of scrolling
+        }
         const float padX = narrow ? 6 : 19;
         const float avail = r.w - 2 * padX;
         const int cols = std::max(narrow ? 2 : 3, int(avail / app.m_settings.thumbSize));
