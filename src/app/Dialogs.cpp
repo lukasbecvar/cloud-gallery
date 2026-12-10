@@ -450,7 +450,7 @@ namespace cg
                 }
 
                 section(ui, x, y, "STORAGE");
-                static const int steps[] = {100, 250, 500, 750, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 10240, 16384, 20480, 30720, 51200};
+                static const int steps[] = {100, 250, 500, 750, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 10240, 16384, 20480, 30720, 51200, 76800, 102400, 153600, 204800};
                 const int nSteps = int(std::size(steps));
                 int cur = 0;
                 for (int i = 0; i < nSteps; ++i)
@@ -471,7 +471,7 @@ namespace cg
                     }
                     else
                     {
-                        std::snprintf(lim, sizeof lim, "%.1f GB", mb / 1024.0);
+                        std::snprintf(lim, sizeof lim, mb < 10240 ? "%.1f GB" : "%.0f GB", mb / 1024.0);
                     }
                     return std::string(lim);
                 };
@@ -501,13 +501,21 @@ namespace cg
                 {
                     s.save();
                 }
-                static int64_t usage = -1;
-                static double usageAt = 0;
-                if (SDL_GetTicks() / 1000.0 - usageAt > 3)
+                // walking a large cache takes a while: measure it on a worker, never in the frame
+                static auto usageValue = std::make_shared<std::atomic<int64_t>>(-1);
+                static auto usageBusy = std::make_shared<std::atomic<bool>>(false);
+                static double usageAt = -10;
+                if (SDL_GetTicks() / 1000.0 - usageAt > 3 && !usageBusy->exchange(true))
                 {
-                    usage = app.m_loader->usage();
                     usageAt = SDL_GetTicks() / 1000.0;
+                    ImageLoader *loader = app.m_loader.get();
+                    app.m_preparePool->submit([loader, value = usageValue, busy = usageBusy]
+                    {
+                        *value = loader->usage();
+                        *busy = false;
+                    });
                 }
+                const int64_t usage = usageValue->load();
                 if (mobile)
                 {
                     g.text(FontWeight::Regular, 13, x, y + 4, "Used: " + formatSize(std::max<int64_t>(0, usage)), t.textDim);

@@ -9,10 +9,10 @@ namespace cg
     {
             static constexpr int kMinHosts = 2;
             static constexpr int kCacheMinMb = 100;
-            static constexpr int kCacheMaxMb = 50 * 1024;
+            static constexpr int kCacheMaxMb = 200 * 1024;
             std::vector<std::string> hostOrder; // all photo hosts, priority order (download order); video parts always go to Catbox
             std::vector<std::string> enabledHosts; // new photo uploads go to these (>= kMinHosts)
-            int cacheLimitMb = 500; // kCacheMinMb … kCacheMaxMb
+            int cacheLimitMb = 5 * 1024; // kCacheMinMb … kCacheMaxMb
             bool darkTheme = true;
             bool stripMetadata = true;
             bool adultContent = false;

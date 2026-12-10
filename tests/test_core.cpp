@@ -893,7 +893,7 @@ TEST_CASE("failed upload log is separate and includes the reason")
     CHECK(cg::log::failedLogPath().find("failed-uploads.log") != std::string::npos);
 }
 
-TEST_CASE("cache limit accepts up to 50 GB and rejects invalid sizes")
+TEST_CASE("cache limit defaults to 5 GB and accepts up to 200 GB")
 {
     TempDir dir;
     const std::string path = dir.file("settings.json");
@@ -903,7 +903,8 @@ TEST_CASE("cache limit accepts up to 50 GB and rejects invalid sizes")
     Settings s;
     s.load(path, {});
     CHECK(s.cacheLimitMb == Settings::kCacheMaxMb);
-    CHECK(Settings::kCacheMaxMb == 50 * 1024);
+    CHECK(Settings::kCacheMaxMb == 200 * 1024);
+    CHECK(Settings().cacheLimitMb == 5 * 1024);
     CHECK(Settings::kCacheMinMb == 100);
 }
 
