@@ -224,6 +224,7 @@ namespace cg
             void clearFailedUploads(); // asks first; failed copies stop being retried
             void setUploadsPaused(bool paused);
             void applyUploadPacing(); // speed limit, uploads per host and pause from the settings
+            std::string stagingDir() const; // copies waiting for upload (the cache folder; app data on Android)
             std::map<std::string, TexEntry> m_textures;
             uint64_t m_frameNo = 0;
             int m_maxTexture = 8192;

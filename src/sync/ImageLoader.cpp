@@ -601,11 +601,20 @@ namespace cg
     {
         int64_t total = 0;
         std::error_code ec;
-        for (const auto &e : fs::recursive_directory_iterator(u8path(m_dir), ec))
+        for (auto it = fs::recursive_directory_iterator(u8path(m_dir), ec); it != fs::recursive_directory_iterator(); it.increment(ec))
         {
-            if (e.is_regular_file(ec))
+            if (ec)
             {
-                total += int64_t(e.file_size(ec));
+                break;
+            }
+            if (it->is_directory(ec) && it->path().filename() == "staging")
+            {
+                it.disable_recursion_pending(); // uploads waiting in the cache folder are not cache
+                continue;
+            }
+            if (it->is_regular_file(ec))
+            {
+                total += int64_t(it->file_size(ec));
             }
         }
         return total;

@@ -404,7 +404,7 @@ namespace cg
         {
             return m_loader->ensureCached(imageId, error); // runs on an UploadQueue worker, never on the UI thread
         };
-        m_queue->workDir = joinPath(m_dataDir, "staging");
+        m_queue->workDir = stagingDir();
         m_queue->onImageComplete = [this](const ImageRow &img)
         {
             for (ImageHostRow h : m_db.imageHosts(img.id))
@@ -872,7 +872,7 @@ namespace cg
         // keep the original whenever at least one host takes it; smaller hosts get a minimally compressed copy later (size fallback), only if needed for 2 copies
         opts.maxBytes = m_registry->largestLimit(hosts);
         opts.stripMetadata = m_settings.stripMetadata;
-        const std::string staging = joinPath(m_dataDir, "staging");
+        const std::string staging = stagingDir();
         m_importing += int(fresh.size());
         auto batch = std::make_shared<ImportBatch>();
         batch->galleryId = galleryId;
@@ -1353,6 +1353,18 @@ namespace cg
         m_settings.save();
         m_queue->setPaused(paused);
         toast(paused ? "Uploads paused – running ones finish, new ones wait" : "Uploads resumed");
+    }
+
+    std::string App::stagingDir() const
+    {
+        // Next to the cache (~/.cache/cloud-gallery/staging): bulky files that are not settings or the library, and
+        // on the same disk as the cache, so a finished upload is moved into it by a rename. Files staged earlier
+        // (in the app data folder) keep their full path in the database and upload from there until they are done.
+#ifdef SDL_PLATFORM_ANDROID
+        return joinPath(m_dataDir, "staging"); // Android may empty the cache folder when storage runs low
+#else
+        return joinPath(m_cacheDir, "staging");
+#endif
     }
 
     void App::applyUploadPacing()
@@ -2268,7 +2280,7 @@ namespace cg
 
     std::string App::videoDownloadPath(const ImageRow &img) const
     {
-        return m_settings.videoCache ? m_loader->fullPath(img.sha256) : joinPath(joinPath(m_dataDir, "staging"), img.sha256 + ".download");
+        return m_settings.videoCache ? m_loader->fullPath(img.sha256) : joinPath(stagingDir(), img.sha256 + ".download");
     }
 
     void App::setVideoCache(bool on)
