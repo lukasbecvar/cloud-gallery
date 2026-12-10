@@ -19,6 +19,7 @@ namespace cg
         std::string sha256;
         std::string stagedPath;
         bool isVideo = false;
+        int width = 0, height = 0; // of the original: a host copy with other bytes but these dimensions is a re-encoded full-size copy
         struct Url
         {
             std::string hostId, url, sha256;
@@ -41,6 +42,9 @@ namespace cg
             void load(const std::string &imageId, int maxSide, bool thumb, Done done);
             void cancelPending() { m_pool.clearPending(); }
             bool downloading(const std::string &imageId) const; // a worker is fetching this image from a host right now (thread-safe)
+            int downloadingCount() const; // images being fetched from hosts right now (thread-safe)
+            // a host serves a re-encoded full-size copy instead of the original bytes (e.g. Imgbox for large files); called on a worker thread
+            std::function<void(const std::string &imageId, const std::string &hostId, const std::string &sha256)> onModifiedCopy;
             Bytes originalBytes(const std::string &imageId, std::string *error);
             bool ensureCached(const std::string &imageId, std::string *error = nullptr); // restore without reading the whole original into caller memory
 

@@ -5,7 +5,10 @@
 #include "db/Database.h"
 #include "media/Image.h"
 #include "net/Http.h"
+#include "core/Tasks.h"
+#include "sync/ImageLoader.h"
 #include <doctest.h>
+#include <SDL3/SDL.h>
 #include <sqlite3.h>
 #include <algorithm>
 #include <filesystem>
@@ -143,6 +146,85 @@ TEST_CASE("download to file reports progress and cancellation")
 
     const HttpResponse cancelled = http.getToFile(server.url(), dir.file("cancelled.mp4"), {}, 30'000, [] { return true; });
     CHECK_FALSE(cancelled.ok());
+}
+
+TEST_CASE("a re-encoded host copy is shown but never restored as the original")
+{
+    TempDir dir;
+    const Bytes original = encodePng(gradient(16, 16));
+    const Bytes reencoded = encodeJpeg(gradient(16, 16), 80); // same size, other bytes: what Imgbox does to large files
+    REQUIRE(sha256Hex(original) != sha256Hex(reencoded));
+    FileServer server(reencoded, 3);
+    ImageLoader loader(dir.file("cache"), 64 * 1024 * 1024);
+    std::string modifiedHost, modifiedSha;
+    loader.onModifiedCopy = [&](const std::string &, const std::string &host, const std::string &sha)
+    {
+        modifiedHost = host;
+        modifiedSha = sha;
+    };
+    ImageSource src;
+    src.sha256 = sha256Hex(original);
+    src.width = src.height = 16;
+    src.urls.push_back({"imgbox", server.url(), src.sha256});
+    loader.setSource("img", src);
+
+    std::string error;
+    CHECK_FALSE(loader.ensureCached("img", &error)); // used to report success and loop forever in the upload queue
+    CHECK(error.find("exact original is not on any host") != std::string::npos);
+    CHECK(error.find("re-encoded") != std::string::npos);
+    CHECK_FALSE(fileExists(loader.fullPath(src.sha256)));
+    CHECK(modifiedHost == "imgbox");
+    CHECK(modifiedSha == sha256Hex(reencoded));
+
+    bool done = false;
+    Bitmap shown;
+    loader.load("img", 0, false, [&](Bitmap b, std::string)
+    {
+        shown = std::move(b);
+        done = true;
+    });
+    for (int i = 0; i < 500 && !done; ++i)
+    {
+        MainQueue::drain();
+        if (!done)
+        {
+            SDL_Delay(10);
+        }
+    }
+    REQUIRE(done);
+    CHECK(shown.w == 16); // the full-size copy is displayed
+
+    src.width = 32; // a placeholder of another size is still rejected
+    loader.setSource("img", src);
+    CHECK_FALSE(loader.ensureCached("img", &error));
+    CHECK(error.find("host returned different data") != std::string::npos);
+}
+
+TEST_CASE("clearing failed uploads stops retrying them")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("clear.sqlite"), nullptr));
+    const auto g = db.createGallery("G", {"pixhost", "imgbox"});
+    ImageRow img;
+    img.galleryId = g.id;
+    img.originalFilename = "a.jpg";
+    img.sha256 = "sha";
+    db.insertImage(img, {"pixhost", "imgbox"});
+    for (ImageHostRow h : db.imageHosts(img.id))
+    {
+        h.status = h.hostId == "imgbox" ? HostStatus::Failed : HostStatus::Ok;
+        db.saveImageHost(h);
+    }
+    REQUIRE(db.statusCounts().failed == 1);
+    CHECK(db.clearFailed() == 1);
+    CHECK(db.statusCounts().failed == 0);
+    CHECK(db.statusCounts().pending == 0);
+    CHECK(db.retryFailed() == 0); // Retry leaves cleared copies alone
+    for (const ImageHostRow &h : db.imageHosts(img.id))
+    {
+        CHECK(h.status == (h.hostId == "imgbox" ? HostStatus::Skipped : HostStatus::Ok));
+    }
 }
 
 TEST_CASE("gallery lifecycle")
@@ -840,11 +922,6 @@ TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
     const auto saved = readFile(path);
     REQUIRE(saved);
     CHECK(std::string(saved->begin(), saved->end()).find("catbox") == std::string::npos);
-    s.dismissedFailed = 3;
-    REQUIRE(s.save());
-    Settings reloaded;
-    reloaded.load(path, photoHosts);
-    CHECK(reloaded.dismissedFailed == 3); // a cleared failure notice stays hidden after a restart
     CHECK(s.setHostEnabled("imgbox", false));
     CHECK_FALSE(s.setHostEnabled("pixhost", false)); // at least 2 photo hosts stay enabled
 }

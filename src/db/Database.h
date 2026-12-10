@@ -171,6 +171,7 @@ namespace cg
             StatusCounts statusCounts() const;
             void resetInterrupted();
             int retryFailed(const std::string &galleryId = {});
+            int clearFailed(); // failed copies become "skipped" (not retried, not counted); returns how many
             Json exportData(bool includeSecrets, int *imageCount = nullptr) const;
             bool importData(const Json &data, ImportStats *stats, std::string *error);
             sqlite3 *handle() const { return m_db; }

@@ -56,6 +56,7 @@ namespace cg
         std::atomic<bool> cancelled{false};
         State state = State::Running; // UI thread only
         std::string error; // UI thread only
+        std::string name; // UI thread only: file name for the transfers panel
         double finishedAt = 0; // UI thread only, seconds (SDL ticks)
         bool downloading() const { return parts.load() > 0; }
         float progress() const
@@ -149,6 +150,7 @@ namespace cg
             };
             static std::string videoSource(const VideoJob &job, std::string *error, VideoRestore &progress); // runs on a worker; no DB access
             const VideoRestore *videoRestore(const std::string &imageId) const; // nullptr when no restore is running or recently finished
+            std::vector<const VideoRestore *> runningDownloads() const; // video restores that download parts right now
             bool videoRestoring(const std::string &imageId) const;
             void expireVideoRestores();
             void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done); // never blocks the UI thread
@@ -183,8 +185,7 @@ namespace cg
             std::vector<std::shared_ptr<ImportBatch>> m_imports;
             int64_t m_lastStats = 0, m_lastImportFlush = 0, m_lastGalleriesReload = 0, m_lastImagesReload = 0;
             int m_statPending = 0, m_statFailed = 0;
-            int visibleFailed() const { return m_statFailed > m_settings.dismissedFailed ? m_statFailed : 0; } // 0 while the user has cleared them
-            void clearFailedNotice();
+            void clearFailedUploads(); // asks first; failed copies stop being retried
             std::map<std::string, TexEntry> m_textures;
             uint64_t m_frameNo = 0;
             int m_maxTexture = 8192;

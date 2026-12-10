@@ -335,6 +335,30 @@ namespace cg
         }
         m_loader = std::make_unique<ImageLoader>(m_cacheDir, int64_t(m_settings.cacheLimitMb) * 1024 * 1024);
         m_queue = std::make_unique<UploadQueue>(m_db, *m_registry);
+        m_loader->onModifiedCopy = [this, alive = m_alive](const std::string &imageId, const std::string &hostId, const std::string &sha)
+        {
+            MainQueue::post([this, alive, imageId, hostId, sha]
+            {
+                if (!*alive)
+                {
+                    return;
+                }
+                // remember it as a non-original copy: it is loaded with its own checksum and no longer counts as the original
+                for (ImageHostRow h : m_db.imageHosts(imageId))
+                {
+                    if (h.hostId == hostId && h.variantSha.empty())
+                    {
+                        h.variantSha = sha;
+                        m_db.saveImageHost(h);
+                        log::warn("loader", hostId + " stores a re-encoded copy of " + imageId + ", not the original bytes");
+                    }
+                }
+                if (auto img = m_db.image(imageId))
+                {
+                    refreshSource(*img);
+                }
+            });
+        };
         m_preparePool = std::make_unique<ThreadPool>(2, false, true); // decode/encode is CPU heavy: 2 low-priority threads
         m_queue->cachedOriginal = [this](const std::string &sha)
         {
@@ -437,6 +461,8 @@ namespace cg
         src.sha256 = img.sha256;
         src.stagedPath = img.stagedPath;
         src.isVideo = isVideoMime(img.mime);
+        src.width = img.width;
+        src.height = img.height;
         const auto hosts = m_db.imageHosts(img.id);
 
         // priority order (incl. disabled hosts); hosts with the original before compressed copies
@@ -938,10 +964,17 @@ namespace cg
         toast(n ? "Retrying " + std::to_string(n) + " uploads" : "Nothing to retry");
     }
 
-    void App::clearFailedNotice()
+    void App::clearFailedUploads()
     {
-        m_settings.dismissedFailed = m_statFailed;
-        m_settings.save();
+        const int n = m_statFailed;
+        confirm("Clear " + std::to_string(n) + (n == 1 ? " failed upload?" : " failed uploads?"), "The app stops trying these copies and removes them from the queue. Images keep their other copies. Warning: a photo or video part that failed everywhere is then stored on this computer only (and lost if the local copy or cache is deleted). Sync can queue them again later.", "Clear", [this]
+        {
+            const int cleared = m_db.clearFailed();
+            reloadImages();
+            m_galleriesDirty = true;
+            m_lastStats = 0;
+            toast("Cleared " + std::to_string(cleared) + (cleared == 1 ? " failed upload" : " failed uploads"));
+        });
     }
 
     void App::syncAll()
@@ -1571,6 +1604,7 @@ namespace cg
             job.parts = m_db.mediaParts(imageId);
             job.links = m_db.partHostsForImage(imageId);
             job.cachedPath = m_loader->fullPath(img->sha256);
+            restore->name = img->originalFilename;
         }
         auto alive = m_alive;
         m_preparePool->submit([=, this]
@@ -1615,6 +1649,19 @@ namespace cg
     {
         auto it = m_videoRestores.find(imageId);
         return it == m_videoRestores.end() ? nullptr : it->second.get();
+    }
+
+    std::vector<const VideoRestore *> App::runningDownloads() const
+    {
+        std::vector<const VideoRestore *> out;
+        for (const auto &[id, r] : m_videoRestores)
+        {
+            if (r->state == VideoRestore::State::Running && r->downloading())
+            {
+                out.push_back(r.get());
+            }
+        }
+        return out;
     }
 
     bool App::videoRestoring(const std::string &imageId) const
@@ -1760,11 +1807,6 @@ namespace cg
             const StatusCounts c = m_db.statusCounts();
             m_statPending = c.pending;
             m_statFailed = c.failed;
-            if (m_statFailed < m_settings.dismissedFailed) // some were retried or removed: a new failure must show again
-            {
-                m_settings.dismissedFailed = m_statFailed;
-                m_settings.save();
-            }
         }
         ui.t = Theme::make(m_settings.darkTheme);
 

@@ -18,7 +18,6 @@ namespace cg
             bool adultContent = false;
             bool imageDock = true; // thumbnail strip at the bottom of the viewer
             int thumbSize = 200; // 120 … 360
-            int dismissedFailed = 0; // failed uploads the user cleared from the upload panel; it shows again when there are more
             std::string gallerySort = "name"; // custom | oldest | newest | updated | name
             std::string imageSort = "name"; // inside a gallery: custom | oldest | newest | name | size | random
             std::string allImageSort = "name"; // "All images" view, same modes, kept separately

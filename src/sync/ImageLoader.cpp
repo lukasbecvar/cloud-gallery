@@ -52,6 +52,13 @@ namespace cg
         return m_downloading.count(imageId) > 0;
     }
 
+    int ImageLoader::downloadingCount() const
+    {
+        std::lock_guard l(m_mutex);
+        std::set<std::string> ids(m_downloading.begin(), m_downloading.end());
+        return int(ids.size());
+    }
+
     std::string ImageLoader::fullPath(const std::string &sha) const
     {
         return joinPath(joinPath(m_dir, "full"), sha);
@@ -141,6 +148,12 @@ namespace cg
             return std::move(*b);
         };
         std::vector<std::string> problems;
+        struct Modified
+        {
+            Bytes bytes;
+            std::string hostId, sha;
+        };
+        std::optional<Modified> modified; // best full-size copy when no host has the exact original
         auto tryHosts = [&](bool originals) -> Bytes
         {
             struct Mark // lets the UI animate items that are being downloaded
@@ -182,10 +195,16 @@ namespace cg
                     problems.push_back(u.hostId + ": " + err);
                     continue;
                 }
-                if (sha256Hex(b) != u.sha256) // e.g. imgbox's HTTP-200 placeholder image
+                if (const std::string got = sha256Hex(b); got != u.sha256) // e.g. imgbox's HTTP-200 placeholder image, or a re-encoded copy
                 {
-                    problems.push_back(u.hostId + ": host returned different data");
-                    log::warn("loader", "sha256 mismatch from " + u.hostId + " for " + imageId);
+                    int w = 0, h = 0;
+                    const bool fullSize = originals && src.width > 0 && probeSize(b, w, h) && w == src.width && h == src.height;
+                    problems.push_back(u.hostId + (fullSize ? ": host changed the file (re-encoded copy)" : ": host returned different data"));
+                    log::warn("loader", "sha256 mismatch from " + u.hostId + " for " + imageId + (fullSize ? " (re-encoded full-size copy)" : ""));
+                    if (fullSize && !modified)
+                    {
+                        modified = Modified{std::move(b), u.hostId, got};
+                    }
                     continue;
                 }
                 writeFileAtomic(fullPath(u.sha256), b);
@@ -219,6 +238,20 @@ namespace cg
         if (Bytes b = tryHosts(true); !b.empty())
         {
             return b;
+        }
+        if (error)
+        {
+            *error = join(problems, "; "); // kept on success too: the caller learns that it did not get the original
+        }
+        if (modified) // no exact original anywhere: a re-encoded full-size copy beats a compressed one
+        {
+            writeFileAtomic(fullPath(modified->sha), modified->bytes);
+            if (onModifiedCopy)
+            {
+                onModifiedCopy(imageId, modified->hostId, modified->sha);
+            }
+            trim();
+            return std::move(modified->bytes);
         }
         for (const auto &u : src.urls)
         {
@@ -286,8 +319,17 @@ namespace cg
             }
             // fall back to reading it through obtainBytes()
         }
-        const Bytes bytes = obtainBytes(imageId, error); // runs on caller's worker; nothing large is returned to the UI
-        return !bytes.empty();
+        std::string detail;
+        obtainBytes(imageId, &detail); // runs on caller's worker; nothing large is returned to the UI
+        if (fileExists(dst))
+        {
+            return true;
+        }
+        if (error) // a compressed or re-encoded copy is not the original: uploading it would store the wrong bytes
+        {
+            *error = "the exact original is not on any host any more" + (detail.empty() ? std::string() : " (" + detail + ")");
+        }
+        return false;
     }
 
     void ImageLoader::load(const std::string &imageId, int maxSide, bool thumb, Done done)
