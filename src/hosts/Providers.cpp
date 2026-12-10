@@ -439,6 +439,38 @@ namespace cg
         m_csrf.clear();
     }
 
+    namespace
+    {
+        // diagnostics for ImageBam failures: a short, single-line excerpt of a response (no tokens are in it)
+        std::string bamExcerpt(const std::string &body)
+        {
+            std::string s = trim(body.substr(0, 300));
+            for (char &c : s)
+                if (c == '\r' || c == '\n' || c == '\t')
+                {
+                    c = ' ';
+                }
+            return s.empty() ? "(empty body)" : s;
+        }
+
+        // which session an upload used, without the secret itself: kind, short prefix and age
+        std::string bamSessionInfo(const RemoteGallery &session, bool gallery)
+        {
+            const std::string id = str(session.extra, "session");
+            std::string info = std::string(gallery ? "gallery session " : "standalone session ") + id.substr(0, std::min<size_t>(6, id.size())) + "…";
+            const Json &created = session.extra.contains("created_at") ? session.extra["created_at"] : Json();
+            if (created.is_number_integer())
+            {
+                info += ", age " + std::to_string((nowMs() - created.get<int64_t>()) / 60000) + " min";
+            }
+            else
+            {
+                info += ", age unknown";
+            }
+            return info;
+        }
+    }
+
     Headers ImageBamProvider::ajaxHeaders()
     {
         return {{"X-CSRF-TOKEN", csrf()}, {"X-Requested-With", "XMLHttpRequest"}, {"Accept", "application/json"}, {"Referer", kBam + "/"}};
@@ -457,6 +489,7 @@ namespace cg
         const HttpResponse r = m_http.postForm(kBam + "/upload/session", form, ajaxHeaders());
         if (!r.ok())
         {
+            log::warn("imagebam", "upload/session failed: HTTP " + std::to_string(r.status) + (galleryTitle ? " (gallery)" : " (standalone)") + ", body: " + bamExcerpt(r.body));
             if (r.status == 419) // laravel: CSRF token mismatch
             {
                 dropCsrf();
@@ -467,12 +500,15 @@ namespace cg
         const std::string token = str(o, "data"), session = str(o, "session");
         if (o.contains("error") || token.empty() || session.empty())
         {
+            log::warn("imagebam", "upload/session without data/session: HTTP " + std::to_string(r.status) + ", body: " + bamExcerpt(r.body));
             throw HostError::formatChanged(id(), "upload/session without data/session");
         }
         RemoteGallery g;
         g.extra["upload_token"] = token;
         g.extra["session"] = session;
         g.extra["content_type"] = contentType();
+        g.extra["created_at"] = nowMs(); // diagnostics: how old a session is when ImageBam stops accepting it
+        log::info("imagebam", std::string("new ") + (galleryTitle ? "gallery" : "standalone") + " upload session " + session.substr(0, std::min<size_t>(6, session.size())) + "…");
         return g;
     }
 
@@ -499,6 +535,7 @@ namespace cg
         const HttpResponse r = m_http.postMultipart(kBam + "/upload", fields, ajaxHeaders(), progress);
         if (!r.ok())
         {
+            log::warn("imagebam", "upload of " + name + " failed: HTTP " + std::to_string(r.status) + ", " + bamSessionInfo(session, gallery != nullptr) + ", body: " + bamExcerpt(r.body));
             if (r.status == 419)
             {
                 dropCsrf();
@@ -508,6 +545,7 @@ namespace cg
         const Json o = parseJson(r.body);
         if (!o.contains("success"))
         {
+            log::warn("imagebam", "upload of " + name + " not accepted: HTTP " + std::to_string(r.status) + ", " + bamSessionInfo(session, gallery != nullptr) + ", body: " + bamExcerpt(r.body));
             std::string msg = str(o, "message");
             if (msg.empty())
             {
@@ -523,6 +561,7 @@ namespace cg
         const HttpResponse cr = m_http.get(kBam + "/upload/complete?session=" + sessionId);
         if (!cr.ok())
         {
+            log::warn("imagebam", "upload/complete after " + name + " failed: HTTP " + std::to_string(cr.status) + ", " + bamSessionInfo(session, gallery != nullptr));
             throw errorFromHttp(id(), cr);
         }
         const auto entries = parseMediaList(cr.body);
@@ -539,6 +578,7 @@ namespace cg
         const HttpResponse vr = m_http.get(e.pageUrl);
         if (!vr.ok())
         {
+            log::warn("imagebam", "view page of " + name + " failed: HTTP " + std::to_string(vr.status) + " (" + urlPath(vr.url) + ")");
             throw errorFromHttp(id(), vr);
         }
         UploadedImage img;
