@@ -192,10 +192,12 @@ namespace cg
                 if (originals) // the original is back: drop cached lower-quality copies
                 {
                     for (const auto &o : src.urls)
+                    {
                         if (o.sha256 != src.sha256)
                         {
                             removeFile(fullPath(o.sha256));
                         }
+                    }
                 }
                 trim();
                 return b;
@@ -282,7 +284,7 @@ namespace cg
             {
                 *error = "cannot copy staged original into cache";
             }
-            // Fall back to reading it through obtainBytes().
+            // fall back to reading it through obtainBytes()
         }
         const Bytes bytes = obtainBytes(imageId, error); // runs on caller's worker; nothing large is returned to the UI
         return !bytes.empty();

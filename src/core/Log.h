@@ -36,7 +36,7 @@ namespace cg::log
         write(Level::Error, cat, m);
     }
 
-    // Failed-operation log (logs/failed-uploads.log), kept separate from progress noise.
+    // failed-operation log (logs/failed-uploads.log), kept separate from progress noise
     void fail(const char *category, const std::string &message);
     std::string failedLogPath();
 }

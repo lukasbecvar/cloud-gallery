@@ -506,7 +506,7 @@ namespace cg
                 {
                     if (isVideoMime(r.mime))
                     {
-                        continue; // All Images is photos only; videos remain in their galleries
+                        continue;
                     }
                     ImageItem it;
                     it.hosts = hosts[r.id];
@@ -1238,7 +1238,7 @@ namespace cg
             }
             ImageLoader *loader = app.m_loader.get();
             auto alive = app.m_alive;
-            app.m_preparePool->submit([loader, imageId, target, &app, alive] // the pool is joined before the loader goes away
+            app.m_preparePool->submit([loader, imageId, target, &app, alive]
             {
                 std::string err;
                 const Bytes b = loader->originalBytes(imageId, &err);
@@ -1298,8 +1298,6 @@ namespace cg
                 t.h = bmp.h;
             });
         };
-
-        // Video originals are never fetched for thumbnails; render a cached/local frame when available.
         startLoad();
         return &e;
     }

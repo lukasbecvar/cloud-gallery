@@ -256,7 +256,7 @@ namespace cg
                                 Stmt ins(m_db, "INSERT INTO media_parts(id, image_id, part_index, offset_bytes, size_bytes, sha256) VALUES(?,?,?,?,?,?)");
                                 if (!ins.bind(partId, iid, jint(p, "part_index"), jint(p, "offset_bytes"), jint(p, "size_bytes"), jstr(p, "sha256")).run())
                                 {
-                                                if (error)
+                                    if (error)
                                     {
                                         *error = sqlite3_errmsg(m_db);
                                     }

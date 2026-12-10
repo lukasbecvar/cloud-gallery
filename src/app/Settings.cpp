@@ -22,9 +22,7 @@ namespace cg
                         try
                         {
                             v = j[k].get<std::decay_t<decltype(v)>>();
-                        }
-                        catch (...)
-                        {}
+                        } catch (...) {}
                     }
                 };
                 get("hostOrder", hostOrder);

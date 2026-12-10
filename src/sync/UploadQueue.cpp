@@ -707,8 +707,7 @@ namespace cg
         std::string temporaryUpload;
         if (!isVideoMime(img.mime) && !path.empty() && fileSuffix(path).empty())
         {
-            // Cache originals are named by SHA-256 without an extension. HostProvider::checkLocalFile()
-            // checks the actual upload path, so provide a correctly suffixed per-host copy.
+            // cache originals are named by SHA-256 without an extension. HostProvider::checkLocalFile() checks the actual upload path, so provide a correctly suffixed per-host copy
             const std::string suffix = photoSuffix(img);
             std::string dir = !workDir.empty() ? workDir : parentDir(path);
             if (dir.empty())
@@ -824,7 +823,7 @@ namespace cg
                     const bool convertibleTypeRejected = err && err->kind() == HostError::Kind::Rejected && isTypeRejection(r.error) && job.hostId == "imagebam" && !isVideoMime(img.mime) && !hasSuffix(job.variantPath, ".format.jpg") && !m_compressing.count(k);
                     if (convertibleTypeRejected)
                     {
-                        // ImageBam rejected the source format. Create a per-host JPEG variant; original bytes stay intact for other hosts.
+                        // ImageBam rejected the source format create a per-host JPEG variant; original bytes stay intact for other hosts
                         convertFormatFor(job, img, k);
                         log::warn("queue", "upload format rejected for " + job.hostId + " " + job.imageId + "; converting to JPEG: " + r.error);
                     }

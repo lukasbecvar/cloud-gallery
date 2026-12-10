@@ -506,7 +506,7 @@ int main(int argc, char **argv)
                             if (e.type == SDL_EVENT_FINGER_DOWN && fingers.empty())
                             {
                                 edgeSwipeActive = false;
-                                // Android sidebar: swipe right from the left screen edge.
+                                // android sidebar: swipe right from the left screen edge
                                 if (wx <= 32 || e.tfinger.x <= 0.03f)
                                 {
                                     edgeSwipeActive = true;

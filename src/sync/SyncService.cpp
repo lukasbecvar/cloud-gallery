@@ -14,7 +14,6 @@ namespace cg
     {
         std::string lower(std::string s) { return toLower(std::move(s)); }
         bool has(const std::string &s, const std::string &needle) { return s.find(needle) != std::string::npos; }
-
         bool copyPresent(const ImageHostRow &h) { return h.status == HostStatus::Ok && !h.imageUrl.empty(); }
         bool partPresent(const PartHostRow &h) { return h.status == HostStatus::Ok && !h.url.empty(); }
 
@@ -99,7 +98,7 @@ namespace cg
                 return false;
             }
         }
-        // Specific provider rejections which are not transient/rate limiting are not repeated.
+        // specific provider rejections which are not transient/rate limiting are not repeated
         if (has(e, "not accepted") || (has(e, "rejected") && !has(e, "rate limited") && !has(e, "429")))
         {
             return false;
