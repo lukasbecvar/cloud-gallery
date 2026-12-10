@@ -158,7 +158,8 @@ namespace cg
         std::string galleryId;
         std::vector<std::string> hosts;
         int total = 0, done = 0, added = 0, converted = 0; // done/added: inserted on the main thread
-        int alreadyThere = 0; // folder import: files skipped because the gallery has their names
+        int alreadyThere = 0; // files skipped because the gallery already has their names
+        std::set<std::string> names; // lower-case file names of this batch (a later batch skips them too)
         std::vector<std::string> errors;
         std::mutex mutex;
         std::vector<ImportResult> ready; // prepared by workers, waiting for flushImports()
@@ -693,27 +694,63 @@ namespace cg
         {
             return;
         }
+        // a file whose name the gallery already has (or that is being added right now) is skipped
+        auto displayName = [](const std::string &path)
+        {
+            std::string display = fileName(path);
+            if (startsWith(path, "content:")) // Android: …/document/primary%3ADCIM%2Fphoto.jpg
+            {
+                display = fileName(percentDecode(path)), display = display.substr(display.find_last_of(':') + 1);
+            }
+            return display;
+        };
+        std::set<std::string> taken;
+        for (const ImageRow &img : m_db.images(galleryId))
+        {
+            taken.insert(toLower(img.originalFilename));
+        }
+        for (const auto &b : m_imports)
+        {
+            if (b->galleryId == galleryId)
+            {
+                taken.insert(b->names.begin(), b->names.end());
+            }
+        }
+        std::vector<std::string> fresh;
+        std::set<std::string> names;
+        for (const std::string &path : paths)
+        {
+            const std::string key = toLower(displayName(path));
+            if (!taken.count(key) && names.insert(key).second)
+            {
+                fresh.push_back(path);
+            }
+        }
+        const int skipped = int(paths.size() - fresh.size());
+        if (fresh.empty())
+        {
+            toast(paths.size() == 1 ? "“" + displayName(paths.front()) + "” is already in the gallery – skipped" : "All " + std::to_string(paths.size()) + " files are already in the gallery – skipped");
+            return;
+        }
         const auto hosts = m_db.galleryHostIds(galleryId);
         ImportOptions opts;
         // keep the original whenever at least one host takes it; smaller hosts get a minimally compressed copy later (size fallback), only if needed for 2 copies
         opts.maxBytes = m_registry->largestLimit(hosts);
         opts.stripMetadata = m_settings.stripMetadata;
         const std::string staging = joinPath(m_dataDir, "staging");
-        m_importing += int(paths.size());
+        m_importing += int(fresh.size());
         auto batch = std::make_shared<ImportBatch>();
         batch->galleryId = galleryId;
         batch->hosts = hosts;
-        batch->total = int(paths.size());
+        batch->total = int(fresh.size());
+        batch->alreadyThere = skipped;
+        batch->names = std::move(names);
         m_imports.push_back(batch);
         // prepared files go to the DB in batches (flushImports) and start uploading right away, instead of one big insert once every file is ready
-        for (const std::string &path : paths)
+        for (const std::string &path : fresh)
         {
             const std::string id = newUuid();
-            std::string display = fileName(path);
-            if (startsWith(path, "content:")) // Android: …/document/primary%3ADCIM%2Fphoto.jpg
-            {
-                display = fileName(percentDecode(path)), display = display.substr(display.find_last_of(':') + 1);
-            }
+            const std::string display = displayName(path);
             const bool video = isVideoFile(startsWith(path, "content:") ? percentDecode(display) : path);
             m_preparePool->submit([=]
             {
@@ -1634,30 +1671,8 @@ namespace cg
                 continue;
             }
             const std::string gid = existing->id;
-            std::set<std::string> have;
-            for (const ImageRow &img : m_db.images(gid))
-            {
-                have.insert(toLower(img.originalFilename));
-            }
-            std::vector<std::string> missing;
-            for (const std::string &f : files)
-            {
-                if (!have.count(toLower(fileName(f))))
-                {
-                    missing.push_back(f);
-                }
-            }
             selectGallery(gid);
-            if (missing.empty())
-            {
-                toast("“" + name + "”: nothing new, all " + std::to_string(files.size()) + " files are already in the gallery");
-                continue;
-            }
-            addFiles(gid, missing);
-            if (!m_imports.empty())
-            {
-                m_imports.back()->alreadyThere = int(files.size() - missing.size()); // reported with the import result
-            }
+            addFiles(gid, files); // skips the names the gallery already has
         }
     }
 
