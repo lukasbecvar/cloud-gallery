@@ -220,6 +220,24 @@ TEST_CASE("cache clearing by kind keeps protected originals")
     CHECK_FALSE(fileExists(loader.fullPath("orphan")));
 }
 
+TEST_CASE("Sync caches only full-size copies; uploads may use any best copy")
+{
+    TempDir dir;
+    const Bytes compressed = encodeJpeg(gradient(8, 8), 60);
+    FileServer server(compressed, 2);
+    ImageLoader loader(dir.file("cache"), 64 * 1024 * 1024);
+    ImageSource src;
+    src.sha256 = "original-sha";
+    src.width = src.height = 16;
+    src.urls.push_back({"pixhost", server.url(), sha256Hex(compressed), false}); // a compressed copy only
+    loader.setSource("img", src);
+    std::string error;
+    CHECK_FALSE(loader.cacheBest("img", &error)); // Sync: no full-size copy, nothing downloaded
+    CHECK_FALSE(fileExists(loader.fullPath(sha256Hex(compressed))));
+    CHECK(loader.bestCopy("img", &error) == sha256Hex(compressed)); // an upload takes what there is
+    CHECK(fileExists(loader.fullPath(sha256Hex(compressed))));
+}
+
 TEST_CASE("clearing failed uploads stops retrying them")
 {
     TempDir dir;

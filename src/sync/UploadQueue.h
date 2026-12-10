@@ -52,7 +52,9 @@ namespace cg
             std::function<void(const std::string &galleryId)> onGalleryChanged;
             std::function<void(const std::string &file, const std::string &host, const std::string &error)> onFailed;
             std::function<std::string(const std::string &sha256)> cachedOriginal;
-            std::function<bool(const std::string &imageId, std::string *error)> restoreSource; // async per-image cache restore
+            std::function<bool(const std::string &imageId, std::string *error)> restoreSource; // async per-image cache restore of the exact original
+            std::function<bool(const std::string &imageId, std::string *error)> restoreBest; // Sync: cache the original or a full-size copy, never a compressed one
+            std::function<std::string(const std::string &imageId, std::string *error)> bestCopy; // checksum of the best cached copy when the original is gone
             std::string workDir;
 
         private:
@@ -63,6 +65,7 @@ namespace cg
             void startJob(ImageHostRow job, const ImageRow &img, const std::optional<GalleryHostRow> &gh);
             void restoreSourceFor(ImageHostRow job, const ImageRow &img);
             void drainRestoreBacklog();
+            bool useBestCopy(const std::string &imageId, const std::string &sha);
             void startPartJob(PartHostRow job, const ImageRow &img, const MediaPart &part, const std::string &source);
             void createRemoteGallery(const std::string &galleryId, const std::string &hostId);
             void finishJob(const std::string &key);

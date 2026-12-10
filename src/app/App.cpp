@@ -353,6 +353,7 @@ namespace cg
                     if (h.hostId == hostId && h.variantSha.empty())
                     {
                         h.variantSha = sha;
+                        h.extra["full_size"] = true; // same dimensions as the original: preferred over compressed copies
                         m_db.saveImageHost(h);
                         log::warn("loader", hostId + " stores a re-encoded copy of " + imageId + ", not the original bytes");
                     }
@@ -367,6 +368,14 @@ namespace cg
         m_queue->cachedOriginal = [this](const std::string &sha)
         {
             return m_loader->fullPath(sha);
+        };
+        m_queue->restoreBest = [this](const std::string &imageId, std::string *error)
+        {
+            return m_loader->cacheBest(imageId, error); // Sync: best resolution only, no compressed copies
+        };
+        m_queue->bestCopy = [this](const std::string &imageId, std::string *error)
+        {
+            return m_loader->bestCopy(imageId, error);
         };
         m_queue->restoreSource = [this](const std::string &imageId, std::string *error)
         {
@@ -483,16 +492,24 @@ namespace cg
         src.width = img.width;
         src.height = img.height;
 
-        // priority order (incl. disabled hosts); hosts with the original before compressed copies
-        for (bool originals : {true, false})
+        // priority order (incl. disabled hosts): the original, then full-size copies a host re-encoded, then compressed copies
+        auto rank = [](const ImageHostRow &h)
+        {
+            if (h.variantSha.empty())
+            {
+                return 0;
+            }
+            return h.extra.value("full_size", false) ? 1 : 2;
+        };
+        for (int wanted = 0; wanted < 3; ++wanted)
         {
             for (const auto &hostId : m_settings.hostOrder)
             {
                 for (const auto &h : hosts)
                 {
-                    if (h.hostId == hostId && h.status == HostStatus::Ok && !h.imageUrl.empty() && h.variantSha.empty() == originals)
+                    if (h.hostId == hostId && h.status == HostStatus::Ok && !h.imageUrl.empty() && rank(h) == wanted)
                     {
-                        src.urls.push_back({h.hostId, h.imageUrl, originals ? img.sha256 : h.variantSha});
+                        src.urls.push_back({h.hostId, h.imageUrl, wanted == 0 ? img.sha256 : h.variantSha, wanted < 2});
                     }
                 }
             }

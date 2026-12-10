@@ -89,7 +89,7 @@ namespace cg
             "not accepted", "type not allowed", "file type not allowed", "type .", "unsupported", "operation not supported", "galleries are local-only",
             "host changed its page/response format", "provider needs an update", "format changed",
             "cannot read", "local file", "cannot read local", "invalid empty", "no working link",
-            "sha-256 mismatch", "video part changed", "unknown host", "rejected: type", "exact original is not on any host",
+            "sha-256 mismatch", "video part changed", "unknown host", "rejected: type",
         };
         for (const char *p : permanent)
         {

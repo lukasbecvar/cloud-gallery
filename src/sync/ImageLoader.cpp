@@ -118,8 +118,15 @@ namespace cg
         return {};
     }
 
-    Bytes ImageLoader::obtainBytes(const std::string &imageId, std::string *error, bool *originalGone)
+    Bytes ImageLoader::obtainBytes(const std::string &imageId, std::string *error, bool *originalGone, bool fullSizeOnly, std::string *gotSha)
     {
+        auto got = [&](const std::string &sha)
+        {
+            if (gotSha)
+            {
+                *gotSha = sha;
+            }
+        };
         bool anyOriginalLink = false, originalMaybeThere = false; // a host that did not answer (network, cooldown, HTTP error) may still have it
         ImageSource src;
         {
@@ -175,7 +182,7 @@ namespace cg
             std::optional<Mark> mark;
             for (const auto &u : src.urls)
             {
-                if ((u.sha256 == src.sha256) != originals)
+                if ((u.sha256 == src.sha256) != originals || (!originals && fullSizeOnly && !u.fullSize))
                 {
                     continue;
                 }
@@ -223,6 +230,7 @@ namespace cg
                     }
                 }
                 trim();
+                got(u.sha256);
                 return b;
             }
             return {};
@@ -230,12 +238,14 @@ namespace cg
 
         if (Bytes b = readCached(src.sha256); !b.empty())
         {
+            got(src.sha256);
             return b;
         }
         if (!src.stagedPath.empty())
         {
             if (auto b = readFile(src.stagedPath))
             {
+                got(src.sha256);
                 return std::move(*b);
             }
         }
@@ -259,14 +269,16 @@ namespace cg
                 onModifiedCopy(imageId, modified->hostId, modified->sha);
             }
             trim();
+            got(modified->sha);
             return std::move(modified->bytes);
         }
-        for (const auto &u : src.urls)
+        for (const auto &u : src.urls) // the order puts full-size copies first
         {
-            if (u.sha256 != src.sha256)
+            if (u.sha256 != src.sha256 && (u.fullSize || !fullSizeOnly))
             {
                 if (Bytes b = readCached(u.sha256); !b.empty())
                 {
+                    got(u.sha256);
                     return b;
                 }
             }
@@ -276,6 +288,36 @@ namespace cg
             return b;
         }
         *error = problems.empty() ? "image has no links yet" : join(problems, "; ");
+        return {};
+    }
+
+    bool ImageLoader::cacheBest(const std::string &imageId, std::string *error)
+    {
+        std::string sha, detail;
+        const Bytes b = obtainBytes(imageId, &detail, nullptr, true, &sha);
+        if (!b.empty() && !sha.empty() && fileExists(fullPath(sha)))
+        {
+            return true;
+        }
+        if (error)
+        {
+            *error = b.empty() ? (detail.empty() ? std::string("no full-size copy is available") : detail) : std::string("the original is only in the local staging copy");
+        }
+        return !b.empty();
+    }
+
+    std::string ImageLoader::bestCopy(const std::string &imageId, std::string *error)
+    {
+        std::string sha, detail;
+        const Bytes b = obtainBytes(imageId, &detail, nullptr, false, &sha);
+        if (!b.empty() && !sha.empty() && fileExists(fullPath(sha)))
+        {
+            return sha;
+        }
+        if (error)
+        {
+            *error = detail.empty() ? "no copy of this image is available" : detail;
+        }
         return {};
     }
 

@@ -23,6 +23,7 @@ namespace cg
         struct Url
         {
             std::string hostId, url, sha256;
+            bool fullSize = false; // the original or a re-encoded copy of the same dimensions (not a compressed one)
         };
         std::vector<Url> urls;
     };
@@ -50,9 +51,12 @@ namespace cg
             std::function<void(const std::string &imageId, const std::string &hostId, const std::string &sha256)> onModifiedCopy;
             Bytes originalBytes(const std::string &imageId, std::string *error);
             bool ensureCached(const std::string &imageId, std::string *error = nullptr); // restore without reading the whole original into caller memory
+            bool cacheBest(const std::string &imageId, std::string *error = nullptr); // cache the original, else a full-size copy; never a compressed one (Sync)
+            std::string bestCopy(const std::string &imageId, std::string *error = nullptr); // checksum of the best cached copy of any kind, fetched if needed; empty if none
 
         private:
-            Bytes obtainBytes(const std::string &imageId, std::string *error, bool *originalGone = nullptr); // originalGone: every host with the original answered with other bytes
+            // the best copy there is: the original, then a full-size copy, then compressed ones (skipped with fullSizeOnly); gotSha: checksum of what was returned
+            Bytes obtainBytes(const std::string &imageId, std::string *error, bool *originalGone = nullptr, bool fullSizeOnly = false, std::string *gotSha = nullptr); // originalGone: every host with the original answered with other bytes
             Bytes download(const std::string &url, std::string *error);
             bool coolingDown(const std::string &host);
 

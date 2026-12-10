@@ -852,6 +852,75 @@ TEST_CASE("sync restores at most two originals at a time")
     fs::remove_all(dir);
 }
 
+TEST_CASE("an upload uses the best copy when the original is gone")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-best-copy-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Best", {"pixhost", "imgbox"});
+    ImageRow img;
+    img.galleryId = gallery.id;
+    img.originalFilename = "photo.png";
+    img.sha256 = "lost-original";
+    img.mime = "image/png";
+    db.insertImage(img, {"pixhost", "imgbox"});
+    ImageLoader loader(joinPath(dir, "cache"), 64 * 1024 * 1024);
+    Bitmap bmp;
+    bmp.w = bmp.h = 8;
+    bmp.rgba.assign(8 * 8 * 4, 200);
+    const Bytes copy = encodeJpeg(bmp, 70); // the compressed copy on Pixhost, still in the cache
+    const std::string copySha = sha256Hex(copy);
+    REQUIRE(writeFileAtomic(loader.fullPath(copySha), copy));
+    for (ImageHostRow h : db.imageHosts(img.id))
+    {
+        if (h.hostId == "pixhost")
+        {
+            h.status = HostStatus::Ok;
+            h.imageUrl = "https://example.invalid/copy.jpg";
+            h.variantSha = copySha;
+            db.saveImageHost(h);
+        }
+    }
+    ImageSource src;
+    src.sha256 = img.sha256;
+    src.urls.push_back({"pixhost", "https://example.invalid/copy.jpg", copySha, false});
+    loader.setSource(img.id, src);
+
+    ProviderRegistry registry;
+    registry.replaceProvider(std::make_unique<FakeSyncProvider>("imgbox"));
+    UploadQueue queue(db, registry);
+    queue.workDir = dir;
+    queue.cachedOriginal = [&](const std::string &sha) { return loader.fullPath(sha); };
+    queue.restoreSource = [&](const std::string &id, std::string *error) { return loader.ensureCached(id, error); };
+    queue.bestCopy = [&](const std::string &id, std::string *error) { return loader.bestCopy(id, error); };
+    queue.start();
+    bool done = false;
+    for (int i = 0; i < 500 && !done; ++i)
+    {
+        MainQueue::drain();
+        queue.tick();
+        for (const ImageHostRow &h : db.imageHosts(img.id))
+        {
+            done = done || (h.hostId == "imgbox" && h.status == HostStatus::Ok);
+        }
+        if (!done)
+        {
+            SDL_Delay(10);
+        }
+    }
+    REQUIRE(done);
+    for (const ImageHostRow &h : db.imageHosts(img.id))
+    {
+        if (h.hostId == "imgbox")
+        {
+            CHECK(h.variantSha == copySha); // recorded as a copy, so loading checks the right checksum
+        }
+    }
+    fs::remove_all(dir);
+}
+
 TEST_CASE("sync actually uploads missing photo copies")
 {
     namespace fs = std::filesystem;

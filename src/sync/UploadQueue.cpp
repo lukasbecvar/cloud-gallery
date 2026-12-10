@@ -611,7 +611,7 @@ namespace cg
             bool ok = false;
             try
             {
-                ok = restoreSource(imageId, &error);
+                ok = restoreBest ? restoreBest(imageId, &error) : restoreSource(imageId, &error);
             }
             catch (const std::exception &e)
             {
@@ -651,6 +651,50 @@ namespace cg
         }
     }
 
+    bool UploadQueue::useBestCopy(const std::string &imageId, const std::string &sha)
+    {
+        // the waiting uploads send this copy instead; it is recorded as the host's variant so loading checks its own checksum
+        const auto img = m_db.image(imageId);
+        const std::string cached = cachedOriginal ? cachedOriginal(sha) : std::string();
+        const auto bytes = cached.empty() ? std::nullopt : readFile(cached);
+        if (!img || !bytes)
+        {
+            return false;
+        }
+        const ImageFormat format = detectFormat(*bytes);
+        if (format == ImageFormat::Unknown)
+        {
+            return false;
+        }
+        std::string dir = !workDir.empty() ? workDir : parentDir(cached);
+        makeDirs(dir);
+        bool used = false;
+        for (ImageHostRow h : m_db.imageHosts(imageId))
+        {
+            if (h.status != HostStatus::Pending || !h.variantPath.empty())
+            {
+                continue;
+            }
+            const std::string path = joinPath(dir, imageId + "." + h.hostId + ".best." + formatSuffix(format));
+            if (!writeFileAtomic(path, *bytes))
+            {
+                continue;
+            }
+            h.variantPath = path;
+            h.variantSha = sha;
+            h.error = "The original is not on any host any more – uploading the best copy there is";
+            h.nextAttemptAt = 0;
+            m_db.saveImageHost(h);
+            changed(img->galleryId, imageId);
+            used = true;
+        }
+        if (used)
+        {
+            log::info("queue", "original of " + imageId + " is gone; uploading its best copy " + sha);
+        }
+        return used;
+    }
+
     void UploadQueue::restoreSourceFor(ImageHostRow job, const ImageRow &img)
     {
         if (!restoreSource || m_restoring.count(img.id))
@@ -668,9 +712,15 @@ namespace cg
         {
             std::string error;
             bool ok = false;
+            std::string bestSha; // when the original is gone: the best copy there is (full size before compressed)
             try
             {
                 ok = restoreSource(imageId, &error);
+                if (!ok && bestCopy && error.find(ImageLoader::kOriginalGone) != std::string::npos)
+                {
+                    std::string copyError;
+                    bestSha = bestCopy(imageId, &copyError);
+                }
             }
             catch (const std::exception &e)
             {
@@ -684,6 +734,11 @@ namespace cg
                 }
                 m_restoring.erase(imageId);
                 drainRestoreBacklog();
+                if (!ok && !bestSha.empty() && useBestCopy(imageId, bestSha))
+                {
+                    kick();
+                    return;
+                }
                 bool sourceAvailable = ok;
                 if (!sourceAvailable)
                 {
