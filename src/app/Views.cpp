@@ -368,22 +368,30 @@ namespace cg
 
         if (!mobileMenu)
         {
-            if (ui.button(ui.id("new-gallery"), {r.x + pad, y, r.w - 2 * pad, 40}, "New gallery", "plus", ButtonStyle::Primary))
+            // "New gallery" and "Import" side by side (no folder import on Android: its folder picker gives URIs that cannot be listed)
+#ifndef SDL_PLATFORM_ANDROID
+            const float importW = 108;
+#else
+            const float importW = 0;
+#endif
+            const float newW = r.w - 2 * pad - (importW > 0 ? importW + 8 : 0);
+            if (ui.button(ui.id("new-gallery"), {r.x + pad, y, newW, 40}, "New gallery", "plus", ButtonStyle::Primary))
             {
                 openNewGallery();
             }
-            y += 40 + 8;
-#ifndef SDL_PLATFORM_ANDROID
-            if (ui.button(ui.id("import-folder"), {r.x + pad, y, r.w - 2 * pad, 36}, "Import folder…", "image-plus", ButtonStyle::Ghost))
+            if (importW > 0)
             {
-                app.chooseImportFolder();
+                const Rect ir{r.x + pad + newW + 8, y, importW, 40};
+                if (ui.button(ui.id("import-folder"), ir, "Import", "image-plus", ButtonStyle::Ghost))
+                {
+                    app.chooseImportFolder();
+                }
+                if (ui.hovering(ir))
+                {
+                    ui.tooltip("Import folders: each becomes a gallery with its name (files with names a gallery already has are skipped). You can also drop folders on the window.");
+                }
             }
-            if (ui.hovering({r.x + pad, y, r.w - 2 * pad, 36}))
-            {
-                ui.tooltip("A folder becomes a gallery with its name; into an existing gallery only files with new names are added. You can also drop folders on the window.");
-            }
-            y += 36 + 8;
-#endif
+            y += 40 + 12;
         }
         else
         {
@@ -445,15 +453,6 @@ namespace cg
         }
         y += 26;
 
-        if (!app.m_galleries.empty())
-        {
-            ui.textField(ui.id("search"), {r.x + pad, y, r.w - 2 * pad, 34}, app.m_search, "Search all galleries…", "search");
-            if (trim(app.m_search) != app.m_shownSearch || (trim(app.m_search).empty() && app.searchMode()))
-            {
-                app.onSearchChanged();
-            }
-            y += 34 + 10;
-        }
 
         // list
         const float footerH = mobileMenu ? 108 : 52;
@@ -688,6 +687,7 @@ namespace cg
         const std::string gid = all ? app.m_current : gal->id;
         const std::string title = app.searchMode() ? "Search: “" + app.m_shownSearch + "”" : all ? std::string("All images") : gal->name;
         const float padX = narrow ? 10 : 24;
+        const bool iconOnly = narrow || r.w < 900; // header buttons lose their labels before they run into the title
         float x = r.x + padX;
         const float hy = r.y + 14, hh = 42;
         if (narrow)
@@ -727,16 +727,16 @@ namespace cg
         right = all ? moreR.right() : moreR.x - 6;
         if (!all) // new images always go into a real gallery
         {
-            const float addW = narrow ? 44 : 150;
-            if (ui.button(ui.id("add"), {right - addW, hy, addW, hh}, narrow ? "" : "Add images", "image-plus", ButtonStyle::Primary))
+            const float addW = narrow ? 44 : iconOnly ? 92 : 150;
+            if (ui.button(ui.id("add"), {right - addW, hy, addW, hh}, narrow ? "" : iconOnly ? "Add" : "Add images", "image-plus", ButtonStyle::Primary))
             {
                 app.chooseFilesToAdd(gid);
             }
             right -= addW + 6;
         }
-        const float shareW = narrow ? 44 : 100;
+        const float shareW = iconOnly ? 44 : 100;
         const Rect shareR{right - shareW, hy, shareW, hh};
-        if (ui.button(ui.id("share"), shareR, narrow ? "" : "Share", "share", ButtonStyle::Flat))
+        if (ui.button(ui.id("share"), shareR, iconOnly ? "" : "Share", "share", ButtonStyle::Flat))
         {
             std::vector<MenuItem> items;
             const auto links = all ? std::vector<std::pair<std::string, std::string>>{} : app.galleryLinks(gid);
@@ -757,16 +757,24 @@ namespace cg
             ui.openMenu(shareR.x, shareR.bottom() + 4, items, 290);
         }
         right -= shareW + 4;
-        const float syncW = narrow ? 44 : 84;
+        const float syncW = iconOnly ? 44 : 84;
         const Rect syncR{right - syncW, hy, syncW, hh};
-        if (ui.button(ui.id("sync"), syncR, narrow ? "" : "Sync", "refresh", ButtonStyle::Ghost))
+        if (ui.button(ui.id("sync"), syncR, iconOnly ? "" : "Sync", "cloud-upload", ButtonStyle::Ghost))
         {
             app.syncAll();
         }
+        if (iconOnly && ui.hovering(syncR))
+        {
+            ui.tooltip("Sync: check every photo and video on the hosts");
+        }
+        if (iconOnly && ui.hovering(shareR))
+        {
+            ui.tooltip("Share links");
+        }
         right -= syncW + 4;
-        const float refreshW = narrow ? 44 : 100;
+        const float refreshW = iconOnly ? 44 : 100;
         const Rect refreshR{right - refreshW, hy, refreshW, hh};
-        if (ui.button(ui.id("refresh"), refreshR, narrow ? "" : "Refresh", "refresh", ButtonStyle::Ghost))
+        if (ui.button(ui.id("refresh"), refreshR, iconOnly ? "" : "Refresh", "refresh", ButtonStyle::Ghost))
         {
             app.refresh();
         }
@@ -777,8 +785,8 @@ namespace cg
         right -= refreshW + 4;
         if (!app.m_images.empty())
         {
-            const float slideW = narrow ? 44 : 124;
-            if (ui.button(ui.id("slideshow"), {right - slideW, hy, slideW, hh}, narrow ? "" : "Slideshow", "presentation", ButtonStyle::Flat))
+            const float slideW = iconOnly ? 44 : 124;
+            if (ui.button(ui.id("slideshow"), {right - slideW, hy, slideW, hh}, iconOnly ? "" : "Slideshow", "presentation", ButtonStyle::Flat))
             {
                 app.openViewer(0, true);
             }
@@ -866,6 +874,17 @@ namespace cg
                 app.m_settings.save();
             }
             tr -= 40;
+        }
+        if (!selecting && !app.m_galleries.empty())
+        {
+            // search across every gallery, left of the view switches
+            const float sw = std::clamp(tr - (r.x + padX) - 140, 120.f, narrow ? 170.f : 260.f);
+            ui.textField(ui.id("search"), {tr - sw, ty, sw, tbh}, app.m_search, sw < 200 ? "Search…" : "Search all galleries…", "search");
+            if (trim(app.m_search) != app.m_shownSearch || (trim(app.m_search).empty() && app.searchMode()))
+            {
+                app.onSearchChanged();
+            }
+            tr -= sw + 10;
         }
         size_t galleryCount = app.m_galleries.size();
         if (app.searchMode())
