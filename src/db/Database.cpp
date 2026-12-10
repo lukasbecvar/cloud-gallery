@@ -219,6 +219,11 @@ namespace cg
         {
             return false;
         }
+        // v6: duplicate check by content when adding files
+        if (version < 6 && !step(6, {"CREATE INDEX IF NOT EXISTS images_sha ON images(sha256)"}))
+        {
+            return false;
+        }
         return true;
     }
 
@@ -386,6 +391,18 @@ namespace cg
             return readImage(s);
         }
         return std::nullopt;
+    }
+
+    std::vector<ImageRow> Database::imagesWithSha(const std::string &sha256) const
+    {
+        Stmt s(m_db, std::string("SELECT ") + kImageCols + " FROM images WHERE sha256 = ?");
+        s.bind(sha256);
+        std::vector<ImageRow> out;
+        while (s.step())
+        {
+            out.push_back(readImage(s));
+        }
+        return out;
     }
 
     void Database::insertImage(ImageRow &r, const std::vector<std::string> &hostIds)

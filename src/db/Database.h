@@ -126,7 +126,7 @@ namespace cg
     class Database
     {
         public:
-            static constexpr int kSchemaVersion = 5;
+            static constexpr int kSchemaVersion = 6;
             static constexpr int kExportVersion = 2;
             Database() = default;
             ~Database();
@@ -148,6 +148,7 @@ namespace cg
             std::vector<ImageRow> images(const std::string &galleryId) const;
             std::vector<ImageRow> allImages() const;
             std::optional<ImageRow> image(const std::string &id) const;
+            std::vector<ImageRow> imagesWithSha(const std::string &sha256) const; // same content, any gallery
             void insertImage(ImageRow &row, const std::vector<std::string> &hostIds);
             void insertImages(std::vector<ImageRow> &rows, const std::vector<std::string> &hostIds); // one transaction
             void insertVideo(ImageRow &row, std::vector<MediaPart> parts); // one transaction; every part gets a pending Catbox copy

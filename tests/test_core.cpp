@@ -362,7 +362,7 @@ TEST_CASE("split-part storage for videos")
     Database db;
     std::string err;
     REQUIRE(db.open(dir.file("video.sqlite"), &err));
-    CHECK(Database::kSchemaVersion == 5);
+    CHECK(Database::kSchemaVersion == 6);
 
     const auto g = db.createGallery("Videos", {});
     ImageRow video;
@@ -549,6 +549,26 @@ TEST_CASE("moving images between galleries keeps their copies and fixes covers")
     CHECK(db.gallery(b.id)->coverImageId == ids[0]); // the empty target took one
     CHECK(db.moveImages({ids[0]}, b.id) == 0); // already there
     CHECK(db.moveImages({ids[2]}, "missing") == 0);
+}
+
+TEST_CASE("images with the same content are found in every gallery")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("sha.sqlite"), nullptr));
+    const auto a = db.createGallery("A", {"pixhost", "imgbox"});
+    const auto b = db.createGallery("B", {"pixhost", "imgbox"});
+    for (const auto &[gallery, name] : std::vector<std::pair<std::string, std::string>>{{a.id, "x.jpg"}, {b.id, "copy of x.jpg"}, {b.id, "other.jpg"}})
+    {
+        ImageRow img;
+        img.galleryId = gallery;
+        img.originalFilename = name;
+        img.sha256 = name == "other.jpg" ? "sha-other" : "sha-x";
+        db.insertImage(img, {});
+    }
+    CHECK(db.imagesWithSha("sha-x").size() == 2);
+    CHECK(db.imagesWithSha("sha-other").size() == 1);
+    CHECK(db.imagesWithSha("none").empty());
 }
 
 TEST_CASE("renaming an image changes only its name in the app")

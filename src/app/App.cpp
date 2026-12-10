@@ -159,6 +159,8 @@ namespace cg
         std::vector<std::string> hosts;
         int total = 0, done = 0, added = 0, converted = 0; // done/added: inserted on the main thread
         int alreadyThere = 0; // files skipped because the gallery already has their names
+        std::vector<std::string> duplicates; // added, but the same content is already in the library ("name – in Gallery")
+        std::map<std::string, std::string> shas; // content of this import so far: sha -> file name
         std::set<std::string> names; // lower-case file names of this batch (a later batch skips them too)
         std::vector<std::string> errors;
         std::mutex mutex;
@@ -883,6 +885,19 @@ namespace cg
                         removeFile(r.p.stagedPath);
                         continue;
                     }
+                    // same bytes already in the library (under any name, in any gallery): add it, but say so
+                    if (const auto same = b.shas.find(r.p.sha256); same != b.shas.end())
+                    {
+                        b.duplicates.push_back(r.p.originalFilename + " = " + same->second + " in this import");
+                    }
+                    b.shas.emplace(r.p.sha256, r.p.originalFilename);
+                    for (const ImageRow &other : m_db.imagesWithSha(r.p.sha256))
+                    {
+                        const auto g = std::find_if(m_galleries.begin(), m_galleries.end(), [&](const GalleryRow &x) { return x.id == other.galleryId; });
+                        b.duplicates.push_back(r.p.originalFilename + " = " + other.originalFilename + " in “" + (g != m_galleries.end() ? g->name : std::string("?")) + "”");
+                        log::warn("import", "duplicate content: " + r.p.originalFilename + " is the same as " + other.originalFilename + " (" + other.id + ")");
+                        break;
+                    }
                     ImageRow row;
                     row.id = r.id;
                     row.galleryId = b.galleryId;
@@ -944,6 +959,12 @@ namespace cg
             if (b.converted)
             {
                 msg += " (" + std::to_string(b.converted) + " converted)";
+            }
+            if (!b.duplicates.empty())
+            {
+                const size_t shown = std::min<size_t>(b.duplicates.size(), 4);
+                std::vector<std::string> list(b.duplicates.begin(), b.duplicates.begin() + long(shown));
+                msg += "\nWarning: " + std::to_string(b.duplicates.size()) + (b.duplicates.size() == 1 ? " file is" : " files are") + " already in the library with the same content: " + join(list, ", ") + (b.duplicates.size() > shown ? ", …" : "");
             }
             if (b.alreadyThere)
             {

@@ -43,6 +43,7 @@ Docker and compiler output is indented below the step it belongs to. Colours are
 
 ## Features
 - **Images and videos:** rename from the item menu (right click or ⋯, also in the viewer); only the name in the app changes, the extension is kept and the copies on the hosts keep their file names.
+- **Same content:** a file whose content (SHA-256) is already in the library – under another name or in another gallery, or twice in one import – is still added, but the result message warns about it and names the existing file.
 - **No duplicates by name:** adding files to a gallery in any way (Add images, drag and drop, folder import) skips files whose name (case ignored) the gallery already has or that are being added right now; the result message says how many were skipped.
 - **Selection and moving:** Ctrl+click toggles an item, Shift+click selects a range, Ctrl+A selects all, Esc clears (on touch: Select in the item menu); while something is selected, clicks toggle. The selection bar moves the items to another gallery, copies their links or removes them. Single items can be moved with Move to gallery… in their menu; their host copies come along.
 - **Search:** the search field in the sidebar searches photo and video names across all galleries; the results form their own view (viewer, slideshow, sharing work there), and the gallery list shows galleries whose name matches or that hold a result.
