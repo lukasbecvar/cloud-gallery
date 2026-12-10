@@ -309,7 +309,15 @@ namespace cg
             {
                 auto &s = app.m_settings;
                 const bool mobile = ui.W < 600;
-                const Rect c = frame(ui, "Settings", mobile ? ui.W - 16 : std::min(960.f, ui.W - 48), mobile ? ui.H - 16 : std::min(740.f, ui.H - 48), d.openedAt, uint64_t(d.kind), closeReq);
+#ifdef SDL_PLATFORM_ANDROID
+                // phones and tablets: the whole screen in any size and orientation; a large phone or a small
+                // Android "display size" gives a logical width over 600, and the desktop box (at most 740 high)
+                // would leave only a strip in the middle of a tall screen
+                const bool fullScreen = true;
+#else
+                const bool fullScreen = mobile || ui.H > ui.W; // narrow or portrait window: same reason
+#endif
+                const Rect c = frame(ui, "Settings", fullScreen ? ui.W - 16 : std::min(960.f, ui.W - 48), fullScreen ? ui.H - 16 : std::min(740.f, ui.H - 48), d.openedAt, uint64_t(d.kind), closeReq);
                 struct Tab
                 {
                     const char *icon, *label;
