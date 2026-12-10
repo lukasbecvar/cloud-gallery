@@ -30,6 +30,7 @@ namespace cg
     class ImageLoader
     {
         public:
+            static inline const std::string kOriginalGone = "the exact original is not on any host any more"; // ensureCached() error that will not change by retrying
             using Done = std::function<void(Bitmap bmp, std::string error)>;
             ImageLoader(std::string cacheDir, int64_t limitBytes);
             ~ImageLoader();
@@ -49,7 +50,7 @@ namespace cg
             bool ensureCached(const std::string &imageId, std::string *error = nullptr); // restore without reading the whole original into caller memory
 
         private:
-            Bytes obtainBytes(const std::string &imageId, std::string *error);
+            Bytes obtainBytes(const std::string &imageId, std::string *error, bool *originalGone = nullptr); // originalGone: every host with the original answered with other bytes
             Bytes download(const std::string &url, std::string *error);
             bool coolingDown(const std::string &host);
 

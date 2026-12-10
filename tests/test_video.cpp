@@ -9,6 +9,7 @@
 #include <doctest.h>
 #include <SDL3/SDL.h>
 #include <algorithm>
+#include <atomic>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -715,6 +716,122 @@ TEST_CASE("image loader reports host downloads only while they run")
     REQUIRE(done);
     CHECK(error.find("pixhost") != std::string::npos);
     CHECK_FALSE(loader.downloading("photo"));
+    fs::remove_all(dir);
+}
+
+TEST_CASE("sync leaves skipped copies alone once a photo has 2 copies")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-sync-skipped-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Skipped", {"pixhost", "imgbox", "imagebam"});
+    auto addPhoto = [&](const std::string &name, int okCopies)
+    {
+        ImageRow img;
+        img.galleryId = gallery.id;
+        img.originalFilename = name;
+        img.sha256 = "sha-" + name;
+        img.mime = "image/jpeg";
+        db.insertImage(img, {"pixhost", "imgbox", "imagebam"});
+        int ok = 0;
+        for (ImageHostRow h : db.imageHosts(img.id))
+        {
+            if (h.hostId == "imagebam")
+            {
+                h.status = HostStatus::Skipped;
+                h.tooLarge = 1;
+                h.error = "Too large for ImageBam – skipped";
+            }
+            else
+            {
+                h.status = ok++ < okCopies ? HostStatus::Ok : HostStatus::Failed;
+                h.imageUrl = h.status == HostStatus::Ok ? "https://example.invalid/" + name : "";
+                h.error = h.status == HostStatus::Failed ? "network error: timeout" : "";
+            }
+            db.saveImageHost(h);
+        }
+        return img.id;
+    };
+    const std::string safe = addPhoto("safe.jpg", 2);
+    const std::string single = addPhoto("single.jpg", 1);
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    ProviderRegistry registry;
+    UploadQueue queue(db, registry);
+    SyncService sync(db, registry, loader, queue);
+    const SyncReport report = sync.checkAndQueue();
+    CHECK(report.skipped == 1);
+    CHECK(report.complete == 1); // the safe photo needs nothing
+    for (const ImageHostRow &h : db.imageHosts(safe))
+    {
+        CHECK(h.status != HostStatus::Pending); // no upload, so no download of the original either
+    }
+    int pending = 0;
+    for (const ImageHostRow &h : db.imageHosts(single))
+    {
+        pending += h.status == HostStatus::Pending;
+    }
+    CHECK(pending == 2); // below the minimum: the failed and the skipped host are tried again
+    fs::remove_all(dir);
+}
+
+TEST_CASE("an unreachable host does not make the original count as lost")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-gone-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    ImageSource src;
+    src.sha256 = "sha";
+    src.urls.push_back({"pixhost", "http://127.0.0.1:9/a.jpg", "sha"}); // connection refused
+    loader.setSource("img", src);
+    std::string error;
+    CHECK_FALSE(loader.ensureCached("img", &error));
+    CHECK(error.find("cannot be downloaded right now") != std::string::npos);
+    CHECK(error.find(ImageLoader::kOriginalGone) == std::string::npos);
+    fs::remove_all(dir);
+}
+
+TEST_CASE("sync restores at most two originals at a time")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-throttle-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    ProviderRegistry registry;
+    UploadQueue queue(db, registry);
+    std::atomic<int> running{0}, peak{0}, done{0};
+    queue.restoreSource = [&](const std::string &, std::string *)
+    {
+        const int now = ++running;
+        int seen = peak.load();
+        while (now > seen && !peak.compare_exchange_weak(seen, now))
+        {
+        }
+        SDL_Delay(30);
+        --running;
+        ++done;
+        return true;
+    };
+    for (int i = 0; i < 6; ++i)
+    {
+        ImageRow img;
+        img.id = "img-" + std::to_string(i);
+        img.galleryId = "g";
+        img.mime = "image/jpeg";
+        img.sha256 = "sha-" + std::to_string(i);
+        queue.restoreCache(img);
+        CHECK(queue.restoringCount() <= UploadQueue::kMaxRestores);
+    }
+    for (int i = 0; i < 500 && done < 6; ++i)
+    {
+        MainQueue::drain();
+        SDL_Delay(5);
+    }
+    CHECK(done == 6);
+    CHECK(peak <= UploadQueue::kMaxRestores);
     fs::remove_all(dir);
 }
 

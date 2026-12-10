@@ -4,6 +4,7 @@
 #include "hosts/Providers.h"
 #include "media/Image.h"
 #include "media/Video.h"
+#include "sync/ImageLoader.h"
 #include "sync/VideoParts.h"
 #include <algorithm>
 #include <limits>
@@ -258,8 +259,11 @@ namespace cg
                 }
                 if (remoteCopyExists && restoreSource && job.variantPath.empty() && !m_restoring.count(img->id))
                 {
-                    restoreSourceFor(job, *img); // async cache restore; do not block the UI thread
-                    continue;
+                    if (int(m_restoring.size()) < kMaxRestores)
+                    {
+                        restoreSourceFor(job, *img); // async cache restore; do not block the UI thread
+                    }
+                    continue; // otherwise it waits for a free slot; a finished restore kicks the queue
                 }
                 if (m_restoring.count(img->id))
                 {
@@ -594,6 +598,14 @@ namespace cg
                 return; // already restored; local/staged originals are picked up by normal uploads
             }
         }
+        if (int(m_restoring.size()) >= kMaxRestores)
+        {
+            if (m_backlogIds.insert(img.id).second)
+            {
+                m_restoreBacklog.push_back(img);
+            }
+            return;
+        }
         m_restoring.insert(img.id);
         const std::string imageId = img.id, galleryId = img.galleryId, originalFilename = img.originalFilename;
         auto alive = m_alive;
@@ -627,8 +639,20 @@ namespace cg
                     log::warn("sync", "cache restore failed for \"" + originalFilename + "\": " + message);
                     noteFailed(originalFilename, "Cache", "Sync cache restore failed: " + message);
                 }
+                drainRestoreBacklog();
             });
         });
+    }
+
+    void UploadQueue::drainRestoreBacklog()
+    {
+        while (!m_restoreBacklog.empty() && int(m_restoring.size()) < kMaxRestores)
+        {
+            const ImageRow img = m_restoreBacklog.front();
+            m_restoreBacklog.pop_front();
+            m_backlogIds.erase(img.id);
+            restoreCache(img);
+        }
     }
 
     void UploadQueue::restoreSourceFor(ImageHostRow job, const ImageRow &img)
@@ -663,6 +687,7 @@ namespace cg
                     return;
                 }
                 m_restoring.erase(imageId);
+                drainRestoreBacklog();
                 bool sourceAvailable = ok;
                 if (!sourceAvailable)
                 {
@@ -677,10 +702,19 @@ namespace cg
                     return;
                 }
                 const std::string message = error.empty() ? "The image is not available locally any more – open it once so it is downloaded, then retry" : "Cannot restore original into cache: " + error;
+                const bool gone = error.empty() || error.find(ImageLoader::kOriginalGone) != std::string::npos;
                 for (ImageHostRow h : m_db.imageHosts(imageId))
                 {
                     if (h.status != HostStatus::Pending)
                     {
+                        continue;
+                    }
+                    if (!gone && ++h.attempts < kMaxAttempts) // a host was unreachable: try again later instead of failing for good
+                    {
+                        h.error = message;
+                        h.nextAttemptAt = backoff(h.attempts);
+                        m_db.saveImageHost(h);
+                        changed(galleryId, imageId);
                         continue;
                     }
                     h.status = HostStatus::Failed;

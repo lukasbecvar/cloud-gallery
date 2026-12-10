@@ -13,8 +13,8 @@ namespace cg
 {
     namespace
     {
-        constexpr long kDownloadTimeoutMs = 20'000;
-        constexpr int64_t kCooldownMs = 300'000;
+        constexpr long kDownloadTimeoutMs = 120'000; // whole transfer; a stalled one is cut earlier by the low-speed limit
+        constexpr int64_t kCooldownMs = 60'000;
     }
 
     ImageLoader::ImageLoader(std::string cacheDir, int64_t limitBytes): m_dir(std::move(cacheDir)), m_limit(limitBytes), m_http(std::make_unique<HttpSession>())
@@ -111,15 +111,16 @@ namespace cg
         {
             *error = r.networkFailed() ? r.error : "HTTP " + std::to_string(r.status);
         }
-        if (r.networkFailed()) // DNS/TCP/timeout: the whole CDN node is probably down
+        if (r.networkFailed() && r.receivedBytes == 0) // DNS/TCP/connect failure: the CDN node is probably down; a slow transfer is not
         {
             coolDown(urlHost(url));
         }
         return {};
     }
 
-    Bytes ImageLoader::obtainBytes(const std::string &imageId, std::string *error)
+    Bytes ImageLoader::obtainBytes(const std::string &imageId, std::string *error, bool *originalGone)
     {
+        bool anyOriginalLink = false, originalMaybeThere = false; // a host that did not answer (network, cooldown, HTTP error) may still have it
         ImageSource src;
         {
             std::lock_guard l(m_mutex);
@@ -179,9 +180,11 @@ namespace cg
                     continue;
                 }
                 const std::string cdn = urlHost(u.url);
+                anyOriginalLink = anyOriginalLink || originals;
                 if (coolingDown(cdn))
                 {
                     problems.push_back(u.hostId + ": unreachable");
+                    originalMaybeThere = originalMaybeThere || originals;
                     continue;
                 }
                 if (!mark)
@@ -193,6 +196,7 @@ namespace cg
                 if (b.empty())
                 {
                     problems.push_back(u.hostId + ": " + err);
+                    originalMaybeThere = originalMaybeThere || originals;
                     continue;
                 }
                 if (const std::string got = sha256Hex(b); got != u.sha256) // e.g. imgbox's HTTP-200 placeholder image, or a re-encoded copy
@@ -242,6 +246,10 @@ namespace cg
         if (error)
         {
             *error = join(problems, "; "); // kept on success too: the caller learns that it did not get the original
+        }
+        if (originalGone)
+        {
+            *originalGone = !anyOriginalLink || !originalMaybeThere;
         }
         if (modified) // no exact original anywhere: a re-encoded full-size copy beats a compressed one
         {
@@ -320,14 +328,16 @@ namespace cg
             // fall back to reading it through obtainBytes()
         }
         std::string detail;
-        obtainBytes(imageId, &detail); // runs on caller's worker; nothing large is returned to the UI
+        bool gone = false;
+        obtainBytes(imageId, &detail, &gone); // runs on caller's worker; nothing large is returned to the UI
         if (fileExists(dst))
         {
             return true;
         }
         if (error) // a compressed or re-encoded copy is not the original: uploading it would store the wrong bytes
         {
-            *error = "the exact original is not on any host any more" + (detail.empty() ? std::string() : " (" + detail + ")");
+            const std::string why = detail.empty() ? std::string() : " (" + detail + ")";
+            *error = gone ? kOriginalGone + why : "the original cannot be downloaded right now" + why;
         }
         return false;
     }

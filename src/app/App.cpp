@@ -967,7 +967,7 @@ namespace cg
     void App::clearFailedUploads()
     {
         const int n = m_statFailed;
-        confirm("Clear " + std::to_string(n) + (n == 1 ? " failed upload?" : " failed uploads?"), "The app stops trying these copies and removes them from the queue. Images keep their other copies. Warning: a photo or video part that failed everywhere is then stored on this computer only (and lost if the local copy or cache is deleted). Sync can queue them again later.", "Clear", [this]
+        confirm("Clear " + std::to_string(n) + (n == 1 ? " failed upload?" : " failed uploads?"), "The app stops trying these copies and removes them from the queue. Images keep their other copies. Warning: a photo or video part that failed everywhere is then stored on this computer only (and lost if the local copy or cache is deleted). Sync queues them again only for items that have fewer than 2 copies.", "Clear", [this]
         {
             const int cleared = m_db.clearFailed();
             reloadImages();

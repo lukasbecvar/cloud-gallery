@@ -162,6 +162,7 @@ namespace cg
         ++report.checked;
         ++report.photos;
         std::vector<ImageHostRow> hosts = m_db.imageHosts(img.id);
+        const auto copies = std::count_if(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return copyPresent(h); });
         bool wasComplete = !photoHosts.empty();
         bool needsSource = false;
         for (const std::string &hostId : photoHosts)
@@ -171,9 +172,14 @@ namespace cg
             {
                 continue;
             }
+            const ImageHostRow *old = it != hosts.end() ? &*it : nullptr;
+            if (old && old->status == HostStatus::Skipped && copies >= UploadQueue::kMinCopies)
+            {
+                ++report.skipped; // too large for this host, or cleared by the user: the photo is safe on enough other hosts
+                continue;
+            }
             wasComplete = false;
             needsSource = true;
-            const ImageHostRow *old = it != hosts.end() ? &*it : nullptr;
             if (old && (old->status == HostStatus::Uploading || old->status == HostStatus::Pending))
             {
                 ++report.alreadyPending;

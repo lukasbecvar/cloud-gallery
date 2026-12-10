@@ -25,6 +25,7 @@ namespace cg
         int queued = 0; // newly queued or retried copies
         int alreadyPending = 0;
         int retried = 0;
+        int skipped = 0; // skipped copies left alone because the photo has enough other copies
         int failed = 0; // failures found while checking; upload failures are appended by UploadQueue
         std::vector<SyncFailure> failures;
     };

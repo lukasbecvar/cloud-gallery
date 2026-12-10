@@ -3,6 +3,7 @@
 #include "core/Tasks.h"
 #include "db/Database.h"
 #include <atomic>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -22,6 +23,7 @@ namespace cg
             static constexpr int kMinCopies = 2;
             static constexpr int kMaxCompressions = 6;
             static constexpr int64_t kScheduleIntervalMs = 150;
+            static constexpr int kMaxRestores = 2; // originals downloaded at the same time (Sync would otherwise fetch the whole library at once)
 
             struct Active
             {
@@ -42,7 +44,8 @@ namespace cg
             std::vector<Active> active() const;
             double progress(const std::string &imageId, const std::string &hostId) const;
             double partProgress(const std::string &partId, const std::string &hostId) const;
-            bool busy() const { return m_dirty || !m_active.empty() || !m_creating.empty() || !m_compressing.empty() || !m_restoring.empty(); }
+            int restoringCount() const { return int(m_restoring.size()); } // originals being downloaded so that they can be uploaded
+            bool busy() const { return m_dirty || !m_active.empty() || !m_creating.empty() || !m_compressing.empty() || !m_restoring.empty() || !m_restoreBacklog.empty(); }
             void restoreCache(const ImageRow &img); // async cache restore even when no upload is pending
             std::function<void(const ImageRow &)> onImageComplete;
             std::function<void(const std::string &galleryId, const std::string &imageId)> onImageChanged;
@@ -59,6 +62,7 @@ namespace cg
             int maxPerHost(const std::string &hostId) const;
             void startJob(ImageHostRow job, const ImageRow &img, const std::optional<GalleryHostRow> &gh);
             void restoreSourceFor(ImageHostRow job, const ImageRow &img);
+            void drainRestoreBacklog();
             void startPartJob(PartHostRow job, const ImageRow &img, const MediaPart &part, const std::string &source);
             void createRemoteGallery(const std::string &galleryId, const std::string &hostId);
             void finishJob(const std::string &key);
@@ -91,6 +95,8 @@ namespace cg
             std::set<std::string> m_creating;
             std::set<std::string> m_compressing;
             std::set<std::string> m_restoring;
+            std::deque<ImageRow> m_restoreBacklog; // Sync cache restores waiting for a free slot
+            std::set<std::string> m_backlogIds;
             std::map<std::string, int> m_galleryAttempts;
             std::map<std::string, int64_t> m_galleryRetryAt;
             std::map<std::string, int64_t> m_learnedLimit;

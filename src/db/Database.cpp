@@ -709,9 +709,9 @@ namespace cg
     {
         Transaction tx(m_db);
         int changed = 0;
-        Stmt(m_db, "UPDATE image_hosts SET status='skipped', error='Cleared – not retried (Sync can queue it again)', next_attempt_at=NULL WHERE status='failed'").run();
+        Stmt(m_db, "UPDATE image_hosts SET status='skipped', error='Cleared – not retried', next_attempt_at=NULL WHERE status='failed'").run();
         changed += sqlite3_changes(m_db);
-        Stmt(m_db, "UPDATE part_hosts SET status='skipped', error='Cleared – not retried (Sync can queue it again)', next_attempt_at=NULL WHERE status='failed'").run();
+        Stmt(m_db, "UPDATE part_hosts SET status='skipped', error='Cleared – not retried', next_attempt_at=NULL WHERE status='failed'").run();
         changed += sqlite3_changes(m_db);
         tx.commit();
         return changed;

@@ -1395,7 +1395,7 @@ namespace cg
             }
             if (photoDownloads > 0)
             {
-                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 18}, "↓ " + std::to_string(photoDownloads) + (photoDownloads == 1 ? " image" : " images") + " from the hosts", t.textDim, 0, true);
+                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 18}, "↓ " + std::to_string(photoDownloads) + (photoDownloads == 1 ? " image" : " images") + " from the hosts" + (app.m_queue->restoringCount() > 0 ? "  ·  " + std::to_string(app.m_queue->restoringCount()) + " needed for uploads" : std::string()), t.textDim, 0, true);
                 const Rect bar{r.x + 14, y + 24, r.w - 28, 4};
                 g.fillRect(bar, t.surface2, 2);
                 const float seg = bar.w * 0.3f, pos = float(std::fmod(ui.time * 0.8, 1.0)) * (bar.w + seg) - seg; // indeterminate
