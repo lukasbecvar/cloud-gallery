@@ -292,7 +292,7 @@ namespace cg
                 const float w = c.w;
 
                 section(ui, x, y, "HOSTS");
-                y += g.textBlock(FontWeight::Regular, 12, {x, y, w, 40}, "New images are uploaded to every enabled host (at least 2). The order decides where images are downloaded from first.", t.textDim) + 8;
+                y += g.textBlock(FontWeight::Regular, 12, {x, y, w, 40}, "New images are uploaded to every enabled host (at least 2). The order decides where images are downloaded from first. Videos are always stored as parts on Catbox.", t.textDim) + 8;
                 for (size_t i = 0; i < s.hostOrder.size(); ++i)
                 {
                     const std::string id = s.hostOrder[i];

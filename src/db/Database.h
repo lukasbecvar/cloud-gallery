@@ -87,7 +87,7 @@ namespace cg
         std::string sha256;
     };
 
-    // one uploaded copy of a MediaPart. Catbox needs only url; pageUrl/extra keep room for other hosts
+    // the Catbox copy of a MediaPart (hostId is always kVideoHostId)
     struct PartHostRow
     {
         std::string partId;
@@ -125,13 +125,14 @@ namespace cg
     class Database
     {
         public:
-            static constexpr int kSchemaVersion = 4;
+            static constexpr int kSchemaVersion = 5;
             static constexpr int kExportVersion = 2;
             Database() = default;
             ~Database();
             Database(const Database &) = delete;
             Database &operator=(const Database &) = delete;
             bool open(const std::string &path, std::string *error);
+            int upgradedFrom() const { return m_upgradedFrom; } // schema version before open() migrated it; -1 = was current, 0 = new database
             std::vector<GalleryRow> galleries() const;
             std::optional<GalleryRow> gallery(const std::string &id) const;
             GalleryRow createGallery(const std::string &name, const std::vector<std::string> &hostIds);
@@ -148,7 +149,7 @@ namespace cg
             std::optional<ImageRow> image(const std::string &id) const;
             void insertImage(ImageRow &row, const std::vector<std::string> &hostIds);
             void insertImages(std::vector<ImageRow> &rows, const std::vector<std::string> &hostIds); // one transaction
-            void insertVideo(ImageRow &row, std::vector<MediaPart> parts, const std::string &hostId = "catbox"); // one transaction
+            void insertVideo(ImageRow &row, std::vector<MediaPart> parts); // one transaction; every part gets a pending Catbox copy
             void removeImage(const std::string &id);
             void setImageOrder(const std::string &galleryId, const std::vector<std::string> &ids);
             void clearStaged(const std::string &imageId);
@@ -179,5 +180,6 @@ namespace cg
             void touchGallery(const std::string &galleryId);
             bool exec(const char *sql) const;
             sqlite3 *m_db = nullptr;
+            int m_upgradedFrom = -1;
     };
 }

@@ -1,7 +1,7 @@
 # Cloud Gallery
-A photo and video gallery that uses **free image hosts** (Pixhost, Imgbox, ImageBam, Catbox) instead of its own storage.
-Every image is kept on at least **two** hosts, anonymously and without an account. Every video part is kept on **Catbox**
-once. The app keeps a local database of links, downloads media back when it needs it, and verifies image/video-part
+A photo and video gallery that uses **free hosts** instead of its own storage: photos go to the image hosts Pixhost, Imgbox
+and ImageBam, videos go to **Catbox**. Every photo is kept on at least **two** image hosts, anonymously and without an
+account. Every video part is kept on **Catbox** once; Catbox never stores photos. The app keeps a local database of links, downloads media back when it needs it, and verifies image/video-part
 SHA-256 checksums. C++20 · custom UI on SDL3 · SQLite · libcurl + Mbed TLS. One static binary for Linux, Windows and Android.
 
 ## Preview
@@ -40,17 +40,19 @@ Single packages can also be built locally: `./build.sh appimage | deb | rpm | wi
 
 ## Features
 - **Galleries:** create, rename, delete from the app (nothing is deleted on the hosts), cover image, sorting (custom order by dragging, by date, name, size or random), grid or list view, search. The **All images** view shows photos only; videos stay in their galleries and have play badges.
-- **Upload:** to every enabled host (at least 2). The queue is stored in the DB, so it survives a crash or closing the app (closing during an upload asks first). At most 2 parallel uploads per host, with growing back-off after errors.
+- **Upload:** photos to every enabled photo host (at least 2), videos as parts to Catbox. The queue is stored in the DB, so it survives a crash or closing the app (closing during an upload asks first). At most 2 parallel uploads per host, with growing back-off after errors.
 - **Privacy:** EXIF/GPS data is removed before uploading (lossless for JPEG).
 - **Large files:** the original stays wherever it fits. If a host refuses it and the image would be on fewer than 2 hosts, that host gets a minimally compressed copy. If the image is already on 2 other hosts, the host is marked *skipped* (not an error). Host limits are learned from HTTP 413.
 - **Loading:** disk LRU cache (100 MB – 50 GB), then the hosts by priority. Originals are preferred over compressed copies. The SHA-256 check also catches placeholder images that some hosts return. An unreachable CDN is skipped for 5 minutes.
 - **Refresh:** the refresh button or F5 reloads the library, retries images that failed to load and wakes the upload queue.
-- **Sync:** checks every photo and video part for a copy on every supported host (all photo hosts; split videos on Catbox), restores available photo originals to cache, queues or retries missing copies, and uses recoverable-failure back-off without repeating permanently rejected uploads. Results and failures, including reasons, are logged; failed operations go to `logs/failed-uploads.log`. Remote-only videos are not downloaded merely to check or repair them.
+- **Sync:** checks every photo for a copy on every photo host (Pixhost, Imgbox, ImageBam) and every video part for its Catbox copy, restores available photo originals to cache, queues or retries missing copies, and uses recoverable-failure back-off without repeating permanently rejected uploads. Results and failures, including reasons, are logged; failed operations go to `logs/failed-uploads.log`. Remote-only videos are not downloaded merely to check or repair them. After the update that made Catbox video-only (database schema v5), photos left with fewer than 2 copies are queued on the photo hosts automatically on the first start.
 - **Viewer:** browsing wraps around (←/→, arrow buttons, swipe), zoom with Ctrl + wheel or two fingers, panning, full screen (F), slideshow with adjustable speed, image dock (thumbnail strip, can be turned off in Settings), backup status panel (I).
 - **Sharing:** gallery links, direct links, BBCode, HTML.
-- **Library transfer:** export/import of `.cgallery` files, merging without duplicates. Photo links are optional with edit/delete
-  links; split-video exports include ordered `media_parts`, per-part SHA-256 and Catbox `part_hosts`, not original video
-  bytes. `.bambox` files are imported too, and a BamBox database is taken over on first start.
+- **Library transfer:** export/import of `.cgallery` files, merging without duplicates. Photos carry their image-host links
+  (optionally with edit/delete links) and never Catbox links: Catbox photo links in older files are dropped on import, and
+  a photo that was only on Catbox is skipped. Split-video exports include ordered `media_parts`, per-part SHA-256 and the
+  Catbox `part_hosts` links, not original video bytes. `.bambox` files are imported too, and a BamBox database is taken
+  over on first start.
 - **Window:** custom title bar, dark and light theme, HiDPI, touch support (long press = menu).
 - **Command line:** `--data-dir DIR` (portable mode), `--new-gallery "Name" files…`, `--export/--import file`, `--size WxH`, `--screenshot file.png`, `CG_DEBUG=1`.
 
@@ -80,17 +82,20 @@ tests/       doctest + recorded host responses (fixtures)
 ```
 
 ## Adding a host
-1. Implement `cg::HostProvider` (`src/hosts/Providers.*`). Calls are blocking and run on worker threads, so they must be thread-safe. Write parsing as static functions with tests on fixtures. Report format changes with `HostError::formatChanged` and size limits with `HostError::Kind::TooLarge`. Never log secrets and never change the image bytes (the SHA-256 check would fail).
+1. Implement `cg::HostProvider` (`src/hosts/Providers.*`). A video-only host returns `false` from `storesPhotos()`. Calls are blocking and run on worker threads, so they must be thread-safe. Write parsing as static functions with tests on fixtures. Report format changes with `HostError::formatChanged` and size limits with `HostError::Kind::TooLarge`. Never log secrets and never change the image bytes (the SHA-256 check would fail).
 2. Register it in `ProviderRegistry`.
 3. Document it in the [Hosts](#hosts) section below (upload flow, limits, risks).
 
 ## Hosts
-All hosts are used anonymously, with no account. The app stores the links (page, direct, thumbnail, edit/delete) in its database. It never changes the image bytes, because loading checks the SHA-256.
+All hosts are used anonymously, with no account. The app stores the links (page, direct, thumbnail, edit/delete) in its database. It never changes the file bytes, because loading checks the SHA-256.
+Pixhost, Imgbox and ImageBam are the **photo hosts** (Settings → Hosts: which of them get new photos, and the download order).
+Catbox is the **video host** only: it stores video parts and is not listed among the photo hosts.
 | | Pixhost | Imgbox | ImageBam | Catbox |
 |---|---|---|---|---|
+| used for | photos | photos | photos | video parts only |
 | access | official API v2 | web upload flow (no API) | web upload flow (no API) | simple POST API, anonymous |
-| size limit | 10 MB | 10 MiB | ~1 MB (nginx answers 413 above ~1 MiB, measured 2026-12-07) | ~200 MB (the app uses 190 MB per file/part) |
-| formats | jpg, png, gif, webp | jpg, png, gif | jpg, png, gif | jpg, png, gif, webp, mp4, mov, webm, mkv |
+| size limit | 10 MB | 10 MiB | ~1 MB (nginx answers 413 above ~1 MiB, measured 2026-12-07) | ~200 MB (the app uses 190 MiB per part) |
+| formats | jpg, png, gif, webp | jpg, png, gif | jpg, png, gif | `.part` files (raw video byte ranges) |
 | galleries on the host | no (local only) | yes | yes | no (local only) |
 | parallel uploads | 2 | 2 | 1 per gallery | 1 (Catbox is sensitive to bursts) |
 | adult content flag | `content_type=1` | `content_type=2` | `nsfw` session | not needed (adult content is allowed) |
@@ -115,8 +120,9 @@ All hosts are used anonymously, with no account. The app stores the links (page,
 ### Catbox
 - `POST https://catbox.moe/user/api.php` with the multipart fields `reqtype=fileupload` and `fileToUpload`. Without a `userhash` the upload is anonymous.
 - The response is plain text: the `https://files.catbox.moe/…` URL on success, an error message otherwise. The app accepts only a URL as success and treats everything else as an error.
-- The limit is about 200 MB per file (from third-party sources, not confirmed). The app uses 190 MB, which is also the part size for large videos. HTTP 413 lowers the learned limit like on the other hosts.
-- There are no galleries, no thumbnail URL and no delete link; galleries stay local. The direct link is the only link. Catbox is used for every video (one copy for now) and can be enabled for photos in Settings (off by default). Photos keep their minimum of 2 copies on the enabled hosts.
+- The limit is about 200 MB per file (from third-party sources, not confirmed). The app uses 190 MiB, which is the video part size. HTTP 413 lowers the learned limit like on the other hosts.
+- Catbox stores **video parts only** (one copy of every part). The provider accepts nothing but `.part` files, so a photo can never be sent there; photos are not loaded from, synced to or exported with Catbox links. Database schema v5 removed the Catbox copies of photos stored by older versions.
+- There are no galleries, no thumbnail URL and no delete link; galleries stay local. The direct link is the only link.
 - Catbox sometimes answers an upload with HTTP 200 and an empty body instead of a link (a known Catbox server problem, usually under load). The app treats this as temporary, retries with back-off and uploads only one file at a time. The file may have been stored without a link; retrying can leave an orphan on Catbox.
 - File bytes are stored unchanged, so the SHA-256 check works. Video and adult content are allowed. Blocked file types are `.exe`, `.scr`, `.cpl`, `.doc*` and `.jar`.
 - Rules and risks: no commercial use and no full TV/anime episodes. Anonymous files that are not accessed for 2 years are deleted automatically. There is no way to delete a file early, and a lost link cannot be recovered.
@@ -130,8 +136,8 @@ All hosts are used anonymously, with no account. The app stores the links (page,
 
 ## Videos
 Video files can be added alongside images. FFmpeg probes supported videos, creates a first-frame thumbnail, and drives
-in-app playback with **play/pause, seeking, volume, full screen, info, per-part links and save-original**. Photos keep
-their existing two-host minimum; videos do not require the optional Catbox photo setting.
+in-app playback with **play/pause, seeking, volume, full screen, info, per-part links and save-original**. Videos always
+go to Catbox, independent of the photo hosts chosen for a gallery.
 The original video is copied to local staging. Its raw byte stream is split into ordered ~190 MiB `.part` chunks. Each
 part has its own SHA-256 checksum and receives **one Catbox copy**, retrying transient failures per part. A local or
 remote original is reconstructed in part order and every part is checked again before playback or saving. Concatenating

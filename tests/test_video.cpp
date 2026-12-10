@@ -30,7 +30,7 @@ namespace
             std::string displayName() const override { return "Fake " + m_id; }
             bool supportsGalleries() const override { return false; }
             int64_t maxFileSize() const override { return 10 * 1024 * 1024; }
-            std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif", "webp", "part"}; }
+            std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif", "webp"}; }
             RemoteGallery createGallery(const std::string &) override { return {}; }
             UploadedImage upload(const std::string &localPath, const RemoteGallery *, ProgressFn progress) override
             {
@@ -52,11 +52,11 @@ namespace
     {
         public:
             explicit ExtensionCheckingProvider(std::vector<std::string> *received): m_received(received) {}
-            std::string id() const override { return "catbox"; }
-            std::string displayName() const override { return "Fake Catbox"; }
+            std::string id() const override { return "pixhost"; }
+            std::string displayName() const override { return "Fake Pixhost"; }
             bool supportsGalleries() const override { return false; }
             int64_t maxFileSize() const override { return 10 * 1024 * 1024; }
-            std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif", "part"}; }
+            std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif"}; }
             RemoteGallery createGallery(const std::string &) override { return {}; }
             UploadedImage upload(const std::string &localPath, const RemoteGallery *, ProgressFn) override
             {
@@ -107,6 +107,7 @@ namespace
             bool supportsGalleries() const override { return false; }
             int64_t maxFileSize() const override { return kVideoPartSize; }
             std::vector<std::string> acceptedExtensions() const override { return {"part"}; }
+            bool storesPhotos() const override { return false; }
             int maxParallelUploadsPerHost() const override { return 1; }
             RemoteGallery createGallery(const std::string &) override { return {}; }
             UploadedImage upload(const std::string &localPath, const RemoteGallery *, ProgressFn progress) override
@@ -406,7 +407,7 @@ TEST_CASE("video parts upload through Catbox one part at a time")
     Database db;
     std::string error;
     REQUIRE(db.open(joinPath(dir, "test.sqlite"), &error));
-    const auto gallery = db.createGallery("Video", {"catbox"});
+    const auto gallery = db.createGallery("Video", {});
     ImageRow video;
     video.galleryId = gallery.id;
     video.originalFilename = "source.mp4";
@@ -501,7 +502,7 @@ TEST_CASE("sync checks photo copies on every host and retries recoverable failur
     UploadQueue queue(db, registry);
     SyncService sync(db, registry, loader, queue);
 
-    const auto ids = registry.ids();
+    const auto ids = registry.photoHostIds();
     REQUIRE(ids.size() >= 2);
     // Keep one copy, leave one transiently failed, leave everything else missing.
     db.ensureImageHost(img.id, ids[0]);
@@ -559,6 +560,53 @@ TEST_CASE("sync checks photo copies on every host and retries recoverable failur
     fs::remove_all(dir);
 }
 
+TEST_CASE("photos under the copy minimum are queued on the other photo hosts")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-rebalance-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Rebalance", {"pixhost", "imgbox"});
+    auto addPhoto = [&](const std::string &name, const std::vector<std::string> &okHosts)
+    {
+        ImageRow img;
+        img.galleryId = gallery.id;
+        img.originalFilename = name;
+        img.sha256 = "sha-" + name;
+        img.mime = "image/jpeg";
+        db.insertImage(img, okHosts);
+        for (ImageHostRow h : db.imageHosts(img.id))
+        {
+            h.status = HostStatus::Ok;
+            h.imageUrl = "https://example.invalid/" + h.hostId + "/" + name;
+            db.saveImageHost(h);
+        }
+        return img.id;
+    };
+    const std::string single = addPhoto("single.jpg", {"pixhost"}); // its Catbox copy was removed
+    const std::string twice = addPhoto("twice.jpg", {"pixhost", "imgbox"});
+
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    ProviderRegistry registry;
+    UploadQueue queue(db, registry);
+    SyncService sync(db, registry, loader, queue);
+    const SyncReport report = sync.queueUnderReplicated();
+    CHECK(report.checked == 1);
+    CHECK(report.queued == 2);
+    CHECK(report.failed == 0); // the copy on Pixhost can restore the original before uploading
+
+    const auto hosts = db.imageHosts(single);
+    REQUIRE(hosts.size() == 3);
+    for (const ImageHostRow &h : hosts)
+    {
+        CHECK(h.hostId != "catbox");
+        CHECK(h.status == (h.hostId == "pixhost" ? HostStatus::Ok : HostStatus::Pending));
+    }
+    CHECK(db.imageHosts(twice).size() == 2); // already on 2 hosts: untouched
+    fs::remove_all(dir);
+}
+
 TEST_CASE("sync actually uploads missing photo copies")
 {
     namespace fs = std::filesystem;
@@ -578,7 +626,7 @@ TEST_CASE("sync actually uploads missing photo copies")
     REQUIRE(writeFileAtomic(loader.fullPath(img.sha256), Bytes{1, 2, 3}));
 
     ProviderRegistry registry;
-    const auto ids = registry.ids();
+    const auto ids = registry.photoHostIds();
     for (const std::string &id : ids)
     {
         registry.replaceProvider(std::make_unique<FakeSyncProvider>(id));
@@ -620,7 +668,7 @@ TEST_CASE("extensionless cached originals get a correctly suffixed provider copy
     REQUIRE(makeDirs(dir));
     Database db;
     REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
-    const auto gallery = db.createGallery("Suffix", {"catbox"});
+    const auto gallery = db.createGallery("Suffix", {"pixhost"});
     const Bytes original{1, 2, 3};
     const std::string sha = sha256Hex(original);
     const std::string cached = joinPath(dir, sha); // ImageLoader cache names are SHA-256 without extension
@@ -632,7 +680,7 @@ TEST_CASE("extensionless cached originals get a correctly suffixed provider copy
     img.mime = "image/jpeg";
     img.sha256 = sha;
     img.sizeBytes = int64_t(original.size());
-    db.insertImage(img, {"catbox"});
+    db.insertImage(img, {"pixhost"});
 
     ProviderRegistry registry;
     std::vector<std::string> received;
@@ -755,7 +803,7 @@ TEST_CASE("sync retries and uploads missing video parts from local source")
 
     Database db;
     REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
-    const auto gallery = db.createGallery("Video sync upload", {"catbox"});
+    const auto gallery = db.createGallery("Video sync upload", {});
     ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
     ProviderRegistry registry;
     auto received = std::make_shared<std::vector<Bytes>>();
@@ -826,7 +874,7 @@ TEST_CASE("sync scans complete and recoverable/permanently rejected video parts"
     REQUIRE(makeDirs(dir));
     Database db;
     REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
-    const auto gallery = db.createGallery("Video sync", {"catbox"});
+    const auto gallery = db.createGallery("Video sync", {});
     ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
     ProviderRegistry registry;
     UploadQueue queue(db, registry);

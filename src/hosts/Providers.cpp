@@ -28,22 +28,6 @@ namespace cg
             {
                 return "image/webp";
             }
-            if (s == "mp4" || s == "m4v")
-            {
-                return "video/mp4";
-            }
-            if (s == "mov")
-            {
-                return "video/quicktime";
-            }
-            if (s == "webm")
-            {
-                return "video/webm";
-            }
-            if (s == "mkv")
-            {
-                return "video/x-matroska";
-            }
             return "application/octet-stream";
         }
 
@@ -625,7 +609,7 @@ namespace cg
     UploadedImage CatboxProvider::upload(const std::string &path, const RemoteGallery *, ProgressFn progress)
     {
         checkLocalFile(path);
-        // no userhash: anonymous upload the file bytes are stored unchanged
+        // only video parts (checked above); no userhash: anonymous upload, the file bytes are stored unchanged
         const std::vector<MultipartField> fields = {
             {"reqtype", "fileupload"},
             {"fileToUpload", {}, path, fileName(path), mimeFor(path)},
@@ -689,20 +673,12 @@ namespace cg
         m_providers.push_back(std::make_unique<CatboxProvider>());
     }
 
-    std::vector<std::string> ProviderRegistry::ids() const
-    {
-        std::vector<std::string> out;
-        for (const auto &p : m_providers)
-            out.push_back(p->id());
-        return out;
-    }
-
-    std::vector<std::string> ProviderRegistry::defaultPhotoHosts() const
+    std::vector<std::string> ProviderRegistry::photoHostIds() const
     {
         std::vector<std::string> out;
         for (const auto &p : m_providers)
         {
-            if (p->enabledByDefault())
+            if (p->storesPhotos())
             {
                 out.push_back(p->id());
             }
@@ -720,6 +696,12 @@ namespace cg
             }
         }
         return nullptr;
+    }
+
+    HostProvider *ProviderRegistry::photoHost(const std::string &id) const
+    {
+        HostProvider *p = get(id);
+        return p && p->storesPhotos() ? p : nullptr;
     }
 
     void ProviderRegistry::replaceProvider(std::unique_ptr<HostProvider> provider)
@@ -749,7 +731,7 @@ namespace cg
         int64_t limit = 0;
         for (const auto &id : hostIds)
         {
-            if (auto *p = get(id))
+            if (auto *p = photoHost(id))
             {
                 limit = std::max(limit, p->maxFileSize());
             }

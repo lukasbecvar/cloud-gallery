@@ -87,16 +87,17 @@ namespace cg
             std::string m_csrf;
     };
 
+    // video parts only: raw byte ranges of a video, uploaded as "<id>.part" files
     class CatboxProvider final : public HostProvider
     {
         public:
             static constexpr int64_t kMaxFileSize = 190 * 1024 * 1024;
-            std::string id() const override { return "catbox"; }
+            std::string id() const override { return kVideoHostId; }
             std::string displayName() const override { return "Catbox"; }
             bool supportsGalleries() const override { return false; }
             int64_t maxFileSize() const override { return kMaxFileSize; }
-            std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif", "webp", "mp4", "mov", "m4v", "webm", "mkv", "part"}; }
-            bool enabledByDefault() const override { return false; }
+            std::vector<std::string> acceptedExtensions() const override { return {"part"}; }
+            bool storesPhotos() const override { return false; }
             int maxParallelUploadsPerHost() const override { return 1; }
             RemoteGallery createGallery(const std::string &) override;
             UploadedImage upload(const std::string &path, const RemoteGallery *, ProgressFn progress) override;
@@ -111,9 +112,10 @@ namespace cg
         public:
             ProviderRegistry();
             const std::vector<std::unique_ptr<HostProvider>> &all() const { return m_providers; }
-            std::vector<std::string> ids() const;
-            std::vector<std::string> defaultPhotoHosts() const;
+            std::vector<std::string> photoHostIds() const; // registration order
             HostProvider *get(const std::string &id) const;
+            HostProvider *photoHost(const std::string &id) const; // nullptr for unknown and video-only hosts
+            HostProvider *videoHost() const { return get(kVideoHostId); }
             void replaceProvider(std::unique_ptr<HostProvider> provider);
             void setRating(ContentRating r);
             int64_t largestLimit(const std::vector<std::string> &hostIds) const;

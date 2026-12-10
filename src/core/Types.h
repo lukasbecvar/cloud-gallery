@@ -12,6 +12,9 @@ namespace cg
     using Json = nlohmann::json;
     using Bytes = std::vector<uint8_t>;
 
+    // the only host for video parts; photos are never stored there
+    inline constexpr const char *kVideoHostId = "catbox";
+
     struct UploadedImage
     {
         std::string imageUrl;

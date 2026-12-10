@@ -3,6 +3,7 @@
 #include "core/Util.h"
 #include "db/Database.h"
 #include "hosts/Providers.h"
+#include "media/Video.h"
 #include "sync/ImageLoader.h"
 #include "sync/UploadQueue.h"
 #include <algorithm>
@@ -11,7 +12,6 @@ namespace cg
 {
     namespace
     {
-        bool isVideo(const ImageRow &img) { return startsWith(img.mime, "video/"); }
         std::string lower(std::string s) { return toLower(std::move(s)); }
         bool has(const std::string &s, const std::string &needle) { return s.find(needle) != std::string::npos; }
 
@@ -78,7 +78,7 @@ namespace cg
             r.nextAttemptAt = 0;
             if (!old)
             {
-                db.addPartHost(part.id, hostId); // only used for hosts other than Catbox if support is added
+                db.addPartHost(part.id, hostId);
             }
             db.savePartHost(r);
         }
@@ -115,174 +115,160 @@ namespace cg
     SyncReport SyncService::checkAndQueue()
     {
         SyncReport report;
-        const std::vector<std::string> photoHosts = m_registry.ids();
-        const bool haveCatbox = m_registry.get("catbox") != nullptr;
-
+        const std::vector<std::string> photoHosts = m_registry.photoHostIds();
         for (const ImageRow &img : m_db.allImages())
         {
-            ++report.checked;
-            if (isVideo(img))
+            if (isVideoMime(img.mime))
             {
-                ++report.videos;
+                checkVideo(img, report);
             }
             else
             {
-                ++report.photos;
-            }
-
-            if (!isVideo(img))
-            {
-                // Cache restoration is handled asynchronously by UploadQueue; this scan never blocks the UI.
-                m_queue.restoreCache(img);
-                std::vector<ImageHostRow> hosts = m_db.imageHosts(img.id);
-                bool wasComplete = !photoHosts.empty();
-                bool needsSource = false;
-                for (const std::string &hostId : photoHosts)
-                {
-                    const auto it = std::find_if(hosts.begin(), hosts.end(), [&](const ImageHostRow &h) { return h.hostId == hostId; });
-                    if (it != hosts.end() && copyPresent(*it))
-                    {
-                        continue;
-                    }
-                    wasComplete = false;
-                    needsSource = true;
-                    const ImageHostRow *old = it != hosts.end() ? &*it : nullptr;
-
-                    if (old && old->status == HostStatus::Uploading)
-                    {
-                        ++report.alreadyPending;
-                        continue;
-                    }
-                    if (old && old->status == HostStatus::Pending)
-                    {
-                        ++report.alreadyPending;
-                        m_db.ensureImageHost(img.id, hostId);
-                        continue;
-                    }
-                    if (old && (old->status == HostStatus::Failed || old->status == HostStatus::Skipped || (old->status == HostStatus::Ok && old->imageUrl.empty())))
-                    {
-                        const bool canConvertFormat = old->hostId == "imagebam" && typeRejected(old->error) && !endsWith(lower(old->variantPath), ".format.jpg");
-                        const bool canRetryTypeRejected = has(lower(old->error), "type . not accepted") || has(lower(old->error), "type . not allowed");
-                        if (!retryableFailure(old->error) && !canConvertFormat && !canRetryTypeRejected)
-                        {
-                            record(report, img, hostId, "upload", old->error.empty() ? "permanently rejected" : old->error);
-                            continue;
-                        }
-                        ++report.retried;
-                    }
-                    else
-                    {
-                        ++report.queued;
-                    }
-                    resetImageHost(m_db, img, hostId, old);
-                }
-                if (wasComplete)
-                {
-                    ++report.complete;
-                }
-                if (needsSource && !localPhotoSource(img, m_loader))
-                {
-                    bool remoteCopyExists = std::any_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return copyPresent(h); });
-                    if (!remoteCopyExists)
-                    {
-                        record(report, img, {}, "source", "original is not cached, staged, or available on any host");
-                    }
-                    // With remoteCopyExists, UploadQueue restores the original in the background before uploading.
-                }
-            }
-            else
-            {
-                const std::string hostId = "catbox";
-                if (!haveCatbox)
-                {
-                    record(report, img, hostId, "check", "Catbox provider is not available");
-                    continue;
-                }
-                const std::vector<MediaPart> parts = m_db.mediaParts(img.id);
-                if (parts.empty())
-                {
-                    record(report, img, hostId, "check", "video has no media parts");
-                    continue;
-                }
-                const std::vector<PartHostRow> links = m_db.partHostsForImage(img.id);
-                bool wasComplete = true;
-                bool needsSource = false;
-                int missingParts = 0;
-                for (const MediaPart &part : parts)
-                {
-                    const auto it = std::find_if(links.begin(), links.end(), [&](const PartHostRow &h) { return h.partId == part.id && h.hostId == hostId; });
-                    if (it != links.end() && partPresent(*it))
-                    {
-                        continue;
-                    }
-                    wasComplete = false;
-                    needsSource = true;
-                    ++missingParts;
-                    const PartHostRow *old = it != links.end() ? &*it : nullptr;
-                    if (old && old->status == HostStatus::Uploading)
-                    {
-                        ++report.alreadyPending;
-                        continue;
-                    }
-                    if (old && old->status == HostStatus::Pending)
-                    {
-                        ++report.alreadyPending;
-                        continue;
-                    }
-                    if (old && (old->status == HostStatus::Failed || old->status == HostStatus::Skipped || (old->status == HostStatus::Ok && old->url.empty())))
-                    {
-                        const bool canRetryTypeRejected = has(lower(old->error), "type . not accepted") || has(lower(old->error), "type . not allowed");
-                        if (!retryableFailure(old->error) && !canRetryTypeRejected)
-                        {
-                            record(report, img, hostId + " part " + std::to_string(part.partIndex + 1), "upload", old->error.empty() ? "permanently rejected" : old->error);
-                            continue;
-                        }
-                        ++report.retried;
-                    }
-                    else
-                    {
-                        ++report.queued;
-                    }
-                    resetPartHost(m_db, part, hostId, old);
-                }
-                if (wasComplete)
-                {
-                    ++report.complete;
-                }
-                if (needsSource && localVideoSource(img, m_loader).empty())
-                {
-                    bool remoteCopyExists = true; // every part must have a copy; checked above
-                    for (const MediaPart &part : parts)
-                    {
-                        bool found = false;
-                        for (const PartHostRow &h : links)
-                        {
-                            if (h.partId == part.id && h.hostId == hostId && partPresent(h))
-                            {
-                                found = true;
-                                break;
-                            }
-                        }
-                        if (!found)
-                        {
-                            remoteCopyExists = false;
-                            break;
-                        }
-                    }
-                    if (!remoteCopyExists)
-                    {
-                        record(report, img, hostId, "source", "video original is not staged or cached locally; remote-only videos are not downloaded for re-upload; parts=" + std::to_string(missingParts));
-                    }
-                }
+                m_queue.restoreCache(img); // asynchronous in UploadQueue; this scan never blocks the UI
+                checkPhoto(img, photoHosts, report);
             }
         }
+        finish("sync", report);
+        return report;
+    }
 
+    SyncReport SyncService::queueUnderReplicated()
+    {
+        SyncReport report;
+        const std::vector<std::string> photoHosts = m_registry.photoHostIds();
+        for (const ImageRow &img : m_db.allImages())
+        {
+            if (isVideoMime(img.mime))
+            {
+                continue;
+            }
+            const std::vector<ImageHostRow> hosts = m_db.imageHosts(img.id);
+            const auto copies = std::count_if(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return copyPresent(h); });
+            if (copies < UploadQueue::kMinCopies)
+            {
+                checkPhoto(img, photoHosts, report);
+            }
+        }
+        finish("rebalance", report);
+        return report;
+    }
+
+    void SyncService::finish(const char *what, const SyncReport &report)
+    {
         m_queue.kick();
-        log::info("sync", "checked=" + std::to_string(report.checked) + " photos=" + std::to_string(report.photos) + " videos=" + std::to_string(report.videos) + " complete=" + std::to_string(report.complete) + " queued=" + std::to_string(report.queued) + " retried=" + std::to_string(report.retried) + " already_pending=" + std::to_string(report.alreadyPending) + " failed=" + std::to_string(report.failed));
+        log::info(what, "checked=" + std::to_string(report.checked) + " photos=" + std::to_string(report.photos) + " videos=" + std::to_string(report.videos) + " complete=" + std::to_string(report.complete) + " queued=" + std::to_string(report.queued) + " retried=" + std::to_string(report.retried) + " already_pending=" + std::to_string(report.alreadyPending) + " failed=" + std::to_string(report.failed));
         if (!report.failures.empty())
         {
-            log::info("sync", "failed details: " + log::failedLogPath());
+            log::info(what, "failed details: " + log::failedLogPath());
         }
-        return report;
+    }
+
+    void SyncService::checkPhoto(const ImageRow &img, const std::vector<std::string> &photoHosts, SyncReport &report)
+    {
+        ++report.checked;
+        ++report.photos;
+        std::vector<ImageHostRow> hosts = m_db.imageHosts(img.id);
+        bool wasComplete = !photoHosts.empty();
+        bool needsSource = false;
+        for (const std::string &hostId : photoHosts)
+        {
+            const auto it = std::find_if(hosts.begin(), hosts.end(), [&](const ImageHostRow &h) { return h.hostId == hostId; });
+            if (it != hosts.end() && copyPresent(*it))
+            {
+                continue;
+            }
+            wasComplete = false;
+            needsSource = true;
+            const ImageHostRow *old = it != hosts.end() ? &*it : nullptr;
+            if (old && (old->status == HostStatus::Uploading || old->status == HostStatus::Pending))
+            {
+                ++report.alreadyPending;
+                continue;
+            }
+            if (old && (old->status == HostStatus::Failed || old->status == HostStatus::Skipped || (old->status == HostStatus::Ok && old->imageUrl.empty())))
+            {
+                const bool canConvertFormat = old->hostId == "imagebam" && typeRejected(old->error) && !endsWith(lower(old->variantPath), ".format.jpg");
+                const bool canRetryTypeRejected = has(lower(old->error), "type . not accepted") || has(lower(old->error), "type . not allowed");
+                if (!retryableFailure(old->error) && !canConvertFormat && !canRetryTypeRejected)
+                {
+                    record(report, img, hostId, "upload", old->error.empty() ? "permanently rejected" : old->error);
+                    continue;
+                }
+                ++report.retried;
+            }
+            else
+            {
+                ++report.queued;
+            }
+            resetImageHost(m_db, img, hostId, old);
+        }
+        if (wasComplete)
+        {
+            ++report.complete;
+        }
+        // with a copy on some host UploadQueue restores the original in the background before uploading
+        if (needsSource && !localPhotoSource(img, m_loader) && std::none_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return copyPresent(h); }))
+        {
+            record(report, img, {}, "source", "original is not cached, staged, or available on any host");
+        }
+    }
+
+    void SyncService::checkVideo(const ImageRow &img, SyncReport &report)
+    {
+        ++report.checked;
+        ++report.videos;
+        const std::string hostId = kVideoHostId;
+        if (!m_registry.videoHost())
+        {
+            record(report, img, hostId, "check", "Catbox provider is not available");
+            return;
+        }
+        const std::vector<MediaPart> parts = m_db.mediaParts(img.id);
+        if (parts.empty())
+        {
+            record(report, img, hostId, "check", "video has no media parts");
+            return;
+        }
+        const std::vector<PartHostRow> links = m_db.partHostsForImage(img.id);
+        int missingParts = 0;
+        for (const MediaPart &part : parts)
+        {
+            const auto it = std::find_if(links.begin(), links.end(), [&](const PartHostRow &h) { return h.partId == part.id && h.hostId == hostId; });
+            if (it != links.end() && partPresent(*it))
+            {
+                continue;
+            }
+            ++missingParts;
+            const PartHostRow *old = it != links.end() ? &*it : nullptr;
+            if (old && (old->status == HostStatus::Uploading || old->status == HostStatus::Pending))
+            {
+                ++report.alreadyPending;
+                continue;
+            }
+            if (old && (old->status == HostStatus::Failed || old->status == HostStatus::Skipped || (old->status == HostStatus::Ok && old->url.empty())))
+            {
+                const bool canRetryTypeRejected = has(lower(old->error), "type . not accepted") || has(lower(old->error), "type . not allowed");
+                if (!retryableFailure(old->error) && !canRetryTypeRejected)
+                {
+                    record(report, img, hostId + " part " + std::to_string(part.partIndex + 1), "upload", old->error.empty() ? "permanently rejected" : old->error);
+                    continue;
+                }
+                ++report.retried;
+            }
+            else
+            {
+                ++report.queued;
+            }
+            resetPartHost(m_db, part, hostId, old);
+        }
+        if (missingParts == 0)
+        {
+            ++report.complete;
+        }
+        else if (localVideoSource(img, m_loader).empty())
+        {
+            // a missing part can only be uploaded again from a local original; remote-only videos are not downloaded for that
+            record(report, img, hostId, "source", "video original is not staged or cached locally; remote-only videos are not downloaded for re-upload; parts=" + std::to_string(missingParts));
+        }
     }
 }

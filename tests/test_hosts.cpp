@@ -3,6 +3,7 @@
 #include "hosts/Providers.h"
 #include <doctest.h>
 #include <algorithm>
+#include <filesystem>
 
 using namespace cg;
 
@@ -101,16 +102,44 @@ TEST_CASE("HTTP rate limiting is retryable")
     CHECK(e.message().find("429") != std::string::npos);
 }
 
-TEST_CASE("catbox provider metadata")
+TEST_CASE("catbox stores video parts only")
 {
     ProviderRegistry registry;
     const HostProvider *p = registry.get("catbox");
     REQUIRE(p);
+    CHECK(registry.videoHost() == p);
+    CHECK(p->id() == kVideoHostId);
     CHECK(p->displayName() == "Catbox");
     CHECK_FALSE(p->supportsGalleries());
+    CHECK_FALSE(p->storesPhotos());
     CHECK(p->maxFileSize() == 190 * 1024 * 1024);
     CHECK(p->maxParallelUploadsPerHost() == 1);
-    const auto defaults = registry.defaultPhotoHosts();
-    CHECK(std::find(defaults.begin(), defaults.end(), "catbox") == defaults.end());
-    CHECK(std::find(defaults.begin(), defaults.end(), "pixhost") != defaults.end());
+    CHECK(p->acceptedExtensions() == std::vector<std::string>{"part"});
+
+    const auto photoHosts = registry.photoHostIds();
+    CHECK(photoHosts == std::vector<std::string>{"pixhost", "imgbox", "imagebam"});
+    CHECK(registry.photoHost("catbox") == nullptr);
+    CHECK(registry.photoHost("pixhost") != nullptr);
+    CHECK(registry.largestLimit({"imagebam", "catbox"}) == 1'000'000); // Catbox does not raise the photo size limit
+}
+
+TEST_CASE("catbox refuses photo files before sending anything")
+{
+    const std::string dir = (std::filesystem::temp_directory_path() / ("cg-catbox-" + newUuid())).string();
+    REQUIRE(makeDirs(dir));
+    const std::string photo = joinPath(dir, "photo.jpg");
+    REQUIRE(writeFileAtomic(photo, Bytes{0xff, 0xd8, 0xff, 0xd9}));
+    CatboxProvider catbox;
+    HostError::Kind kind = HostError::Kind::Network;
+    try
+    {
+        catbox.upload(photo, nullptr, {});
+    }
+    catch (const HostError &e)
+    {
+        kind = e.kind();
+    }
+    CHECK(kind == HostError::Kind::Rejected);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }

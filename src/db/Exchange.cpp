@@ -25,6 +25,21 @@ namespace cg
         {
             return o.is_object() && o.contains(k) && o[k].is_number() ? o[k].get<int64_t>() : 0;
         }
+
+        bool isVideoHost(const std::string &hostId) { return hostId == kVideoHostId; }
+
+        bool hasPhotoLink(const Json &image)
+        {
+            if (!image.contains("hosts") || !image["hosts"].is_array())
+            {
+                return false;
+            }
+            return std::any_of(image["hosts"].begin(), image["hosts"].end(), [](const Json &l)
+            {
+                const std::string hostId = jstr(l, "host_id");
+                return !hostId.empty() && !isVideoHost(hostId);
+            });
+        }
     }
 
     Json Database::exportData(bool includeSecrets, int *imageCount) const
@@ -36,6 +51,10 @@ namespace cg
             Json hosts = Json::array();
             for (const auto &gh : galleryHosts(g.id))
             {
+                if (isVideoHost(gh.hostId))
+                {
+                    continue;
+                }
                 Json h = {{"host_id", gh.hostId}, {"gallery_url", gh.galleryUrl}};
                 if (includeSecrets)
                 {
@@ -52,7 +71,7 @@ namespace cg
                 Json item = {{"id", img.id}, {"position", img.position}, {"original_filename", img.originalFilename}, {"sha256", img.sha256}, {"mime", img.mime}, {"width", img.width}, {"height", img.height}, {"size_bytes", img.sizeBytes}, {"created_at", img.createdAt}};
                 if (video)
                 {
-                    // one independently retryable Catbox link per raw byte-range part
+                    // one Catbox link per raw byte-range part
                     Json parts = Json::array();
                     const auto media = mediaParts(img.id);
                     const auto partLinks = partHostsForImage(img.id);
@@ -61,7 +80,7 @@ namespace cg
                         Json links = Json::array();
                         for (const auto &h : partLinks)
                         {
-                            if (h.partId != part.id || h.status != HostStatus::Ok || h.url.empty())
+                            if (h.partId != part.id || !isVideoHost(h.hostId) || h.status != HostStatus::Ok || h.url.empty())
                             {
                                 continue;
                             }
@@ -86,9 +105,9 @@ namespace cg
                     {
                         for (const auto &ih : it->second)
                         {
-                            if (ih.status != HostStatus::Ok)
+                            if (ih.status != HostStatus::Ok || isVideoHost(ih.hostId))
                             {
-                                continue;
+                                continue; // Catbox never holds photos
                             }
                             Json l = {{"host_id", ih.hostId}, {"image_url", ih.imageUrl}, {"thumb_url", ih.thumbUrl}, {"page_url", ih.pageUrl}, {"extra", ih.extra}};
                             if (!ih.variantSha.empty())
@@ -167,6 +186,10 @@ namespace cg
                 for (const Json &h : g["hosts"])
                 {
                     const std::string hostId = jstr(h, "host_id");
+                    if (hostId.empty() || isVideoHost(hostId))
+                    {
+                        continue; // Catbox has no galleries and never holds photos
+                    }
                     GalleryHostRow row = galleryHost(gid, hostId).value_or(GalleryHostRow{gid, hostId, {}, {}, Json::object()});
                     if (row.galleryUrl.empty())
                     {
@@ -195,7 +218,13 @@ namespace cg
                 {
                     continue;
                 }
-                if (!image(iid))
+                const bool video = jstr(im, "mime").rfind("video/", 0) == 0;
+                const bool known = image(iid).has_value();
+                if (!known && !video && !hasPhotoLink(im))
+                {
+                    continue; // nothing to load it from (e.g. a photo that was only on Catbox)
+                }
+                if (!known)
                 {
                     Stmt s(m_db, std::string("INSERT INTO images(id, gallery_id, position, original_filename, sha256, mime, width, height, size_bytes, created_at) VALUES(?,?,") + (galleryIsNew ? "?" : "(SELECT COALESCE(MAX(position), -1) + 1 FROM images WHERE gallery_id = ?)") + ",?,?,?,?,?,?,?)");
                     s.bind(iid, gid, galleryIsNew ? Stmt::Value(jint(im, "position")) : Stmt::Value(gid), jstr(im, "original_filename"), jstr(im, "sha256"), jstr(im, "mime"), jint(im, "width"), jint(im, "height"), jint(im, "size_bytes"), jint(im, "created_at"));
@@ -211,7 +240,6 @@ namespace cg
                     ++st.imagesAdded;
                 }
 
-                const bool video = jstr(im, "mime").rfind("video/", 0) == 0;
                 if (video)
                 {
                     // split-video export: restore every ordered raw byte range and its independently stored links
@@ -244,9 +272,9 @@ namespace cg
                             for (const Json &l : p["hosts"])
                             {
                                 const std::string hostId = jstr(l, "host_id");
-                                if (hostId.empty())
+                                if (!isVideoHost(hostId))
                                 {
-                                    continue;
+                                    continue; // video parts live on Catbox only
                                 }
                                 std::string url = jstr(l, "url");
                                 if (url.empty())
@@ -289,6 +317,10 @@ namespace cg
                 for (const Json &l : im["hosts"])
                 {
                     const std::string hostId = jstr(l, "host_id");
+                    if (hostId.empty() || isVideoHost(hostId))
+                    {
+                        continue; // photo links on Catbox (older exports) are dropped
+                    }
                     auto it = std::find_if(localHosts.begin(), localHosts.end(), [&](const ImageHostRow &h) { return h.hostId == hostId; });
                     if (it != localHosts.end() && it->status == HostStatus::Ok)
                     {

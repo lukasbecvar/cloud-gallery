@@ -904,7 +904,7 @@ namespace cg
                         }
                         else if (uploading)
                         {
-                            sum += app.m_queue->partProgress(part.id, "catbox");
+                            sum += app.m_queue->partProgress(part.id, kVideoHostId);
                         }
                     }
                 }

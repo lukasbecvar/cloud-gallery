@@ -7,6 +7,7 @@ namespace cg
 {
     class Database;
     class ImageLoader;
+    struct ImageRow;
     class ProviderRegistry;
     class UploadQueue;
 
@@ -33,9 +34,13 @@ namespace cg
         public:
             SyncService(Database &db, ProviderRegistry &registry, ImageLoader &loader, UploadQueue &queue): m_db(db), m_registry(registry), m_loader(loader), m_queue(queue) {}
             SyncReport checkAndQueue(); // scan every media, add/retry missing host copies, wake uploader
+            SyncReport queueUnderReplicated(); // photos with fewer than UploadQueue::kMinCopies working copies only; no cache restore
             static bool retryableFailure(const std::string &error); // permanent provider errors are not hammered
 
         private:
+            void checkPhoto(const ImageRow &img, const std::vector<std::string> &photoHosts, SyncReport &report);
+            void checkVideo(const ImageRow &img, SyncReport &report);
+            void finish(const char *what, const SyncReport &report);
             Database &m_db;
             ProviderRegistry &m_registry;
             ImageLoader &m_loader;

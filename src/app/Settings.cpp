@@ -5,11 +5,11 @@
 
 namespace cg
 {
-    void Settings::load(const std::string &path, const std::vector<std::string> &known, const std::vector<std::string> &defaultPhotoHosts)
+    void Settings::load(const std::string &path, const std::vector<std::string> &known)
     {
         m_path = path;
         hostOrder = known;
-        enabledHosts = defaultPhotoHosts;
+        enabledHosts = known;
         if (auto bytes = readFile(path))
         {
             const Json j = Json::parse(bytes->begin(), bytes->end(), nullptr, false);
@@ -46,7 +46,9 @@ namespace cg
             }
         }
 
-        std::erase_if(hostOrder, [&](const std::string &h) { return std::find(known.begin(), known.end(), h) == known.end(); });
+        // unknown and video-only hosts (Catbox) are never photo targets; a stored entry is removed from the file too
+        auto unknown = [&](const std::string &h) { return std::find(known.begin(), known.end(), h) == known.end(); };
+        const size_t dropped = size_t(std::erase_if(hostOrder, unknown)) + size_t(std::erase_if(enabledHosts, unknown));
         for (const auto &h : known)
         {
             if (std::find(hostOrder.begin(), hostOrder.end(), h) == hostOrder.end())
@@ -54,18 +56,16 @@ namespace cg
                 hostOrder.push_back(h);
             }
         }
-        std::erase_if(enabledHosts, [&](const std::string &h) { return std::find(known.begin(), known.end(), h) == known.end(); });
         if (int(enabledHosts.size()) < kMinHosts)
         {
-            enabledHosts = defaultPhotoHosts;
-            std::erase_if(enabledHosts, [&](const std::string &h) { return std::find(known.begin(), known.end(), h) == known.end(); });
-            if (int(enabledHosts.size()) < kMinHosts)
-            {
-                enabledHosts = known;
-            }
+            enabledHosts = known;
         }
         cacheLimitMb = std::clamp(cacheLimitMb, kCacheMinMb, kCacheMaxMb);
         thumbSize = std::clamp(thumbSize, 120, 360);
+        if (dropped > 0)
+        {
+            save();
+        }
     }
 
     bool Settings::save() const

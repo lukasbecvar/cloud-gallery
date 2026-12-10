@@ -6,6 +6,7 @@
 #include "media/Image.h"
 #include "net/Http.h"
 #include <doctest.h>
+#include <sqlite3.h>
 #include <algorithm>
 #include <filesystem>
 
@@ -182,9 +183,9 @@ TEST_CASE("split-part storage for videos")
     Database db;
     std::string err;
     REQUIRE(db.open(dir.file("video.sqlite"), &err));
-    CHECK(Database::kSchemaVersion == 4);
+    CHECK(Database::kSchemaVersion == 5);
 
-    const auto g = db.createGallery("Videos", {"catbox"});
+    const auto g = db.createGallery("Videos", {});
     ImageRow video;
     video.galleryId = g.id;
     video.originalFilename = "clip.mp4";
@@ -237,7 +238,7 @@ TEST_CASE("insert a split video without photo host copies")
     TempDir dir;
     Database db;
     REQUIRE(db.open(dir.file("insert-video.sqlite"), nullptr));
-    const auto g = db.createGallery("Video", {"catbox"});
+    const auto g = db.createGallery("Video", {});
     ImageRow video;
     video.galleryId = g.id;
     video.originalFilename = "clip.mp4";
@@ -251,7 +252,7 @@ TEST_CASE("insert a split video without photo host copies")
     std::vector<MediaPart> parts;
     parts.push_back({newUuid(), "", 0, 0, 30, "a"});
     parts.push_back({newUuid(), "", 1, 30, 12, "b"});
-    db.insertVideo(video, parts, "catbox");
+    db.insertVideo(video, parts);
 
     CHECK(video.position == 0);
     CHECK(!video.id.empty());
@@ -266,7 +267,7 @@ TEST_CASE("insert a split video without photo host copies")
     CHECK(db.image(video.id)->mime == "video/mp4");
 }
 
-TEST_CASE("size refusals of images already on 2 hosts become skipped")
+TEST_CASE("schema v5 turns size refusals of images already on 2 hosts into skipped")
 {
     TempDir dir;
     std::string imgId, smallId;
@@ -313,6 +314,7 @@ TEST_CASE("size refusals of images already on 2 hosts become skipped")
             }
             db.saveImageHost(h);
         }
+        REQUIRE(sqlite3_exec(db.handle(), "UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK); // written by an older version
     }
     Database db;
     REQUIRE(db.open(dir.file("t.sqlite"), nullptr));
@@ -412,7 +414,7 @@ TEST_CASE("split-video export / import round trip")
     TempDir dir;
     Database a;
     REQUIRE(a.open(dir.file("video-a.sqlite"), nullptr));
-    const auto g = a.createGallery("Video", {"catbox"});
+    const auto g = a.createGallery("Video", {});
     ImageRow video;
     video.galleryId = g.id;
     video.originalFilename = "clip.mp4";
@@ -438,7 +440,7 @@ TEST_CASE("split-video export / import round trip")
     second.sizeBytes = 4;
     second.sha256 = "part-1-sha";
     parts.push_back(second);
-    a.insertVideo(video, parts, "catbox");
+    a.insertVideo(video, parts);
     for (const MediaPart &part : parts)
     {
         PartHostRow h;
@@ -494,6 +496,125 @@ TEST_CASE("split-video export / import round trip")
     REQUIRE(b.importData(exported, &stats, &error)); // idempotent
     CHECK(stats.imagesAdded == 0);
     CHECK(stats.linksAdded == 0);
+}
+
+TEST_CASE("schema v5 removes Catbox photo copies and keeps video parts")
+{
+    TempDir dir;
+    const std::string path = dir.file("upgrade.sqlite");
+    std::string photoId, videoId, partId, galleryId;
+    {
+        Database db;
+        REQUIRE(db.open(path, nullptr));
+        CHECK(db.upgradedFrom() == 0); // new database
+        const auto g = db.createGallery("Mixed", {"pixhost", "catbox"});
+        galleryId = g.id;
+        ImageRow photo;
+        photo.galleryId = g.id;
+        photo.originalFilename = "a.jpg";
+        photo.sha256 = "photo-sha";
+        photo.mime = "image/jpeg";
+        db.insertImage(photo, {"pixhost", "catbox", "imgbox"});
+        photoId = photo.id;
+        for (ImageHostRow h : db.imageHosts(photo.id))
+        {
+            h.status = h.hostId == "imgbox" ? HostStatus::Failed : HostStatus::Ok;
+            h.tooLarge = h.hostId == "imgbox" ? 1 : 0;
+            h.imageUrl = "https://example.invalid/" + h.hostId;
+            db.saveImageHost(h);
+        }
+        ImageRow video;
+        video.galleryId = g.id;
+        video.originalFilename = "clip.mp4";
+        video.sha256 = "video-sha";
+        video.mime = "video/mp4";
+        db.insertVideo(video, {MediaPart{"", "", 0, 0, 4, "p0"}});
+        videoId = video.id;
+        partId = db.mediaParts(video.id).front().id;
+        CHECK(db.ensureImageHost(video.id, "pixhost")); // aggregate row written by older versions
+        REQUIRE(sqlite3_exec(db.handle(), "UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK);
+    }
+
+    Database db;
+    std::string err;
+    REQUIRE_MESSAGE(db.open(path, &err), err);
+    CHECK(db.upgradedFrom() == 4);
+    const auto hosts = db.imageHosts(photoId);
+    REQUIRE(hosts.size() == 2);
+    CHECK(std::none_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.hostId == "catbox"; }));
+    const auto imgbox = std::find_if(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.hostId == "imgbox"; });
+    REQUIRE(imgbox != hosts.end());
+    CHECK(imgbox->status == HostStatus::Failed); // only 1 copy left: a size refusal is no longer "skipped"
+    CHECK(db.galleryHostIds(galleryId) == std::vector<std::string>{"pixhost"});
+    CHECK(db.imageHosts(videoId).empty());
+    const auto parts = db.partHosts(partId);
+    REQUIRE(parts.size() == 1);
+    CHECK(parts.front().hostId == "catbox");
+
+    Database again;
+    REQUIRE(again.open(path, nullptr));
+    CHECK(again.upgradedFrom() == -1);
+}
+
+TEST_CASE("library transfer never carries Catbox photo links")
+{
+    TempDir dir;
+    Database a;
+    REQUIRE(a.open(dir.file("export.sqlite"), nullptr));
+    const auto g = a.createGallery("G", {"pixhost", "imgbox"});
+    ImageRow photo;
+    photo.galleryId = g.id;
+    photo.originalFilename = "a.jpg";
+    photo.sha256 = "sha-a";
+    photo.mime = "image/jpeg";
+    a.insertImage(photo, {"pixhost"});
+    for (const char *host : {"pixhost", "catbox"})
+    {
+        a.ensureImageHost(photo.id, host);
+        ImageHostRow h;
+        h.imageId = photo.id;
+        h.hostId = host;
+        h.status = HostStatus::Ok;
+        h.imageUrl = std::string("https://example.invalid/") + host;
+        a.saveImageHost(h);
+    }
+    const Json exported = a.exportData(false);
+    const Json &links = exported["galleries"][0]["images"][0]["hosts"];
+    REQUIRE(links.size() == 1);
+    CHECK(links[0]["host_id"] == "pixhost");
+
+    const Json old = {
+        {"format", "cloud-gallery-export"},
+        {"version", 2},
+        {"galleries", Json::array({{
+            {"id", "g1"}, {"name", "Old"}, {"created_at", 1}, {"updated_at", 1},
+            {"hosts", Json::array({{{"host_id", "catbox"}}, {{"host_id", "imgbox"}, {"gallery_url", "https://imgbox.com/g/x"}}})},
+            {"images", Json::array({
+                {{"id", "both"}, {"original_filename", "b.jpg"}, {"sha256", "sha-b"}, {"mime", "image/jpeg"},
+                 {"hosts", Json::array({{{"host_id", "catbox"}, {"image_url", "https://files.catbox.moe/b.jpg"}}, {{"host_id", "imgbox"}, {"image_url", "https://images2.imgbox.com/b.jpg"}}})}},
+                {{"id", "catbox-only"}, {"original_filename", "c.jpg"}, {"sha256", "sha-c"}, {"mime", "image/jpeg"},
+                 {"hosts", Json::array({{{"host_id", "catbox"}, {"image_url", "https://files.catbox.moe/c.jpg"}}})}},
+                {{"id", "video"}, {"original_filename", "v.mp4"}, {"sha256", "sha-v"}, {"mime", "video/mp4"}, {"hosts", Json::array()},
+                 {"parts", Json::array({{{"id", "p0"}, {"part_index", 0}, {"offset_bytes", 0}, {"size_bytes", 4}, {"sha256", "p0-sha"},
+                     {"hosts", Json::array({{{"host_id", "catbox"}, {"url", "https://files.catbox.moe/p0.part"}}, {{"host_id", "pixhost"}, {"url", "https://example.invalid/p0"}}})}}})}},
+            })},
+        }})},
+    };
+    Database b;
+    REQUIRE(b.open(dir.file("import.sqlite"), nullptr));
+    ImportStats st;
+    std::string err;
+    REQUIRE_MESSAGE(b.importData(old, &st, &err), err);
+    CHECK(st.imagesAdded == 2); // the Catbox-only photo has nothing to load it from
+    CHECK_FALSE(b.image("catbox-only"));
+    const auto hosts = b.imageHosts("both");
+    REQUIRE(hosts.size() == 1);
+    CHECK(hosts.front().hostId == "imgbox");
+    CHECK(b.galleryHostIds("g1") == std::vector<std::string>{"imgbox"});
+    const auto partLinks = b.partHosts("p0");
+    REQUIRE(partLinks.size() == 1);
+    CHECK(partLinks.front().hostId == "catbox");
+    CHECK(partLinks.front().url == "https://files.catbox.moe/p0.part");
 }
 
 TEST_CASE("jpeg metadata stripping is lossless")
@@ -601,19 +722,23 @@ TEST_CASE("cache limit accepts up to 50 GB and rejects invalid sizes")
     CHECK(Settings::kCacheMinMb == 100);
 }
 
-TEST_CASE("settings keep Catbox off for photos by default")
+TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
 {
     TempDir dir;
-    const std::vector<std::string> known = {"pixhost", "imgbox", "imagebam", "catbox"};
-    const std::vector<std::string> defaults = {"pixhost", "imgbox", "imagebam"};
+    const std::string path = dir.file("settings.json");
+    const Json old = {{"hostOrder", {"catbox", "imgbox", "pixhost", "imagebam"}}, {"enabledHosts", {"catbox", "imgbox"}}};
+    const std::string serialized = old.dump();
+    REQUIRE(writeFileAtomic(path, serialized.data(), serialized.size()));
+    const std::vector<std::string> photoHosts = {"pixhost", "imgbox", "imagebam"};
     Settings s;
-    s.load(dir.file("settings.json"), known, defaults);
-    CHECK(std::find(s.enabledHosts.begin(), s.enabledHosts.end(), "catbox") == s.enabledHosts.end());
-    REQUIRE(s.setHostEnabled("catbox", true));
-
-    Settings reloaded;
-    reloaded.load(dir.file("settings.json"), known, defaults);
-    CHECK(std::find(reloaded.enabledHosts.begin(), reloaded.enabledHosts.end(), "catbox") != reloaded.enabledHosts.end());
+    s.load(path, photoHosts);
+    CHECK(s.hostOrder == std::vector<std::string>{"imgbox", "pixhost", "imagebam"}); // stored priority kept
+    CHECK(s.enabledHosts == photoHosts); // a single photo host left is below the minimum: every photo host is enabled again
+    const auto saved = readFile(path);
+    REQUIRE(saved);
+    CHECK(std::string(saved->begin(), saved->end()).find("catbox") == std::string::npos);
+    CHECK(s.setHostEnabled("imgbox", false));
+    CHECK_FALSE(s.setHostEnabled("pixhost", false)); // at least 2 photo hosts stay enabled
 }
 
 TEST_CASE("utilities")

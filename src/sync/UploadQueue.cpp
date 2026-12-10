@@ -3,19 +3,17 @@
 #include "core/Util.h"
 #include "hosts/Providers.h"
 #include "media/Image.h"
+#include "media/Video.h"
 #include "sync/VideoParts.h"
 #include <algorithm>
 #include <limits>
 
 namespace cg
 {
+    static_assert(kVideoPartSize <= CatboxProvider::kMaxFileSize, "video parts must fit the Catbox upload limit");
+
     namespace
     {
-        bool isVideoMime(const std::string &mime)
-        {
-            return startsWith(mime, "video/");
-        }
-
         bool isPermanent(HostError::Kind k)
         {
             return k == HostError::Kind::FormatChanged || k == HostError::Kind::Rejected || k == HostError::Kind::TooLarge || k == HostError::Kind::LocalFile || k == HostError::Kind::Unsupported;
@@ -102,10 +100,10 @@ namespace cg
 
     bool UploadQueue::saturated() const
     {
-        for (const auto &id : m_registry.ids())
+        for (const auto &p : m_registry.all())
         {
-            auto it = m_activePerHost.find(id);
-            if (it == m_activePerHost.end() || it->second < maxPerHost(id))
+            auto it = m_activePerHost.find(p->id());
+            if (it == m_activePerHost.end() || it->second < p->maxParallelUploadsPerHost())
             {
                 return false;
             }
@@ -194,12 +192,12 @@ namespace cg
                 wakeAt(job.nextAttemptAt);
                 continue;
             }
-            HostProvider *p = m_registry.get(job.hostId);
+            HostProvider *p = m_registry.photoHost(job.hostId);
             if (!p)
             {
                 ImageHostRow r = job;
                 r.status = HostStatus::Failed;
-                r.error = "Unknown host " + job.hostId;
+                r.error = "Unknown photo host " + job.hostId;
                 m_db.saveImageHost(r);
                 noteFailed(job.imageId, job.hostId, r.error);
                 changed(qj.galleryId, job.imageId);
@@ -280,15 +278,6 @@ namespace cg
                 changed(img->galleryId, img->id);
                 continue;
             }
-            if (isVideoMime(img->mime))
-            {
-                ImageHostRow r = job;
-                r.status = HostStatus::Skipped;
-                r.error = "video uses split parts";
-                m_db.saveImageHost(r);
-                changed(img->galleryId, img->id);
-                continue;
-            }
             if (fileSize(path) > effectiveLimit(job.hostId))
             {
                 ImageHostRow r = job;
@@ -313,8 +302,8 @@ namespace cg
 
     void UploadQueue::scheduleVideo()
     {
-        const std::string hostId = "catbox";
-        HostProvider *p = m_registry.get(hostId);
+        const std::string hostId = kVideoHostId;
+        HostProvider *p = m_registry.videoHost();
         if (!p)
         {
             return;
@@ -333,7 +322,7 @@ namespace cg
             ph.error = message;
             ph.nextAttemptAt = 0;
             m_db.savePartHost(ph);
-            noteFailed(img.originalFilename + " part " + ph.partId, p ? p->displayName() : ph.hostId, message);
+            noteFailed(img.originalFilename + " part " + ph.partId, p->displayName(), message);
             changed(img.galleryId, img.id);
             maybeComplete(img.id);
         };
@@ -901,7 +890,7 @@ namespace cg
                 ++alive;
             }
         std::vector<ImageHostRow> tooLarge;
-        for (const auto &id : m_registry.ids())
+        for (const auto &id : m_registry.photoHostIds())
         {
             for (const auto &h : hosts)
             {
@@ -1120,7 +1109,7 @@ namespace cg
                     {
                         pending = true;
                     }
-                    if (h.status == HostStatus::Ok && !h.url.empty() && h.hostId == "catbox")
+                    if (h.status == HostStatus::Ok && !h.url.empty() && h.hostId == kVideoHostId)
                     {
                         ok = true;
                     }

@@ -10,8 +10,8 @@ namespace cg
             static constexpr int kMinHosts = 2;
             static constexpr int kCacheMinMb = 100;
             static constexpr int kCacheMaxMb = 50 * 1024;
-            std::vector<std::string> hostOrder; // all hosts, priority order (download order)
-            std::vector<std::string> enabledHosts; // new uploads go to these (>= kMinHosts)
+            std::vector<std::string> hostOrder; // all photo hosts, priority order (download order); video parts always go to Catbox
+            std::vector<std::string> enabledHosts; // new photo uploads go to these (>= kMinHosts)
             int cacheLimitMb = 500; // kCacheMinMb … kCacheMaxMb
             bool darkTheme = true;
             bool stripMetadata = true;
@@ -25,7 +25,7 @@ namespace cg
             std::string lastDir;
             int windowW = 1280, windowH = 820;
             bool windowMaximized = false;
-            void load(const std::string &path, const std::vector<std::string> &knownHosts, const std::vector<std::string> &defaultPhotoHosts = {});
+            void load(const std::string &path, const std::vector<std::string> &photoHosts); // drops (and saves away) hosts that are not photo hosts
             bool save() const;
             std::vector<std::string> enabledInOrder() const;
             bool setHostEnabled(const std::string &id, bool enabled); // false if it would drop below kMinHosts

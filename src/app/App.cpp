@@ -328,7 +328,7 @@ namespace cg
     {
         makeDirs(m_dataDir);
         m_registry = std::make_unique<ProviderRegistry>();
-        m_settings.load(joinPath(m_dataDir, "settings.json"), m_registry->ids(), m_registry->defaultPhotoHosts());
+        m_settings.load(joinPath(m_dataDir, "settings.json"), m_registry->photoHostIds());
         m_registry->setRating(m_settings.adultContent ? ContentRating::Adult : ContentRating::Family);
         const std::string dbPath = joinPath(m_dataDir, "cloud-gallery.sqlite");
         if (!m_db.open(dbPath, error))
@@ -413,6 +413,16 @@ namespace cg
         const SDL_PropertiesID props = SDL_GetRendererProperties(m_renderer);
         m_maxTexture = int(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 8192));
         m_queue->start();
+        if (m_db.upgradedFrom() > 0 && m_db.upgradedFrom() < 5)
+        {
+            // schema v5 removed the Catbox copies of photos: bring photos left with fewer than 2 copies back up on the photo hosts
+            const SyncReport report = SyncService(m_db, *m_registry, *m_loader, *m_queue).queueUnderReplicated();
+            if (report.queued + report.retried > 0)
+            {
+                toast("Catbox now keeps videos only: " + std::to_string(report.checked) + " photos are being copied to other hosts");
+            }
+            m_galleriesDirty = m_imagesDirty = true;
+        }
         log::info("app", std::string(kAppName) + " " + kAppVersion + " started, data " + m_dataDir);
         return true;
     }
@@ -632,7 +642,7 @@ namespace cg
         std::vector<std::string> valid;
         for (const auto &h : hosts)
         {
-            if (m_registry->get(h) && std::find(valid.begin(), valid.end(), h) == valid.end())
+            if (m_registry->photoHost(h) && std::find(valid.begin(), valid.end(), h) == valid.end())
             {
                 valid.push_back(h);
             }
@@ -747,7 +757,7 @@ namespace cg
                         removeFile(row.stagedPath);
                         continue;
                     }
-                    m_db.insertVideo(row, std::move(parts), "catbox");
+                    m_db.insertVideo(row, std::move(parts));
                     refreshSource(row);
                     ++added;
                 }
@@ -937,7 +947,7 @@ namespace cg
             {
                 for (const PartHostRow &h : it.partHosts)
                 {
-                    if (h.partId == part.id && h.hostId == "catbox" && h.status == HostStatus::Ok && !h.url.empty())
+                    if (h.partId == part.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty())
                     {
                         links.push_back(h.url);
                         break;
@@ -1593,7 +1603,7 @@ namespace cg
                 std::string url;
                 for (const PartHostRow &h : links)
                 {
-                    if (h.partId == part.id && h.hostId == "catbox" && h.status == HostStatus::Ok && !h.url.empty())
+                    if (h.partId == part.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty())
                     {
                         url = h.url;
                         break;

@@ -137,14 +137,7 @@ namespace cg
         exec("PRAGMA foreign_keys = ON");
         exec("PRAGMA journal_mode = WAL");
         exec("PRAGMA synchronous = NORMAL");
-        if (!migrate(error))
-        {
-            return false;
-        }
-
-        // size refusals of images that are already on >= 2 other hosts are not failures (older versions stored them as failed, and "Retry" then failed again with "Local copy for upload is missing")
-        exec("UPDATE image_hosts SET status = 'skipped', error = 'Too large for this host – skipped, the image is on ' || (SELECT COUNT(*) FROM image_hosts o WHERE o.image_id = image_hosts.image_id AND o.status = 'ok') || ' other hosts' WHERE status = 'failed' AND too_large > 0 AND (SELECT COUNT(*) FROM image_hosts o WHERE o.image_id = image_hosts.image_id AND o.status = 'ok') >= 2");
-        return true;
+        return migrate(error);
     }
 
     bool Database::migrate(std::string *error)
@@ -162,6 +155,7 @@ namespace cg
                 exec("INSERT INTO schema_version(v) VALUES(0)");
             }
         }
+        m_upgradedFrom = version < kSchemaVersion ? version : -1;
         if (version > kSchemaVersion)
         {
             if (error)
@@ -211,6 +205,19 @@ namespace cg
         {
             return false;
         }
+        // v5: Catbox stores video parts only. Its photo copies and gallery entries go; photos left with fewer than 2 copies are queued again on the photo hosts after opening (App::init). Videos keep their copies in part_hosts only.
+        if (version < 5 && !step(5,
+        {
+            "DELETE FROM image_hosts WHERE host_id = 'catbox'",
+            "DELETE FROM gallery_hosts WHERE host_id = 'catbox'",
+            "DELETE FROM image_hosts WHERE image_id IN (SELECT id FROM images WHERE COALESCE(mime, '') LIKE 'video/%')",
+            "DELETE FROM part_hosts WHERE host_id <> 'catbox'",
+            // size refusals of photos that are already on >= 2 other hosts are not failures
+            "UPDATE image_hosts SET status = 'skipped', error = 'Too large for this host – skipped, the image is on ' || (SELECT COUNT(*) FROM image_hosts o WHERE o.image_id = image_hosts.image_id AND o.status = 'ok') || ' other hosts' WHERE status = 'failed' AND too_large > 0 AND (SELECT COUNT(*) FROM image_hosts o WHERE o.image_id = image_hosts.image_id AND o.status = 'ok') >= 2",
+        }))
+        {
+            return false;
+        }
         return true;
     }
 
@@ -220,11 +227,11 @@ namespace cg
             "SELECT g.id, g.name, g.created_at, g.updated_at, g.cover_image_id, g.position,"
             " (SELECT COUNT(*) FROM images i WHERE i.gallery_id = g.id),"
             " (SELECT COUNT(*) FROM image_hosts ih JOIN images i ON i.id = ih.image_id"
-            "   WHERE i.gallery_id = g.id AND ih.status IN ('pending','uploading') AND COALESCE(i.mime, '') NOT LIKE 'video/%') +"
+            "   WHERE i.gallery_id = g.id AND ih.status IN ('pending','uploading')) +"
             " (SELECT COUNT(*) FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id JOIN images i ON i.id = p.image_id"
             "   WHERE i.gallery_id = g.id AND ph.status IN ('pending','uploading')),"
             " (SELECT COUNT(*) FROM image_hosts ih JOIN images i ON i.id = ih.image_id"
-            "   WHERE i.gallery_id = g.id AND ih.status = 'failed' AND COALESCE(i.mime, '') NOT LIKE 'video/%') +"
+            "   WHERE i.gallery_id = g.id AND ih.status = 'failed') +"
             " (SELECT COUNT(*) FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id JOIN images i ON i.id = p.image_id"
             "   WHERE i.gallery_id = g.id AND ph.status = 'failed')"
             " FROM galleries g ORDER BY g.position, g.created_at"
@@ -428,7 +435,7 @@ namespace cg
         exec("COMMIT");
     }
 
-    void Database::insertVideo(ImageRow &r, std::vector<MediaPart> parts, const std::string &hostId)
+    void Database::insertVideo(ImageRow &r, std::vector<MediaPart> parts)
     {
         exec("BEGIN");
         if (r.id.empty())
@@ -458,7 +465,7 @@ namespace cg
             insPart.reset();
             insPart.bind(part.id, part.imageId, part.partIndex, part.offsetBytes, part.sizeBytes, part.sha256).run();
             insHost.reset();
-            insHost.bind(part.id, hostId).run();
+            insHost.bind(part.id, kVideoHostId).run();
         }
         Stmt(m_db, "UPDATE galleries SET cover_image_id = COALESCE(cover_image_id, ?), updated_at = ? WHERE id = ?").bind(r.id, nowMs(), r.galleryId).run();
         exec("COMMIT");
@@ -659,7 +666,7 @@ namespace cg
     {
         StatusCounts c;
         {
-            Stmt s(m_db, "SELECT ih.status, COUNT(*) FROM image_hosts ih JOIN images i ON i.id = ih.image_id WHERE COALESCE(i.mime, '') NOT LIKE 'video/%' GROUP BY ih.status");
+            Stmt s(m_db, "SELECT status, COUNT(*) FROM image_hosts GROUP BY status");
             while (s.step())
             {
                 const std::string st = s.text(0);
