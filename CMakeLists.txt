@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(CloudGallery VERSION 1.4.0 LANGUAGES C CXX)
+project(CloudGallery VERSION 1.5.0 LANGUAGES C CXX)
 set(CG_VERSION "${PROJECT_VERSION}" CACHE STRING "Version shown in the app and in packages")
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
