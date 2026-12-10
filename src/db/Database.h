@@ -112,7 +112,8 @@ namespace cg
     struct StatusCounts
     {
         int pending = 0; // pending + uploading
-        int failed = 0;
+        int failed = 0;  // failed copies of items that end up below their minimum number of copies (problem)
+        int warning = 0; // failed copies of items that still reach the minimum (e.g. a photo on 2 of 3 hosts)
     };
 
     struct ImportStats
@@ -171,7 +172,8 @@ namespace cg
             void savePartHost(const PartHostRow &row);
             std::vector<PartHostRow> openPartJobs() const;
             std::vector<QueueJob> queueJobs() const;
-            StatusCounts statusCounts() const;
+            // minPhotoCopies: copies a photo needs; a video part needs 1
+            StatusCounts statusCounts(int minPhotoCopies) const;
             void resetInterrupted();
             int retryFailed(const std::string &galleryId = {});
             int clearFailed(); // failed copies become "skipped" (not retried, not counted); returns how many

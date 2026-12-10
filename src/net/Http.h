@@ -45,6 +45,9 @@ namespace cg
             HttpSession &operator=(const HttpSession &) = delete;
             static std::string userAgent();
             static void globalInit();
+            // total upload speed for all multipart uploads together (bytes/s, 0 = unlimited); each upload gets
+            // an equal share of it when it starts
+            static void setUploadLimit(int64_t bytesPerSec);
             HttpResponse get(const std::string &url, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs);
             HttpResponse getToFile(const std::string &url, const std::string &path, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs, std::function<bool()> cancel = {}, ProgressFn progress = {});
             HttpResponse getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel = {}); // bytes first..last (inclusive) into memory; expects 206

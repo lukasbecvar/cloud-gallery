@@ -537,6 +537,55 @@ namespace cg
                         app.setUploadsPaused(paused);
                     }
                     endGroup();
+
+                    // speed: gentler uploads for big batches; applied right away, saved when the slider is let go
+                    beginGroup("upload-speed", "SPEED");
+                    static const int kSpeeds[] = {256, 512, 1024, 2048, 5120, 10240, 0}; // KB/s, 0 = unlimited (right end)
+                    constexpr int nSpeeds = int(std::size(kSpeeds));
+                    int speedIndex = nSpeeds - 1;
+                    for (int i = 0; i < nSpeeds; ++i)
+                    {
+                        if (kSpeeds[i] == s.uploadSpeedKBs)
+                        {
+                            speedIndex = i;
+                        }
+                    }
+                    auto speedText = [](int kbs) -> std::string
+                    {
+                        if (kbs <= 0)
+                        {
+                            return "Unlimited";
+                        }
+                        return kbs >= 1024 ? std::to_string(kbs / 1024) + " MB/s" : std::to_string(kbs) + " KB/s";
+                    };
+                    float speed = float(speedIndex);
+                    bool pacingChanged = false;
+                    if (sliderRow("set-up-speed", "Upload speed", "All running uploads together. Lower it to keep the connection usable while a big batch uploads.", speed, 0, float(nSpeeds - 1), 1, speedText(kSpeeds[std::clamp(int(std::lround(speed)), 0, nSpeeds - 1)])))
+                    {
+                        s.uploadSpeedKBs = kSpeeds[std::clamp(int(std::lround(speed)), 0, nSpeeds - 1)];
+                        pacingChanged = true;
+                    }
+                    float perHost = float(s.uploadsPerHost);
+                    if (sliderRow("set-up-parallel", "Uploads at once per host", "1 is gentler on the hosts. Catbox always takes one at a time.", perHost, 1, 2, 1, std::to_string(int(std::lround(perHost)))))
+                    {
+                        s.uploadsPerHost = std::clamp(int(std::lround(perHost)), 1, 2);
+                        pacingChanged = true;
+                    }
+                    float pause = float(s.uploadPauseSec);
+                    if (sliderRow("set-up-pause", "Pause between uploads", "Wait on each host before the next file. Helps against rate limits with many files.", pause, 0, 30, 1, std::to_string(int(std::lround(pause))) + " s"))
+                    {
+                        s.uploadPauseSec = std::clamp(int(std::lround(pause)), 0, 30);
+                        pacingChanged = true;
+                    }
+                    if (pacingChanged)
+                    {
+                        app.applyUploadPacing();
+                    }
+                    if (ui.in.released[0] && (ui.activeId() == ui.id("set-up-speed") || ui.activeId() == ui.id("set-up-parallel") || ui.activeId() == ui.id("set-up-pause")))
+                    {
+                        s.save();
+                    }
+                    endGroup();
                 }
                 else if (tab == 2)
                 {

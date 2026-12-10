@@ -1492,6 +1492,11 @@ namespace cg
         {
             return std::to_string(app.m_statFailed) + (app.m_statFailed == 1 ? " upload failed" : " uploads failed");
         }
+        if (app.m_statWarning > 0)
+        {
+            // every item still has its 2 copies; only an extra host failed
+            return std::to_string(app.m_statWarning) + (app.m_statWarning == 1 ? " extra copy failed · all backed up" : " extra copies failed · all backed up");
+        }
         return "Everything backed up";
     }
 
@@ -1593,13 +1598,18 @@ namespace cg
         }
         if (app.m_statFailed > 0)
         {
-            segment("sb-failed", "alert", compact ? std::to_string(app.m_statFailed) : std::to_string(app.m_statFailed) + " failed", t.danger, false, 0, false, App::Transfers::Uploads, "Failed uploads: Retry or Clear");
+            segment("sb-failed", "alert", compact ? std::to_string(app.m_statFailed) : std::to_string(app.m_statFailed) + " failed", t.danger, false, 0, false, App::Transfers::Uploads, "Failed uploads (fewer than 2 copies): Retry or Clear");
+        }
+        else if (app.m_statWarning > 0)
+        {
+            segment("sb-warning", "alert", compact ? std::to_string(app.m_statWarning) : std::to_string(app.m_statWarning) + (app.m_statWarning == 1 ? " warning" : " warnings"), t.warning, false, 0, false, App::Transfers::Uploads, "An extra host failed, every item still has 2 copies: Retry or Clear");
         }
         if (!compact)
         {
             bool problem = false;
             const std::string status = statusText(app, &problem);
-            g.textIn(FontWeight::Regular, 12, {r.x + 14, r.y, std::max(0.f, x - r.x - 24), r.h}, status, problem && app.m_statPending == 0 ? t.danger : t.textDim, 0, true);
+            const Color statusColor = app.m_statPending > 0 ? t.textDim : problem ? t.danger : app.m_statWarning > 0 ? t.warning : t.textDim;
+            g.textIn(FontWeight::Regular, 12, {r.x + 14, r.y, std::max(0.f, x - r.x - 24), r.h}, status, statusColor, 0, true);
         }
     }
 
@@ -1616,7 +1626,7 @@ namespace cg
             const size_t rows = std::min<size_t>(app.m_queue->active().size(), 6);
             h += rows == 0 ? 36 : float(rows) * 44;
             h += app.m_statPending > int(app.m_queue->active().size()) ? 26 : 0;
-            h += app.m_statFailed > 0 ? 44 : 0;
+            h += app.m_statFailed + app.m_statWarning > 0 ? 44 : 0;
         }
         else
         {
@@ -1686,9 +1696,18 @@ namespace cg
                 g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 20}, std::to_string(app.m_statPending - int(active.size())) + " more waiting in the queue", t.textDim);
                 y += 26;
             }
-            if (app.m_statFailed > 0)
+            if (app.m_statFailed + app.m_statWarning > 0)
             {
-                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 214, 34}, "Failed: " + std::to_string(app.m_statFailed), t.danger, 0, true);
+                std::string text;
+                if (app.m_statFailed > 0)
+                {
+                    text = "Failed: " + std::to_string(app.m_statFailed) + (app.m_statWarning > 0 ? " · extra copies failed: " + std::to_string(app.m_statWarning) : "");
+                }
+                else
+                {
+                    text = "Extra copies failed: " + std::to_string(app.m_statWarning) + " (all items have 2 copies)";
+                }
+                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 214, 34}, text, app.m_statFailed > 0 ? t.danger : t.warning, 0, true);
                 if (ui.button(ui.id("clear-failed"), {r.right() - 192, y + 2, 82, 30}, "Clear", "close", ButtonStyle::Ghost))
                 {
                     app.clearFailedUploads();

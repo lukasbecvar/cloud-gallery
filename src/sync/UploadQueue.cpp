@@ -97,7 +97,31 @@ namespace cg
     int UploadQueue::maxPerHost(const std::string &hostId) const
     {
         const HostProvider *p = m_registry.get(hostId);
-        return p ? p->maxParallelUploadsPerHost() : kMaxPerHost;
+        const int provider = p ? p->maxParallelUploadsPerHost() : kMaxPerHost;
+        return m_perHostLimit > 0 ? std::min(provider, m_perHostLimit) : provider;
+    }
+
+    bool UploadQueue::hostResting(const std::string &hostId, int64_t now)
+    {
+        auto it = m_hostReadyAt.find(hostId);
+        if (it == m_hostReadyAt.end() || it->second <= now)
+        {
+            return false;
+        }
+        if (!m_nextWake || it->second < m_nextWake)
+        {
+            m_nextWake = it->second;
+        }
+        return true;
+    }
+
+    void UploadQueue::rest(const std::string &hostId, int64_t from)
+    {
+        if (m_pauseMs > 0)
+        {
+            int64_t &readyAt = m_hostReadyAt[hostId];
+            readyAt = std::max(readyAt, from + m_pauseMs);
+        }
     }
 
     bool UploadQueue::saturated() const
@@ -105,7 +129,7 @@ namespace cg
         for (const auto &p : m_registry.all())
         {
             auto it = m_activePerHost.find(p->id());
-            if (it == m_activePerHost.end() || it->second < p->maxParallelUploadsPerHost())
+            if (it == m_activePerHost.end() || it->second < maxPerHost(p->id()))
             {
                 return false;
             }
@@ -205,7 +229,7 @@ namespace cg
                 changed(qj.galleryId, job.imageId);
                 continue;
             }
-            if (m_activePerHost[job.hostId] >= maxPerHost(job.hostId))
+            if (m_activePerHost[job.hostId] >= maxPerHost(job.hostId) || hostResting(job.hostId, now))
             {
                 continue;
             }
@@ -344,7 +368,7 @@ namespace cg
                 wakeAt(job.nextAttemptAt);
                 continue;
             }
-            if (m_activePerHost[hostId] >= maxPerHost(hostId))
+            if (m_activePerHost[hostId] >= maxPerHost(hostId) || hostResting(hostId, now))
             {
                 return;
             }
@@ -380,7 +404,7 @@ namespace cg
                 continue;
             }
             startPartJob(job, *image, *part, source);
-            if (m_activePerHost[hostId] >= maxPerHost(hostId))
+            if (m_activePerHost[hostId] >= maxPerHost(hostId) || hostResting(hostId, nowMs()))
             {
                 return;
             }
@@ -396,6 +420,7 @@ namespace cg
         Active a{img.id, job.hostId, img.galleryId, img.originalFilename + " part " + std::to_string(part.partIndex + 1), std::make_shared<std::atomic<int64_t>>(0), std::make_shared<std::atomic<int64_t>>(part.sizeBytes)};
         m_active[k] = a;
         ++m_activePerHost[job.hostId];
+        rest(job.hostId, nowMs()); // spaces the starts too, also with 2 uploads per host
         changed(img.galleryId, img.id);
         log::info("queue", "part upload start " + job.hostId + " " + part.id);
 
@@ -493,6 +518,7 @@ namespace cg
                 if (it != m_active.end())
                 {
                     --m_activePerHost[it->second.hostId];
+                    rest(it->second.hostId, nowMs());
                     m_active.erase(it);
                 }
                 changed(galleryId, imageId);
@@ -824,6 +850,7 @@ namespace cg
         m_active[k] = a;
         ++m_activePerHost[job.hostId];
         ++m_activePerGalleryHost[gk];
+        rest(job.hostId, nowMs()); // spaces the starts too, also with 2 uploads per host
         changed(img.galleryId, img.id);
         log::info("queue", "upload start " + job.hostId + " " + img.id);
 
@@ -924,13 +951,14 @@ namespace cg
                         r.nextAttemptAt = 0;
                         const std::string file = m_active.count(k) ? m_active[k].filename : job.imageId;
                         noteFailed(file, p->displayName(), r.error);
-                        if ((!err || err->kind() != HostError::Kind::TooLarge) && onFailed)
-                        {
-                            onFailed(file, p->displayName(), r.error);
-                        }
                         log::warn("queue", "upload failed " + job.hostId + " " + job.imageId + ": " + r.error);
                         m_db.saveImageHost(r);
                         ensureMinCopies(job.imageId);
+                        // report it only when the photo can no longer reach its 2 copies; a failed extra host is just a warning in the status bar
+                        if ((!err || err->kind() != HostError::Kind::TooLarge) && onFailed && belowMinCopies(job.imageId))
+                        {
+                            onFailed(file, p->displayName(), r.error);
+                        }
                         maybeComplete(job.imageId);
                     }
                     else
@@ -956,6 +984,7 @@ namespace cg
         }
         --m_activePerHost[it->second.hostId];
         --m_activePerGalleryHost[key(it->second.galleryId, it->second.hostId)];
+        rest(it->second.hostId, nowMs());
         m_active.erase(it);
         kick();
     }
@@ -1172,6 +1201,24 @@ namespace cg
                 kick();
             });
         });
+    }
+
+    bool UploadQueue::belowMinCopies(const std::string &imageId) const
+    {
+        const auto hosts = m_db.imageHosts(imageId);
+        int ok = 0, active = 0;
+        for (const auto &h : hosts)
+        {
+            if (h.status == HostStatus::Ok)
+            {
+                ++ok;
+            }
+            else if (h.status == HostStatus::Pending || h.status == HostStatus::Uploading || m_compressing.count(key(imageId, h.hostId)))
+            {
+                ++active;
+            }
+        }
+        return ok + active < std::min<int>(kMinCopies, int(hosts.size()));
     }
 
     void UploadQueue::maybeComplete(const std::string &imageId)

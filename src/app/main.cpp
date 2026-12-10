@@ -106,7 +106,7 @@ namespace
                         "  --size WxH              window size\n"
                         "  --screenshot FILE       save a PNG of the window after --delay ms and quit\n"
                         "  --open-first            open the viewer on the first image\n"
-                        "  --open-dialog NAME      settings | new\n"
+                        "  --open-dialog NAME      settings[:hosts|uploads|appearance|storage|backup|about] | new\n"
                         "  --light                 light theme for this run\n"
                         "  CG_DEBUG=1              verbose log\n";
 

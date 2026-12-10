@@ -235,7 +235,7 @@ namespace cg
             }
             if (ok + failed == total)
             {
-                return ok > 0 ? "partial" : "failed";
+                return "failed"; // a video is on one host: a missing part means the video is not stored
             }
             return "pending";
         }
@@ -260,15 +260,20 @@ namespace cg
                 ++uploading;
             }
         }
-        failed += skipped;
         if (uploading)
         {
             return "uploading";
         }
-        if (ok + failed == int(hosts.size()))
+        const int total = int(hosts.size());
+        if (ok + failed + skipped == total)
         {
-            // 2 copies are the goal: a failed or skipped third host is not a problem; one copy left is
-            return ok >= UploadQueue::kMinCopies ? "ok" : ok == 1 ? "partial" : "failed";
+            // 2 copies are the goal: fewer is a failure, a failed extra host only a warning ("partial");
+            // skipped = too large for a host that is not needed, not a warning
+            if (ok < std::min(UploadQueue::kMinCopies, total))
+            {
+                return "failed";
+            }
+            return failed > 0 ? "partial" : "ok";
         }
         return ok >= UploadQueue::kMinCopies ? "ok" : "pending";
     }
@@ -452,6 +457,7 @@ namespace cg
         const SDL_PropertiesID props = SDL_GetRendererProperties(m_renderer);
         m_maxTexture = int(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 8192));
         m_queue->setPaused(m_settings.uploadsPaused);
+        applyUploadPacing();
         m_queue->start();
         if (m_db.upgradedFrom() > 0 && m_db.upgradedFrom() < 5)
         {
@@ -1259,9 +1265,15 @@ namespace cg
         toast(paused ? "Uploads paused – running ones finish, new ones wait" : "Uploads resumed");
     }
 
+    void App::applyUploadPacing()
+    {
+        m_queue->setPacing(m_settings.uploadsPerHost, m_settings.uploadPauseSec);
+        HttpSession::setUploadLimit(int64_t(m_settings.uploadSpeedKBs) * 1024);
+    }
+
     void App::clearFailedUploads()
     {
-        const int n = m_statFailed;
+        const int n = m_statFailed + m_statWarning;
         confirm("Clear " + std::to_string(n) + (n == 1 ? " failed upload?" : " failed uploads?"), "The app stops trying these copies and removes them from the queue. Images keep their other copies. Warning: a photo or video part that failed everywhere is then stored on this computer only (and lost if the local copy or cache is deleted). Sync queues them again only for items that have fewer than 2 copies.", "Clear", [this]
         {
             const int cleared = m_db.clearFailed();
@@ -1888,7 +1900,7 @@ namespace cg
         {
             return true;
         }
-        const int pending = m_db.statusCounts().pending;
+        const int pending = m_db.statusCounts(UploadQueue::kMinCopies).pending;
         if (pending == 0 && m_importing == 0)
         {
             m_quit = true;
@@ -1974,8 +1986,18 @@ namespace cg
 
     void App::openDialogByName(const std::string &name)
     {
-        if (name == "settings")
+        if (name == "settings" || startsWith(name, "settings:"))
         {
+            // "settings:uploads" opens a tab directly (screenshots, checks)
+            static const char *kTabs[] = {"hosts", "uploads", "appearance", "storage", "backup", "about"};
+            m_dialog.settingsTab = 0;
+            for (int i = 0; i < int(std::size(kTabs)); ++i)
+            {
+                if (name == std::string("settings:") + kTabs[i])
+                {
+                    m_dialog.settingsTab = i;
+                }
+            }
             openDialog(Dialog::Settings);
         }
         else if (name == "new")
@@ -2343,9 +2365,10 @@ namespace cg
         if (now - m_lastStats > 400)
         {
             m_lastStats = now;
-            const StatusCounts c = m_db.statusCounts();
+            const StatusCounts c = m_db.statusCounts(UploadQueue::kMinCopies);
             m_statPending = c.pending;
             m_statFailed = c.failed;
+            m_statWarning = c.warning;
         }
         ui.t = Theme::make(m_settings.darkTheme);
 

@@ -3,6 +3,8 @@
 #include "core/Log.h"
 #include "core/Util.h"
 #include <curl/curl.h>
+#include <algorithm>
+#include <atomic>
 #include <mutex>
 #include <cstdio>
 
@@ -277,8 +279,25 @@ namespace cg
         return d->perform(c, body, hdrs);
     }
 
+    namespace
+    {
+        std::atomic<int64_t> g_uploadLimit{0}; // bytes/s for all uploads together
+        std::atomic<int> g_activeUploads{0};
+    }
+
+    void HttpSession::setUploadLimit(int64_t bytesPerSec)
+    {
+        g_uploadLimit = std::max<int64_t>(0, bytesPerSec);
+    }
+
     HttpResponse HttpSession::postMultipart(const std::string &url, const std::vector<MultipartField> &fields, const Headers &headers, ProgressFn progress)
     {
+        // share of the total upload limit, fixed for this request when it starts
+        struct ActiveUpload
+        {
+            int count = ++g_activeUploads;
+            ~ActiveUpload() { --g_activeUploads; }
+        } active;
         std::string body;
         curl_slist *hdrs = nullptr;
         CURL *c = d->newHandle(url, 0, &body, &hdrs, headers);
@@ -310,6 +329,10 @@ namespace cg
             }
         }
         curl_easy_setopt(c, CURLOPT_MIMEPOST, mime);
+        if (const int64_t limit = g_uploadLimit; limit > 0)
+        {
+            curl_easy_setopt(c, CURLOPT_MAX_SEND_SPEED_LARGE, curl_off_t(std::max<int64_t>(16 * 1024, limit / std::max(1, active.count))));
+        }
         if (progress)
         {
             curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progressCb);

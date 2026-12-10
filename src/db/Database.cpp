@@ -713,39 +713,34 @@ namespace cg
         return out;
     }
 
-    StatusCounts Database::statusCounts() const
+    StatusCounts Database::statusCounts(int minPhotoCopies) const
     {
+        // per item: a failed copy is a problem only when the item can no longer reach its minimum
+        // (stored + still in the queue < needed); otherwise it is just a warning
         StatusCounts c;
+        auto count = [&](const char *sql, int minCopies)
         {
-            Stmt s(m_db, "SELECT status, COUNT(*) FROM image_hosts GROUP BY status");
+            Stmt s(m_db, sql);
             while (s.step())
             {
-                const std::string st = s.text(0);
-                if (st == HostStatus::Pending || st == HostStatus::Uploading)
+                const int ok = s.int32(0), active = s.int32(1), failed = s.int32(2), rows = s.int32(3);
+                c.pending += active;
+                if (failed == 0)
                 {
-                    c.pending += s.int32(1);
+                    continue;
                 }
-                else if (st == HostStatus::Failed)
+                if (ok + active < std::min(minCopies, rows))
                 {
-                    c.failed += s.int32(1);
+                    c.failed += failed;
                 }
-            }
-        }
-        {
-            Stmt s(m_db, "SELECT status, COUNT(*) FROM part_hosts GROUP BY status");
-            while (s.step())
-            {
-                const std::string st = s.text(0);
-                if (st == HostStatus::Pending || st == HostStatus::Uploading)
+                else
                 {
-                    c.pending += s.int32(1);
-                }
-                else if (st == HostStatus::Failed)
-                {
-                    c.failed += s.int32(1);
+                    c.warning += failed;
                 }
             }
-        }
+        };
+        count("SELECT SUM(status = 'ok'), SUM(status IN ('pending','uploading')), SUM(status = 'failed'), COUNT(*) " "FROM image_hosts GROUP BY image_id HAVING SUM(status IN ('pending','uploading','failed')) > 0", minPhotoCopies);
+        count("SELECT SUM(status = 'ok'), SUM(status IN ('pending','uploading')), SUM(status = 'failed'), COUNT(*) " "FROM part_hosts GROUP BY part_id HAVING SUM(status IN ('pending','uploading','failed')) > 0", 1);
         return c;
     }
 

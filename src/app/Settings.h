@@ -19,6 +19,9 @@ namespace cg
             bool imageDock = true; // thumbnail strip at the bottom of the viewer
             bool uploadsPaused = false;
             bool videoCache = true; // false: videos are always streamed from Catbox and never kept in the cache
+            int uploadSpeedKBs = 0; // total upload speed limit in KB/s, shared by the running uploads; 0 = unlimited
+            int uploadsPerHost = 1; // simultaneous uploads per host (1 … 2; Catbox always 1)
+            int uploadPauseSec = 2; // pause on a host between two uploads (0 … 30 s), keeps big batches gentle
             int thumbSize = 200; // 120 … 360
             std::string gallerySort = "name"; // custom | oldest | newest | updated | name
             std::string imageSort = "name"; // inside a gallery: custom | oldest | newest | name | size | random

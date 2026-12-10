@@ -41,6 +41,13 @@ namespace cg
             void start();
             void kick() { m_dirty = true; }
             void setPaused(bool paused) { m_paused = paused; m_dirty = true; } // paused: running uploads finish, no new ones start
+            // perHost: simultaneous uploads per host (capped by the provider); pauseSec: wait on a host between two uploads
+            void setPacing(int perHost, int pauseSec)
+            {
+                m_perHostLimit = perHost;
+                m_pauseMs = int64_t(pauseSec) * 1000;
+                m_dirty = true;
+            }
             bool paused() const { return m_paused; }
             void tick();
             std::vector<Active> active() const;
@@ -76,6 +83,7 @@ namespace cg
             void compressFor(ImageHostRow row, const ImageRow &img);
             void convertFormatFor(ImageHostRow row, const ImageRow &img, const std::string &key);
             void maybeComplete(const std::string &imageId);
+            bool belowMinCopies(const std::string &imageId) const; // stored + still queued < kMinCopies
             int64_t effectiveLimit(const std::string &hostId) const;
             std::string sourcePath(const ImageRow &img) const;
             std::string uploadPath(const ImageHostRow &job, const ImageRow &img) const;
@@ -93,6 +101,11 @@ namespace cg
             std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
             bool m_dirty = true;
             bool m_paused = false;
+            int m_perHostLimit = 0;                      // 0 = the provider's own limit
+            int64_t m_pauseMs = 0;                       // pause on a host between uploads
+            std::map<std::string, int64_t> m_hostReadyAt; // hostId -> no new upload before (ms)
+            bool hostResting(const std::string &hostId, int64_t now); // in its pause; sets the wake-up time
+            void rest(const std::string &hostId, int64_t from); // starts a host's pause
             int64_t m_nextWake = 0;
             int64_t m_lastSchedule = 0;
             std::map<std::string, Active> m_active;

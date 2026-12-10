@@ -254,15 +254,62 @@ TEST_CASE("clearing failed uploads stops retrying them")
         h.status = h.hostId == "imgbox" ? HostStatus::Failed : HostStatus::Ok;
         db.saveImageHost(h);
     }
-    REQUIRE(db.statusCounts().failed == 1);
+    REQUIRE(db.statusCounts(2).failed == 1);
     CHECK(db.clearFailed() == 1);
-    CHECK(db.statusCounts().failed == 0);
-    CHECK(db.statusCounts().pending == 0);
+    CHECK(db.statusCounts(2).failed == 0);
+    CHECK(db.statusCounts(2).pending == 0);
     CHECK(db.retryFailed() == 0); // Retry leaves cleared copies alone
     for (const ImageHostRow &h : db.imageHosts(img.id))
     {
         CHECK(h.status == (h.hostId == "imgbox" ? HostStatus::Skipped : HostStatus::Ok));
     }
+}
+
+TEST_CASE("a failed extra host is a warning, fewer than 2 copies a failure")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("warn.sqlite"), nullptr));
+    const std::vector<std::string> hosts = {"pixhost", "imgbox", "imagebam"};
+    const auto g = db.createGallery("G", hosts);
+    auto add = [&](const std::string &name, int okHosts)
+    {
+        ImageRow img;
+        img.galleryId = g.id;
+        img.originalFilename = name;
+        img.sha256 = name;
+        db.insertImage(img, hosts);
+        int n = 0;
+        for (ImageHostRow h : db.imageHosts(img.id))
+        {
+            h.status = n++ < okHosts ? HostStatus::Ok : HostStatus::Failed;
+            db.saveImageHost(h);
+        }
+        return img.id;
+    };
+    add("two.jpg", 2); // 2 of 3 stored: warning
+    StatusCounts c = db.statusCounts(2);
+    CHECK(c.failed == 0);
+    CHECK(c.warning == 1);
+    add("one.jpg", 1); // 1 of 3 stored: both failed copies are a problem
+    c = db.statusCounts(2);
+    CHECK(c.failed == 2);
+    CHECK(c.warning == 1);
+    CHECK(c.pending == 0);
+
+    // still in the queue: a failure is not a problem while the item can still reach 2 copies
+    ImageRow img;
+    img.galleryId = g.id;
+    img.originalFilename = "queued.jpg";
+    img.sha256 = "queued";
+    db.insertImage(img, hosts);
+    ImageHostRow first = db.imageHosts(img.id).front();
+    first.status = HostStatus::Failed;
+    db.saveImageHost(first);
+    c = db.statusCounts(2);
+    CHECK(c.pending == 2);
+    CHECK(c.failed == 2);
+    CHECK(c.warning == 2);
 }
 
 TEST_CASE("gallery lifecycle")
@@ -347,7 +394,7 @@ TEST_CASE("gallery lifecycle")
     auto failed = db.imageHosts(batch[1].id).front();
     failed.status = HostStatus::Failed;
     db.saveImageHost(failed);
-    const StatusCounts counts = db.statusCounts();
+    const StatusCounts counts = db.statusCounts(2);
     CHECK(counts.pending == 7);
     CHECK(counts.failed == 1);
 
