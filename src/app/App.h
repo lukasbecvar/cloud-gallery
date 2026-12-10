@@ -116,6 +116,8 @@ namespace cg
             void applySortToGalleries();
             void applySortToImages();
             void renameGallery(const std::string &id, const std::string &name);
+            void startRenameImage(const std::string &imageId);
+            void renameImage(const std::string &imageId, const std::string &baseName); // keeps the file extension
             void deleteGallery(const std::string &id);
             void removeImage(const std::string &imageId);
             void setCover(const std::string &imageId);
@@ -222,12 +224,13 @@ namespace cg
                 float slideX = 0;
             } m_viewer;
             
-            enum class Dialog { None, NewGallery, Rename, Confirm, UploadTarget, Settings, Info };
+            enum class Dialog { None, NewGallery, Rename, RenameImage, Confirm, UploadTarget, Settings, Info };
             struct DialogState
             {
                 Dialog kind = Dialog::None;
                 std::string text, title, body, confirmLabel;
                 std::string targetId;
+                std::string suffix; // RenameImage: the kept file extension, with the dot
                 std::vector<std::string> pendingFiles;
                 std::vector<std::string> hosts;
                 bool useExisting = true;

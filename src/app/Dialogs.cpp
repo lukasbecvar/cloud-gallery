@@ -196,6 +196,36 @@ namespace cg
                 }
                 break;
             }
+            case App::Dialog::RenameImage:
+            {
+                const Rect c = frame(ui, d.title.c_str(), 440, 64 + 50 + 44 + 72, d.openedAt, uint64_t(d.kind), closeReq);
+                const Ui::Id field = ui.id("rni-name");
+                if (SDL_GetTicks() / 1000.0 - d.openedAt < 0.05)
+                {
+                    ui.focus(field);
+                }
+                const float suffixW = d.suffix.empty() ? 0.f : g.textWidth(FontWeight::Regular, 14, d.suffix) + 12;
+                const bool submit = ui.textField(field, {c.x, c.y, c.w - suffixW, 40}, d.text, "Name");
+                if (!d.suffix.empty())
+                {
+                    g.textIn(FontWeight::Regular, 14, {c.right() - suffixW + 8, c.y, suffixW, 40}, d.suffix, t.textDim);
+                }
+                g.textBlock(FontWeight::Regular, 12, {c.x, c.y + 50, c.w, 40}, "The name changes in the app (also for Save original). The copies on the hosts keep their original file name.", t.textDim);
+                const bool ok = !trim(d.text).empty();
+                const int f = footer(ui, c, "Save", ok, false);
+                if (f == 1 || (submit && ok))
+                {
+                    app.renameImage(d.targetId, d.text);
+                    app.closeDialog();
+                    ui.blur();
+                }
+                else if (f == -1 || closeReq)
+                {
+                    app.closeDialog();
+                    ui.blur();
+                }
+                break;
+            }
             case App::Dialog::Confirm:
             {
                 const auto lines = g.wrap(FontWeight::Regular, 14, d.body, 420 - 48);

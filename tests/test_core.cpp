@@ -395,6 +395,29 @@ TEST_CASE("schema v5 turns size refusals of images already on 2 hosts into skipp
     }
 }
 
+TEST_CASE("renaming an image changes only its name in the app")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("rename.sqlite"), nullptr));
+    const auto g = db.createGallery("G", {"pixhost", "imgbox"});
+    ImageRow img;
+    img.galleryId = g.id;
+    img.originalFilename = "IMG_0001.jpg";
+    img.sha256 = "sha";
+    img.mime = "image/jpeg";
+    db.insertImage(img, {"pixhost", "imgbox"});
+    const int64_t before = db.gallery(g.id)->updatedAt;
+    db.renameImage(img.id, "Beach.jpg");
+    const auto renamed = db.image(img.id);
+    REQUIRE(renamed);
+    CHECK(renamed->originalFilename == "Beach.jpg");
+    CHECK(renamed->sha256 == "sha");
+    CHECK(db.imageHosts(img.id).size() == 2);
+    CHECK(db.gallery(g.id)->updatedAt >= before);
+    db.renameImage("missing", "x.jpg"); // no row, no effect
+}
+
 TEST_CASE("gallery order: new galleries at the bottom")
 {
     TempDir dir;

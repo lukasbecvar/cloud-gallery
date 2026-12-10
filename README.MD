@@ -42,6 +42,7 @@ Docker and compiler output is indented below the step it belongs to. Colours are
   `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS`. Without them every release is signed with a one-off key.
 
 ## Features
+- **Images and videos:** rename from the item menu (right click or ⋯, also in the viewer); only the name in the app changes, the extension is kept and the copies on the hosts keep their file names.
 - **Galleries:** create, rename, delete from the app (nothing is deleted on the hosts), cover image, sorting (custom order by dragging, by date, name, size or random), grid or list view, search. The **All images** view shows photos only; videos stay in their galleries and have play badges.
 - **Upload:** photos to every enabled photo host (at least 2), videos as parts to Catbox. The queue is stored in the DB, so it survives a crash or closing the app (closing during an upload asks first). At most 2 parallel uploads per host, with growing back-off after errors. The upload panel offers **Retry** for failed uploads, or **Clear** to hide the notice (the items stay marked as failed and can be retried later; a new failure shows it again).
 - **Privacy:** EXIF/GPS data is removed before uploading (lossless for JPEG).

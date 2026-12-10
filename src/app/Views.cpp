@@ -882,6 +882,7 @@ namespace cg
         items.push_back({"Copy BBCode", "", [&app, it] { app.copy(app.imageCode(it, "bbcode"), "BBCode"); }});
         items.push_back({"Copy HTML", "", [&app, it] { app.copy(app.imageCode(it, "html"), "HTML"); }});
         items.push_back(MenuItem::sep());
+        items.push_back({"Rename…", "edit", [&app, id] { app.startRenameImage(id); }});
         items.push_back({"Set as gallery cover", "star", [&app, id] { app.setCover(id); }});
         items.push_back({"Save original…", "download", [&app, id] { app.chooseSaveOriginal(id); }});
         items.push_back(MenuItem::sep());

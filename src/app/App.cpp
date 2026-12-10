@@ -804,6 +804,61 @@ namespace cg
         reloadGalleries();
     }
 
+    void App::startRenameImage(const std::string &imageId)
+    {
+        const auto img = m_db.image(imageId);
+        if (!img)
+        {
+            return;
+        }
+        const std::string name = img->originalFilename;
+        const size_t dot = name.rfind('.');
+        const bool hasSuffix = dot != std::string::npos && dot > 0 && dot + 1 < name.size();
+        m_dialog.targetId = imageId;
+        m_dialog.text = hasSuffix ? name.substr(0, dot) : name;
+        m_dialog.suffix = hasSuffix ? name.substr(dot) : std::string();
+        m_dialog.title = isVideoMime(img->mime) ? "Rename video" : "Rename image";
+        openDialog(Dialog::RenameImage);
+    }
+
+    void App::renameImage(const std::string &imageId, const std::string &baseName)
+    {
+        std::string base = trim(baseName);
+        for (char &c : base)
+        {
+            if (c == '/' || c == '\\' || static_cast<unsigned char>(c) < 0x20)
+            {
+                c = '_'; // the name is also used for "Save original…"
+            }
+        }
+        const auto img = m_db.image(imageId);
+        if (base.empty() || !img)
+        {
+            return;
+        }
+        const size_t dot = img->originalFilename.rfind('.');
+        const std::string suffix = dot != std::string::npos && dot > 0 && dot + 1 < img->originalFilename.size() ? img->originalFilename.substr(dot) : std::string();
+        const std::string name = base + suffix;
+        if (name == img->originalFilename)
+        {
+            return;
+        }
+        m_db.renameImage(imageId, name);
+        reloadImages(); // the name sort may move it
+        if (m_viewer.open)
+        {
+            for (size_t i = 0; i < m_images.size(); ++i)
+            {
+                if (m_images[i].row.id == imageId)
+                {
+                    m_viewer.index = int(i);
+                }
+            }
+        }
+        m_galleriesDirty = true;
+        toast("Renamed to " + name);
+    }
+
     void App::deleteGallery(const std::string &id)
     {
         for (const ImageRow &img : m_db.images(id))

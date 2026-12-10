@@ -485,6 +485,17 @@ namespace cg
         touchGallery(img->galleryId);
     }
 
+    void Database::renameImage(const std::string &id, const std::string &filename)
+    {
+        const auto img = image(id);
+        if (!img)
+        {
+            return;
+        }
+        Stmt(m_db, "UPDATE images SET original_filename = ? WHERE id = ?").bind(filename, id).run();
+        touchGallery(img->galleryId);
+    }
+
     void Database::setImageOrder(const std::string &galleryId, const std::vector<std::string> &ids)
     {
         Transaction tx(m_db);
