@@ -8,6 +8,7 @@
 #include "sync/UploadQueue.h"
 #include "ui/Ui.h"
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <atomic>
 #include <map>
 #include <memory>
@@ -44,6 +45,24 @@ namespace cg
         int okHosts() const;
         std::string state() const;
         std::string errors() const;
+    };
+
+    // reconstruction of one remote-only video from its Catbox parts: the worker writes the atomics, the UI thread reads them and owns the rest
+    struct VideoRestore
+    {
+        enum class State { Running, Done, Failed };
+        std::atomic<int64_t> received{0}, total{0};
+        std::atomic<int> part{0}, parts{0}; // parts stays 0 while no download is needed (staged or cached original)
+        std::atomic<bool> cancelled{false};
+        State state = State::Running; // UI thread only
+        std::string error; // UI thread only
+        double finishedAt = 0; // UI thread only, seconds (SDL ticks)
+        bool downloading() const { return parts.load() > 0; }
+        float progress() const
+        {
+            const int64_t t = total.load();
+            return t > 0 ? float(std::clamp<double>(double(received.load()) / double(t), 0.0, 1.0)) : 0.f;
+        }
     };
 
     struct ImportBatch; // files of one "add images" action being prepared (App.cpp)
@@ -119,7 +138,10 @@ namespace cg
             TexEntry *texture(const std::string &imageId, int size);
             void retryTexture(const std::string &imageId, int size);
             void resetVideo(bool cancelDownloads = true);
-            std::string videoSource(const std::string &imageId, std::string *error = nullptr, std::atomic<bool> *cancelled = nullptr); // worker-safe
+            std::string videoSource(const std::string &imageId, std::string *error, VideoRestore &progress); // worker-safe
+            const VideoRestore *videoRestore(const std::string &imageId) const; // nullptr when no restore is running or recently finished
+            bool videoRestoring(const std::string &imageId) const;
+            void expireVideoRestores();
             void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done); // never blocks the UI thread
             void evictTextures();
             void flushImports();
@@ -138,12 +160,7 @@ namespace cg
             std::string m_videoImageId, m_videoSource, m_videoError;
             int m_videoW = 0, m_videoH = 0;
             uint64_t m_videoSerial = 0;
-            std::set<std::string> m_videoSourcePending;
-            std::map<std::string, std::shared_ptr<std::atomic<bool>>> m_videoSourceCancels;
-            std::atomic<int64_t> m_videoSourceReceived{0};
-            std::atomic<int64_t> m_videoSourceTotal{0};
-            std::atomic<int> m_videoSourcePart{0};
-            std::atomic<int> m_videoSourceParts{0};
+            std::map<std::string, std::shared_ptr<VideoRestore>> m_videoRestores;
             std::map<std::string, std::vector<std::function<void(std::string source, std::string error)>>> m_videoSourceWaiters;
             std::unique_ptr<ThreadPool> m_preparePool;
             Chrome m_chrome;

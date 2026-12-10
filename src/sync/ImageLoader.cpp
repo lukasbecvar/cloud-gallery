@@ -5,6 +5,7 @@
 #include "net/Http.h"
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 
 namespace fs = std::filesystem;
 
@@ -43,6 +44,12 @@ namespace cg
     {
         m_limit = bytes;
         m_pool.submit([this] { trim(); });
+    }
+
+    bool ImageLoader::downloading(const std::string &imageId) const
+    {
+        std::lock_guard l(m_mutex);
+        return m_downloading.count(imageId) > 0;
     }
 
     std::string ImageLoader::fullPath(const std::string &sha) const
@@ -136,6 +143,22 @@ namespace cg
         std::vector<std::string> problems;
         auto tryHosts = [&](bool originals) -> Bytes
         {
+            struct Mark // lets the UI animate items that are being downloaded
+            {
+                ImageLoader &loader;
+                std::multiset<std::string>::iterator it;
+                Mark(ImageLoader &l, const std::string &id): loader(l)
+                {
+                    std::lock_guard g(loader.m_mutex);
+                    it = loader.m_downloading.insert(id);
+                }
+                ~Mark()
+                {
+                    std::lock_guard g(loader.m_mutex);
+                    loader.m_downloading.erase(it);
+                }
+            };
+            std::optional<Mark> mark;
             for (const auto &u : src.urls)
             {
                 if ((u.sha256 == src.sha256) != originals)
@@ -147,6 +170,10 @@ namespace cg
                 {
                     problems.push_back(u.hostId + ": unreachable");
                     continue;
+                }
+                if (!mark)
+                {
+                    mark.emplace(*this, imageId);
                 }
                 std::string err;
                 Bytes b = download(u.url, &err);

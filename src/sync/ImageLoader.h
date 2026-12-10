@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,7 @@ namespace cg
             void adoptFile(const std::string &sha256, const std::string &path);
             void load(const std::string &imageId, int maxSide, bool thumb, Done done);
             void cancelPending() { m_pool.clearPending(); }
+            bool downloading(const std::string &imageId) const; // a worker is fetching this image from a host right now (thread-safe)
             Bytes originalBytes(const std::string &imageId, std::string *error);
             bool ensureCached(const std::string &imageId, std::string *error = nullptr); // restore without reading the whole original into caller memory
 
@@ -66,6 +68,7 @@ namespace cg
             mutable std::mutex m_mutex;
             std::map<std::string, ImageSource> m_sources;
             std::map<std::string, int64_t> m_cooldown;
+            std::multiset<std::string> m_downloading;
             std::map<std::string, std::weak_ptr<std::mutex>> m_shaLocks;
             std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
             ThreadPool m_pool{4, true};

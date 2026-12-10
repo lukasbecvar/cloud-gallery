@@ -84,6 +84,95 @@ namespace cg
         ui.redraw();
     }
 
+    void Views::shimmer(Ui &ui, const Rect &r, float radius, bool downloading)
+    {
+        Gfx &g = ui.g;
+        const Theme &t = ui.t;
+        // a soft highlight sweeps across the placeholder; a host download also shows a pulsing download icon
+        const double period = downloading ? 1.1 : 1.6;
+        const float phase = float(std::fmod(ui.time, period) / period);
+        const float band = std::max(36.f, r.w * 0.55f);
+        const float x = r.x - band + (r.w + band) * phase;
+        const Color hi = t.dark ? Color::rgb(0xffffff, 0x16) : Color::rgb(0xffffff, 0xb0);
+        g.pushClip(r);
+        g.gradientH({x, r.y, band / 2, r.h}, hi.alpha(0), hi);
+        g.gradientH({x + band / 2, r.y, band / 2, r.h}, hi, hi.alpha(0));
+        g.popClip();
+        if (downloading)
+        {
+            const float s = std::clamp(std::min(r.w, r.h) * 0.22f, 14.f, 28.f);
+            const float pulse = 0.55f + 0.45f * float(std::sin(ui.time * 4.0));
+            g.icon("download", {r.cx() - s / 2, r.cy() - s / 2, s, s}, t.textDim.alpha(pulse));
+        }
+        (void)radius;
+        ui.redraw();
+    }
+
+    bool Views::restoreOverlay(App &app, Ui &ui, const ImageItem &it, const Rect &r, Ui::Id id, bool compact, bool onImage)
+    {
+        Gfx &g = ui.g;
+        const Theme &t = ui.t;
+        const VideoRestore *restore = app.videoRestore(it.row.id);
+        if (!restore)
+        {
+            return false;
+        }
+        const bool running = restore->state == VideoRestore::State::Running && restore->downloading();
+        const bool failed = restore->state == VideoRestore::State::Failed;
+        const bool done = restore->state == VideoRestore::State::Done && restore->downloading();
+        if (!running && !failed && !done)
+        {
+            return false; // staged/cached original: nothing was downloaded
+        }
+        const float a = ui.anim(id ^ 0x51, running || failed ? 1.f : 0.f, done ? 5.f : 10.f, 0.f); // fades out after success
+        if (a < 0.01f)
+        {
+            return false;
+        }
+        const float p = ui.anim(id ^ 0x52, done ? 1.f : restore->progress(), 6.f, 0.f);
+        const Color fg = onImage ? Color::rgb(0xffffff) : t.text;
+        g.fillRect(r, (onImage ? Color::rgb(0x000000, 0x96) : t.bg.alpha(0.55f)).alpha(a), compact ? 4 : t.radius);
+        const float radius = compact ? std::min(r.w, r.h) * 0.34f : std::clamp(std::min(r.w, r.h) * 0.17f, 18.f, 34.f);
+        const float thick = compact ? 3.f : std::max(3.f, radius * 0.15f);
+        const float cy = compact ? r.cy() : r.cy() - 8;
+        g.ring(r.cx(), cy, radius, thick, 0.f, 1.f, fg.alpha(0.22f * a));
+        if (failed)
+        {
+            g.ring(r.cx(), cy, radius, thick, 0.f, 1.f, t.danger.alpha(a));
+            const float s = radius * 0.9f;
+            g.icon("alert", {r.cx() - s / 2, cy - s / 2, s, s}, t.danger.alpha(a));
+        }
+        else
+        {
+            g.ring(r.cx(), cy, radius, thick, 0.f, std::max(0.02f, p), (done ? t.success : t.accent).alpha(a));
+            if (done)
+            {
+                const float s = radius * 0.9f;
+                g.icon("check", {r.cx() - s / 2, cy - s / 2, s, s}, t.success.alpha(a));
+            }
+            else
+            {
+                const std::string pct = std::to_string(int(std::lround(restore->progress() * 100))) + "%";
+                g.textIn(FontWeight::SemiBold, compact ? 9.f : std::clamp(radius * 0.5f, 11.f, 16.f), {r.cx() - radius, cy - radius, radius * 2, radius * 2}, pct, fg.alpha(a), 1);
+            }
+        }
+        if (!compact)
+        {
+            const int parts = restore->parts.load();
+            const std::string label = failed ? "Download failed" : "Part " + std::to_string(std::clamp(restore->part.load(), 1, std::max(1, parts))) + "/" + std::to_string(parts);
+            g.textIn(FontWeight::SemiBold, 12, {r.x + 6, cy + radius + 6, r.w - 12, 18}, label, (failed ? t.danger : fg).alpha(a), 1, true);
+        }
+        if (failed && ui.hovering(r))
+        {
+            ui.tooltip((restore->error.empty() ? std::string("Downloading the video failed") : restore->error) + "\nClick to try again");
+        }
+        if (running || a < 0.99f)
+        {
+            ui.redraw(); // progress comes from a worker: keep drawing only while it moves or fades
+        }
+        return true;
+    }
+
     void Views::draw(App &app, Ui &ui)
     {
         Gfx &g = ui.g;
@@ -831,9 +920,9 @@ namespace cg
         }
         else if (tex->loading)
         {
-            spinner(ui, card.cx(), card.cy(), 10, t.textDim);
+            shimmer(ui, card, t.radius, app.m_loader->downloading(it.row.id));
         }
-        else
+        else if (!app.videoRestore(it.row.id)) // a video being downloaded shows its progress instead
         {
             g.icon("alert", {card.cx() - 13, card.cy() - 30, 26, 26}, t.textDim);
             g.textIn(FontWeight::Regular, 13, {card.x, card.cy() + 2, card.w, 18}, "Unavailable", t.textDim, 1);
@@ -844,8 +933,9 @@ namespace cg
             }
         }
 
-        // clearly distinguish video thumbnails from photos
-        if (isVideoMime(it.row.mime))
+        // clearly distinguish video thumbnails from photos; a video being restored from Catbox shows its download instead
+        const bool restoring = isVideoMime(it.row.mime) && restoreOverlay(app, ui, it, card, id, false, tex->tex != nullptr);
+        if (isVideoMime(it.row.mime) && !restoring)
         {
             const float ps = 46;
             const Rect pr{card.cx() - ps / 2, card.cy() - ps / 2, ps, ps};
@@ -1091,13 +1181,14 @@ namespace cg
             }
             else if (tex->loading)
             {
-                spinner(ui, th.cx(), th.cy(), 7, t.textDim);
+                shimmer(ui, th, 4, false);
             }
-            else
+            else if (!app.videoRestore(it.row.id))
             {
                 g.icon("alert", th.inset(16), t.textDim);
             }
-            if (isVideoMime(it.row.mime))
+            const bool restoring = isVideoMime(it.row.mime) && restoreOverlay(app, ui, it, th, id, true, tex->tex != nullptr);
+            if (isVideoMime(it.row.mime) && !restoring)
             {
                 const float ps = 24;
                 const Rect pr{th.cx() - ps / 2, th.cy() - ps / 2, ps, ps};
@@ -1108,7 +1199,25 @@ namespace cg
             const float statusW = 150, dateW = row.w > 640 ? 150.f : 0.f;
             const float nameW = row.right() - cx - statusW - dateW - 50;
             g.textIn(FontWeight::Regular, 14, {cx, row.y + 13, nameW, 20}, it.row.originalFilename, t.text, 0, true);
-            g.textIn(FontWeight::Regular, 12, {cx, row.y + 35, nameW, 18}, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + "  ·  " + formatSize(it.row.sizeBytes), t.textDim);
+            const VideoRestore *restore = restoring ? app.videoRestore(it.row.id) : nullptr;
+            if (restore && restore->state == VideoRestore::State::Running)
+            {
+                const int parts = restore->parts.load();
+                const std::string detail = "Downloading part " + std::to_string(std::clamp(restore->part.load(), 1, std::max(1, parts))) + "/" + std::to_string(parts) + "  ·  " + std::to_string(int(std::lround(restore->progress() * 100))) + "%  ·  " + formatSize(restore->received.load()) + " / " + formatSize(restore->total.load());
+                g.textIn(FontWeight::Regular, 12, {cx, row.y + 35, nameW, 18}, detail, t.accent, 0, true);
+            }
+            else if (restore && restore->state == VideoRestore::State::Failed)
+            {
+                g.textIn(FontWeight::Regular, 12, {cx, row.y + 35, nameW, 18}, "Download failed – " + (restore->error.empty() ? std::string("click to try again") : restore->error), t.danger, 0, true);
+            }
+            else if (tex->loading && app.m_loader->downloading(it.row.id))
+            {
+                g.textIn(FontWeight::Regular, 12, {cx, row.y + 35, nameW, 18}, "Downloading from the hosts…", t.accent.alpha(0.75f + 0.25f * float(std::sin(ui.time * 4.0))), 0, true);
+            }
+            else
+            {
+                g.textIn(FontWeight::Regular, 12, {cx, row.y + 35, nameW, 18}, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + "  ·  " + formatSize(it.row.sizeBytes), t.textDim);
+            }
             float rx = row.right() - 50 - statusW;
             if (dateW > 0)
             {

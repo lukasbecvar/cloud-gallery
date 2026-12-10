@@ -57,6 +57,8 @@ namespace cg
             void fillRect(const Rect &r, Color c, float radius = 0);
             void strokeRect(const Rect &r, Color c, float radius = 0, float width = 1);
             void gradientV(const Rect &r, Color top, Color bottom);
+            void gradientH(const Rect &r, Color left, Color right);
+            void ring(float cx, float cy, float radius, float thickness, float startTurns, float sweepTurns, Color c); // arc in turns (1 = full circle), clockwise from 12 o'clock
             void shadow(const Rect &r, float radius, float spread, Color c);
             void line(float x1, float y1, float x2, float y2, Color c, float width = 1);
             float textWidth(FontWeight w, float size, std::string_view s);

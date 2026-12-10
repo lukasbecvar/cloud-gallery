@@ -256,6 +256,47 @@ namespace cg
         SDL_RenderGeometry(m_r, nullptr, v, 4, idx, 6);
     }
 
+    void Gfx::gradientH(const Rect &r, Color left, Color right)
+    {
+        auto fc = [](Color c)
+        {
+            return SDL_FColor{c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f};
+        };
+        const SDL_Vertex v[4] = {{{r.x, r.y}, fc(left), {0, 0}}, {{r.right(), r.y}, fc(right), {0, 0}}, {{r.right(), r.bottom()}, fc(right), {0, 0}}, {{r.x, r.bottom()}, fc(left), {0, 0}}};
+        const int idx[6] = {0, 1, 2, 0, 2, 3};
+        SDL_RenderGeometry(m_r, nullptr, v, 4, idx, 6);
+    }
+
+    void Gfx::ring(float cx, float cy, float radius, float thickness, float startTurns, float sweepTurns, Color c)
+    {
+        sweepTurns = std::clamp(sweepTurns, 0.f, 1.f);
+        if (sweepTurns <= 0 || radius <= 0 || thickness <= 0)
+        {
+            return;
+        }
+        // enough segments to look round on the output pixels (HiDPI included)
+        const int segments = std::clamp(int(std::ceil(radius * m_scale * sweepTurns * 1.6f)), 6, 160);
+        const float ro = radius, ri = std::max(0.f, radius - thickness);
+        const SDL_FColor col{c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f};
+        std::vector<SDL_Vertex> v;
+        std::vector<int> idx;
+        v.reserve(size_t(segments + 1) * 2);
+        idx.reserve(size_t(segments) * 6);
+        for (int i = 0; i <= segments; ++i)
+        {
+            const float a = (startTurns + sweepTurns * float(i) / float(segments)) * 6.2831853f - 1.5707963f;
+            const float ca = std::cos(a), sa = std::sin(a);
+            v.push_back({{cx + ca * ro, cy + sa * ro}, col, {0, 0}});
+            v.push_back({{cx + ca * ri, cy + sa * ri}, col, {0, 0}});
+            if (i > 0)
+            {
+                const int b = (i - 1) * 2;
+                idx.insert(idx.end(), {b, b + 1, b + 2, b + 1, b + 3, b + 2});
+            }
+        }
+        SDL_RenderGeometry(m_r, nullptr, v.data(), int(v.size()), idx.data(), int(idx.size()));
+    }
+
     void Gfx::shadow(const Rect &r, float radius, float spread, Color c)
     {
         (void)radius;

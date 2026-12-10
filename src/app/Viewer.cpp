@@ -54,7 +54,7 @@ namespace cg
             app.resetVideo(false);
             v.playing = false;
             app.m_videoImageId = it.row.id;
-            if (!app.m_videoSourcePending.count(it.row.id)) // a download already in progress will deliver its result; do not restart it
+            if (!app.videoRestoring(it.row.id)) // a download already in progress will deliver its result; do not restart it
             {
                 app.requestVideoSource(it.row.id, [&app, id = it.row.id, wantPlaying](std::string source, std::string sourceError)
                 {
@@ -153,13 +153,14 @@ namespace cg
         {
             Views::spinner(ui, contentStage.cx(), contentStage.cy() - 20, 14, dimWhite);
         }
-        if (app.m_videoSourcePending.count(it.row.id))
+        const VideoRestore *restore = app.videoRestore(it.row.id);
+        if (restore && restore->state == VideoRestore::State::Running)
         {
-            const int64_t received = app.m_videoSourceReceived.load();
-            const int64_t total = app.m_videoSourceTotal.load();
-            const int part = app.m_videoSourcePart.load();
-            const int parts = app.m_videoSourceParts.load();
-            const float p = total > 0 ? std::clamp(float(double(received) / double(total)), 0.f, 1.f) : 0.f;
+            const int64_t received = restore->received.load();
+            const int64_t total = restore->total.load();
+            const int part = restore->part.load();
+            const int parts = restore->parts.load();
+            const float p = restore->progress();
             std::string status = "Downloading video parts…";
             if (parts > 0)
             {

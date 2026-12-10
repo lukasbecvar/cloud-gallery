@@ -429,7 +429,8 @@ namespace cg
 
     bool App::busy() const
     {
-        return m_queue->busy() || m_importing > 0 || m_viewer.playing || std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
+        const bool restoring = std::any_of(m_videoRestores.begin(), m_videoRestores.end(), [](const auto &kv) { return kv.second->state == VideoRestore::State::Running && kv.second->downloading(); });
+        return restoring || m_queue->busy() || m_importing > 0 || m_viewer.playing || std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
     }
 
     void App::refreshSource(const ImageRow &img)
@@ -1458,18 +1459,12 @@ namespace cg
     {
         if (cancelDownloads) // explicit cancellation; ordinary navigation, Close and leaving a video leave remote reconstruction running
         {
-            for (auto &[id, cancel] : m_videoSourceCancels)
+            for (auto &[id, restore] : m_videoRestores)
             {
-                if (cancel)
-                {
-                    cancel->store(true);
-                }
+                restore->cancelled = true;
             }
+            m_videoRestores.clear(); // the workers keep their own reference until they stop
             m_videoSourceWaiters.clear();
-            m_videoSourceReceived = 0;
-            m_videoSourceTotal = 0;
-            m_videoSourcePart = 0;
-            m_videoSourceParts = 0;
         }
         if (m_videoPlayer)
         {
@@ -1495,28 +1490,38 @@ namespace cg
             done({}, "app is not ready");
             return;
         }
-        if (m_videoSourcePending.count(imageId))
+        if (videoRestoring(imageId))
         {
             m_videoSourceWaiters[imageId].push_back(std::move(done));
             return;
         }
-        m_videoSourcePending.insert(imageId);
+        auto restore = std::make_shared<VideoRestore>();
+        m_videoRestores[imageId] = restore;
         m_videoSourceWaiters[imageId].push_back(std::move(done));
-        auto cancel = std::make_shared<std::atomic<bool>>(false);
-        m_videoSourceCancels[imageId] = cancel;
         auto alive = m_alive;
         m_preparePool->submit([=, this]
         {
             std::string error;
-            std::string source = videoSource(imageId, &error, cancel.get()); // blocking work happens on a worker
+            std::string source = videoSource(imageId, &error, *restore); // blocking work happens on a worker
             MainQueue::post([=, this]() mutable
             {
                 if (!*alive)
                 {
                     return;
                 }
-                m_videoSourcePending.erase(imageId);
-                m_videoSourceCancels.erase(imageId);
+                auto current = m_videoRestores.find(imageId);
+                if (current == m_videoRestores.end() || current->second != restore)
+                {
+                    return; // cancelled (Retry, removed video, shutdown): its waiters were dropped
+                }
+                restore->finishedAt = SDL_GetTicks() / 1000.0;
+                restore->state = source.empty() ? VideoRestore::State::Failed : VideoRestore::State::Done;
+                restore->error = error;
+                if (!source.empty() && restore->downloading())
+                {
+                    retryTexture(imageId, 256); // the restored original can provide a list thumbnail now
+                    retryTexture(imageId, 512);
+                }
                 auto it = m_videoSourceWaiters.find(imageId);
                 std::vector<std::function<void(std::string source, std::string error)>> waiters;
                 if (it != m_videoSourceWaiters.end())
@@ -1532,7 +1537,26 @@ namespace cg
         });
     }
 
-    std::string App::videoSource(const std::string &imageId, std::string *error, std::atomic<bool> *cancelled)
+    const VideoRestore *App::videoRestore(const std::string &imageId) const
+    {
+        auto it = m_videoRestores.find(imageId);
+        return it == m_videoRestores.end() ? nullptr : it->second.get();
+    }
+
+    bool App::videoRestoring(const std::string &imageId) const
+    {
+        const VideoRestore *r = videoRestore(imageId);
+        return r && r->state == VideoRestore::State::Running;
+    }
+
+    void App::expireVideoRestores()
+    {
+        // finished restores stay briefly so the list can fade their progress out; failures stay until retried
+        const double now = SDL_GetTicks() / 1000.0;
+        std::erase_if(m_videoRestores, [now](const auto &kv) { return kv.second->state == VideoRestore::State::Done && now - kv.second->finishedAt > 1.5; });
+    }
+
+    std::string App::videoSource(const std::string &imageId, std::string *error, VideoRestore &progress)
     {
         if (error)
         {
@@ -1549,7 +1573,7 @@ namespace cg
         };
         auto wasCancelled = [&]() -> bool
         {
-            return cancelled && cancelled->load();
+            return progress.cancelled.load();
         };
         if (wasCancelled())
         {
@@ -1581,10 +1605,10 @@ namespace cg
         const std::string tmp = cached + ".tmp-" + newUuid().substr(0, 8);
         std::string failure;
         int64_t completed = 0;
-        m_videoSourceReceived = 0;
-        m_videoSourceTotal = img->sizeBytes;
-        m_videoSourcePart = 0;
-        m_videoSourceParts = int(parts.size());
+        progress.received = 0;
+        progress.total = img->sizeBytes;
+        progress.part = 0;
+        progress.parts = int(parts.size());
         {
             std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
             if (!out)
@@ -1599,7 +1623,7 @@ namespace cg
                 {
                     break;
                 }
-                m_videoSourcePart = part.partIndex + 1;
+                progress.part = part.partIndex + 1;
                 std::string url;
                 for (const PartHostRow &h : links)
                 {
@@ -1616,13 +1640,12 @@ namespace cg
                 }
                 const std::string pieceTmp = tmp + ".download-" + part.id;
                 removeFile(pieceTmp);
-                const HttpResponse r = http.getToFile(url, pieceTmp, {}, 600'000, [cancelled]
+                const HttpResponse r = http.getToFile(url, pieceTmp, {}, 600'000, [&progress]
                 {
-                    return cancelled && cancelled->load();
-                }, [this, completed, partSize = part.sizeBytes](int64_t sent, int64_t)
+                    return progress.cancelled.load();
+                }, [&progress, completed, partSize = part.sizeBytes](int64_t sent, int64_t)
                 {
-                    const int64_t inPart = std::clamp<int64_t>(sent, 0, partSize);
-                    m_videoSourceReceived = completed + inPart;
+                    progress.received = completed + std::clamp<int64_t>(sent, 0, partSize);
                 });
                 if (wasCancelled())
                 {
@@ -1686,7 +1709,7 @@ namespace cg
                     break;
                 }
                 completed += part.sizeBytes;
-                m_videoSourceReceived = completed;
+                progress.received = completed;
             }
             out.close();
             if (failure.empty() && !out)
@@ -1806,6 +1829,7 @@ namespace cg
         {
             ui.redraw();
         }
+        expireVideoRestores();
         if (m_frameNo % 120 == 0)
         {
             evictTextures();

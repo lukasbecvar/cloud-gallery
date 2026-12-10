@@ -142,7 +142,9 @@ The original video is copied to local staging. Its raw byte stream is split into
 part has its own SHA-256 checksum and receives **one Catbox copy**, retrying transient failures per part. A local or
 remote original is reconstructed in part order and every part is checked again before playback or saving. Concatenating
 the retrieved `.part` chunks in `part_index` order also restores the original video byte-for-byte. Remote restoration runs off the UI thread and shows current part `N/M`, percentage,
-downloaded/total bytes and a progress bar. Remote-only videos are not downloaded for startup prefetch or list thumbnails;
+downloaded/total bytes and a progress bar, in the viewer and directly in the gallery: grid tiles show a progress ring with
+the percentage and `Part N/M`, list rows a small ring and the details; it fades out when done and turns red with the reason
+on failure (click to try again). Photos that are being downloaded from a host show an animated placeholder. Remote-only videos are not downloaded for startup prefetch or list thumbnails;
 a cached thumbnail is shown when available, otherwise the list uses its unavailable placeholder. Full restoration starts
 when a video is opened/clicked or explicitly requested. Restoration keeps running when you switch to another image; returning
 rejoins it without restarting, and matching pending requests share the same download. **Closing or leaving a video does

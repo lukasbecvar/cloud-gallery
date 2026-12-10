@@ -607,6 +607,38 @@ TEST_CASE("photos under the copy minimum are queued on the other photo hosts")
     fs::remove_all(dir);
 }
 
+TEST_CASE("image loader reports host downloads only while they run")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-loader-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
+    ImageSource src;
+    src.sha256 = "missing-sha";
+    src.urls.push_back({"pixhost", "http://127.0.0.1:9/never.jpg", "missing-sha"}); // connection refused
+    loader.setSource("photo", src);
+    CHECK_FALSE(loader.downloading("photo"));
+    bool done = false;
+    std::string error;
+    loader.load("photo", 256, true, [&](Bitmap, std::string e)
+    {
+        done = true;
+        error = e;
+    });
+    for (int i = 0; i < 1000 && !done; ++i)
+    {
+        MainQueue::drain();
+        if (!done)
+        {
+            SDL_Delay(10);
+        }
+    }
+    REQUIRE(done);
+    CHECK(error.find("pixhost") != std::string::npos);
+    CHECK_FALSE(loader.downloading("photo"));
+    fs::remove_all(dir);
+}
+
 TEST_CASE("sync actually uploads missing photo copies")
 {
     namespace fs = std::filesystem;
