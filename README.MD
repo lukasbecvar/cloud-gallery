@@ -141,7 +141,11 @@ Catbox is the **video host** only: it stores video parts and is not listed among
 
 ## Videos
 Video files can be added alongside images. FFmpeg probes supported videos, creates a first-frame thumbnail, and drives
-in-app playback with **play/pause, seeking, volume, full screen, info, per-part links and save-original**. Videos always
+in-app playback with **play/pause, seeking, volume, full screen, info, per-part links and save-original**. The
+picture always fits the screen (scaled up or down, aspect ratio kept) or, with **Z**, fills it and crops the edges; the
+controls float over it and hide during playback. Click plays/pauses, double click toggles full screen; the seek bar shows
+the time under the pointer. Keys: Space/K play, ←/→ 5 s, J/L 10 s, 0–9 jump to 0–90 %, ↑/↓ volume, M mute, F full
+screen, I info, Esc close. Videos always
 go to Catbox, independent of the photo hosts chosen for a gallery.
 The original video is copied to local staging. Its raw byte stream is split into ordered ~190 MiB `.part` chunks. Each
 part has its own SHA-256 checksum and receives **one Catbox copy**, retrying transient failures per part. A local or

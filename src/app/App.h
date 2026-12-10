@@ -229,6 +229,12 @@ namespace cg
                 bool uiVisible = true;
                 double lastMove = 0;
                 bool enteredFullscreen = false;
+                bool videoFill = false; // video fills the screen (cropped) instead of fitting it
+                bool muted = false;
+                float volumeBeforeMute = 1.f;
+                bool suppressClick = false; // the release after a double click
+                double flashAt = -10; // play/pause feedback in the middle
+                bool flashPlay = false;
                 float pinchStartZoom = 1;
                 float slideX = 0;
             } m_viewer;

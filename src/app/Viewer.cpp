@@ -130,64 +130,9 @@ namespace cg
         }
         v.playing = active && player->playing();
 
-        const int iw = std::max(1, app.m_videoW > 0 ? app.m_videoW : it.row.width);
-        const int ih = std::max(1, app.m_videoH > 0 ? app.m_videoH : it.row.height);
-        const Rect contentStage{stage.x, stage.y, stage.w, std::max(1.f, stage.h - 82.f)};
-        const float base = std::min({contentStage.w / float(iw), contentStage.h / float(ih), 1.f});
-        const float dispW = iw * base, dispH = ih * base;
-        const Rect picture{contentStage.cx() - dispW / 2, contentStage.cy() - dispH / 2, dispW, dispH};
-        g.pushClip(contentStage);
-        if (app.m_videoTex)
-        {
-            g.imageExact(app.m_videoTex, picture);
-        }
-        else
-        {
-            TexEntry *thumb = app.texture(it.row.id, 512);
-            if (thumb && thumb->tex)
-            {
-                g.imageExact(thumb->tex, picture, 0.65f);
-            }
-        }
-        if (!active && app.m_videoTex == nullptr)
-        {
-            Views::spinner(ui, contentStage.cx(), contentStage.cy() - 20, 14, dimWhite);
-        }
-        const VideoRestore *restore = app.videoRestore(it.row.id);
-        if (restore && restore->state == VideoRestore::State::Running)
-        {
-            const int64_t received = restore->received.load();
-            const int64_t total = restore->total.load();
-            const int part = restore->part.load();
-            const int parts = restore->parts.load();
-            const float p = restore->progress();
-            std::string status = "Downloading video parts…";
-            if (parts > 0)
-            {
-                status += " " + std::to_string(std::clamp(part, 1, parts)) + "/" + std::to_string(parts);
-            }
-            if (total > 0)
-            {
-                status += " · " + std::to_string(int(std::lround(p * 100))) + "%";
-                status += " · " + formatSize(received) + " / " + formatSize(total);
-            }
-            g.textIn(FontWeight::Regular, 14, {stage.x + 20, contentStage.cy() + 32, stage.w - 40, 24}, status, dimWhite, 1);
-            const Rect bar{stage.x + 60, contentStage.cy() + 52, std::max(1.f, stage.w - 120), 8};
-            g.fillRect(bar, Color::rgb(0xffffff, 0x30), 4);
-            g.fillRect({bar.x, bar.y, bar.w * p, bar.h}, t.accent, 4);
-        }
-        else if (!app.m_videoError.empty())
-        {
-            g.icon("alert", {contentStage.cx() - 16, contentStage.cy() - 54, 32, 32}, dimWhite);
-            g.textIn(FontWeight::Regular, 14, {stage.x + 20, contentStage.cy() + 32, stage.w - 40, 24}, app.m_videoError, dimWhite, 1);
-            if (ui.button(ui.id("video-retry"), {contentStage.cx() - 50, contentStage.cy() + 62, 100, 32}, "Retry", "", ButtonStyle::Ghost))
-            {
-                app.resetVideo(true);
-                v.playing = false;
-            }
-        }
-        g.popClip();
-
+        const double now = SDL_GetTicks() / 1000.0;
+        const double position = active ? player->position() : 0.0;
+        const double duration = active ? player->duration() : 0.0;
         auto close = [&]
         {
             app.resetVideo(false);
@@ -205,6 +150,10 @@ namespace cg
             {
                 return;
             }
+            if (player->finished() || (duration > 0 && position >= duration - 0.05))
+            {
+                player->seek(0); // play again from the start
+            }
             if (player->playing())
             {
                 player->pause();
@@ -215,92 +164,258 @@ namespace cg
                 player->play();
                 v.playing = true;
             }
+            v.flashAt = now;
+            v.flashPlay = v.playing;
         };
-        auto seekBy = [&](double delta)
+        auto seekTo = [&](double seconds)
         {
             if (active)
             {
-                player->seek(player->position() + delta);
+                player->seek(std::clamp(seconds, 0.0, duration > 0 ? duration : seconds));
             }
         };
-
-        const double position = active ? player->position() : 0.0;
-        const double duration = active ? player->duration() : 0.0;
-        
-        // controls
-        const Rect bar{stage.x + 12, stage.bottom() - 72, stage.w - 24, 60};
-        g.fillRect(bar, Color::rgb(0x11141a, uint8_t(0xd0)), t.radius);
-        const Rect seekR{bar.x + 12, bar.y + 4, bar.w - 24, 18};
-        float seekValue = float(position);
-        if (active && duration > 0)
+        auto setVolume = [&](float volume)
         {
-            if (ui.slider(ui.id("video-seek"), seekR, seekValue, 0.f, float(duration), 0.05f))
+            if (active)
             {
-                player->seek(seekValue);
+                player->setVolume(std::clamp(volume, 0.f, 1.f));
+                v.muted = false;
             }
-        }
-        else
-        {
-            float zero = 0;
-            ui.slider(ui.id("video-seek-disabled"), seekR, zero, 0.f, 1.f, 1.f);
-        }
-        float x = bar.x + 12;
-        const float y = bar.y + 24;
-        auto btn = [&](const char *icon, const char *tip, const char *idName)
-        {
-            const bool pressed = ui.iconButton(ui.id(idName), {x, y, 32, 32}, icon, tip, white, Color::rgb(0xffffff, 0x30));
-            x += 40;
-            return pressed;
         };
-        if (btn(v.playing ? "pause" : "play", v.playing ? "Pause (Space)" : "Play (Space)", "video-play"))
+        auto toggleMute = [&]
         {
-            toggle();
-        }
-        if (btn("chevron-left", "Seek back 5 s (←)", "video-back"))
-        {
-            seekBy(-5.0);
-        }
-        if (btn("chevron-right", "Seek forward 5 s (→)", "video-forward"))
-        {
-            seekBy(5.0);
-        }
-        const std::string timeText = formatVideoTime(position) + " / " + formatVideoTime(duration);
-        g.textIn(FontWeight::Regular, 12, {x + 4, y, 100, 32}, timeText, dimWhite, 0, true);
-        x += 108;
-        const float volumeW = std::min(100.f, bar.right() - 150 - x);
-        if (volumeW > 40)
-        {
-            float volume = active ? player->volume() : 0.f;
-            if (ui.slider(ui.id("video-volume"), {x, y + 10, volumeW, 14}, volume, 0.f, 1.f, 0.01f) && active)
+            if (!active)
             {
-                player->setVolume(volume);
+                return;
             }
-        }
-
-        // top bar
-        const Rect top{stage.x, 0, stage.w, 48};
-        g.gradientV(top, Color::rgb(0x000000, 0xc0), Color::rgb(0x000000, 0));
-        float right = top.right() - 10;
-        auto topBtn = [&](const char *icon, const char *tip, const char *idName)
-        {
-            right -= 40;
-            return ui.iconButton(ui.id(idName), {right, 8, 38, 38}, icon, tip, white, Color::rgb(0xffffff, 0x30));
+            if (v.muted || player->volume() <= 0.001f)
+            {
+                player->setVolume(v.volumeBeforeMute > 0.01f ? v.volumeBeforeMute : 1.f);
+                v.muted = false;
+            }
+            else
+            {
+                v.volumeBeforeMute = player->volume();
+                player->setVolume(0);
+                v.muted = true;
+            }
         };
-        if (topBtn("close", "Close (Esc)", "video-close"))
-        {
-            close();
-            return;
-        }
-        if (topBtn(fullscreen ? "minimize" : "maximize", fullscreen ? "Exit full screen (F)" : "Full screen (F)", "video-fs"))
+        auto toggleFullscreen = [&]
         {
             setFullscreen(app, app.m_window, !fullscreen);
             v.enteredFullscreen = !fullscreen;
-        }
-        if (topBtn("info", "Info (I)", "video-info"))
+        };
+
+        // the controls float over the picture: always shown while paused or loading, hidden after a moment of playback
+        const Rect controlsR{stage.x, stage.bottom() - 96, stage.w, 96};
+        const bool overControls = controlsR.contains(ui.in.mx, ui.in.my) || ui.in.my < 56;
+        if (!v.playing || !active || overControls || ui.menuOpen())
         {
-            v.info = !v.info;
+            v.uiVisible = true;
+            v.lastMove = now;
+            ui.setCursor(SDL_SYSTEM_CURSOR_DEFAULT);
         }
-        g.textIn(FontWeight::Regular, 14, {top.x + 18, 12, right - top.x - 30, 24}, it.row.originalFilename, Color::rgb(0xeef0f5), 0, true);
+        const float ua = ui.anim(ui.id("video-ui"), v.uiVisible ? 1.f : 0.f, 12.f);
+
+        // picture: fit the whole stage keeping the aspect ratio (scaled up as well), or fill it and crop
+        const int iw = std::max(1, app.m_videoW > 0 ? app.m_videoW : it.row.width);
+        const int ih = std::max(1, app.m_videoH > 0 ? app.m_videoH : it.row.height);
+        const float fit = std::min(stage.w / float(iw), stage.h / float(ih));
+        const float fill = std::max(stage.w / float(iw), stage.h / float(ih));
+        const float scale = ui.anim(ui.id("video-scale"), v.videoFill ? fill : fit, 14.f);
+        const float dispW = iw * scale, dispH = ih * scale;
+        const Rect picture{stage.cx() - dispW / 2, stage.cy() - dispH / 2, dispW, dispH};
+        g.pushClip(stage);
+        if (app.m_videoTex)
+        {
+            g.imageExact(app.m_videoTex, picture);
+        }
+        else
+        {
+            TexEntry *thumb = app.texture(it.row.id, 512);
+            if (thumb && thumb->tex)
+            {
+                g.imageExact(thumb->tex, picture, 0.65f);
+            }
+        }
+        g.popClip();
+
+        // click toggles playback, double click toggles full screen (the first click of it is undone)
+        const Rect hitR{stage.x, stage.y + 56, stage.w, std::max(0.f, stage.h - 56 - 96)};
+        const Ui::Hit sh = ui.interact(ui.id("video-stage"), hitR);
+        if (sh.doubleClicked)
+        {
+            toggleFullscreen();
+            toggle();
+            v.suppressClick = true;
+        }
+        else if (sh.clicked)
+        {
+            if (v.suppressClick)
+            {
+                v.suppressClick = false;
+            }
+            else
+            {
+                toggle();
+            }
+        }
+
+        const VideoRestore *restore = app.videoRestore(it.row.id);
+        const bool restoring = restore && restore->state == VideoRestore::State::Running;
+        if (!active && app.m_videoTex == nullptr && app.m_videoError.empty())
+        {
+            Views::spinner(ui, stage.cx(), stage.cy() - 20, 14, dimWhite);
+        }
+        if (restoring)
+        {
+            const int64_t received = restore->received.load();
+            const int64_t total = restore->total.load();
+            const int part = restore->part.load();
+            const int parts = restore->parts.load();
+            const float p = restore->progress();
+            std::string status = "Downloading video parts…";
+            if (parts > 0)
+            {
+                status += " " + std::to_string(std::clamp(part, 1, parts)) + "/" + std::to_string(parts);
+            }
+            if (total > 0)
+            {
+                status += " · " + std::to_string(int(std::lround(p * 100))) + "%";
+                status += " · " + formatSize(received) + " / " + formatSize(total);
+            }
+            g.textIn(FontWeight::Regular, 14, {stage.x + 20, stage.cy() + 32, stage.w - 40, 24}, status, dimWhite, 1);
+            const Rect bar{stage.x + std::max(60.f, stage.w * 0.2f), stage.cy() + 62, std::max(1.f, stage.w * 0.6f - 0.f), 6};
+            g.fillRect(bar, Color::rgb(0xffffff, 0x30), 3);
+            g.fillRect({bar.x, bar.y, bar.w * p, bar.h}, t.accent, 3);
+        }
+        else if (!app.m_videoError.empty())
+        {
+            g.icon("alert", {stage.cx() - 16, stage.cy() - 54, 32, 32}, dimWhite);
+            g.textIn(FontWeight::Regular, 14, {stage.x + 20, stage.cy() - 12, stage.w - 40, 24}, app.m_videoError, dimWhite, 1);
+            if (ui.button(ui.id("video-retry"), {stage.cx() - 50, stage.cy() + 22, 100, 32}, "Retry", "", ButtonStyle::Ghost))
+            {
+                app.resetVideo(true);
+                v.playing = false;
+            }
+        }
+        else if (active && !player->playing())
+        {
+            // big play button in the middle while paused
+            const float bs = 76;
+            const Rect br{stage.cx() - bs / 2, stage.cy() - bs / 2, bs, bs};
+            g.fillRect(br, Color::rgb(0x000000, 0x8c), bs / 2);
+            g.icon("play", br.inset(22), white);
+        }
+        if (active && player->playing() && now - v.flashAt < 0.5) // short feedback after a click
+        {
+            const float fa = float(1.0 - (now - v.flashAt) / 0.5);
+            const float bs = 64 + 16 * (1 - fa);
+            const Rect br{stage.cx() - bs / 2, stage.cy() - bs / 2, bs, bs};
+            g.fillRect(br, Color::rgb(0x000000, uint8_t(0x8c * fa)), bs / 2);
+            g.icon(v.flashPlay ? "play" : "pause", br.inset(bs * 0.3f), white.alpha(fa));
+        }
+
+        if (ua > 0.01f)
+        {
+            // bottom controls
+            g.gradientV({stage.x, stage.bottom() - 150, stage.w, 150}, Color::rgb(0x000000, 0), Color::rgb(0x000000, uint8_t(0xc8 * ua)));
+            const Rect seekR{stage.x + 16, stage.bottom() - 82, stage.w - 32, 22};
+            const Ui::Id seekId = ui.id("video-seek");
+            const Ui::Hit seekHit = ui.interact(seekId, seekR);
+            const bool seekHot = seekHit.hovered || seekHit.held;
+            const float th = ui.anim(seekId ^ 1, seekHot ? 6.f : 4.f, 20.f);
+            const Rect track{seekR.x, seekR.cy() - th / 2, seekR.w, th};
+            float f = duration > 0 ? float(position / duration) : 0.f;
+            if (active && duration > 0 && seekHit.held && ui.in.down[0])
+            {
+                f = std::clamp((ui.in.mx - track.x) / track.w, 0.f, 1.f);
+                seekTo(f * duration);
+            }
+            g.fillRect(track, Color::rgb(0xffffff, uint8_t(0x40 * ua)), th / 2);
+            if (seekHit.hovered && duration > 0)
+            {
+                const float hf = std::clamp((ui.in.mx - track.x) / track.w, 0.f, 1.f);
+                g.fillRect({track.x, track.y, track.w * hf, th}, Color::rgb(0xffffff, uint8_t(0x30 * ua)), th / 2);
+                const std::string at = formatVideoTime(hf * duration);
+                const float tw = g.textWidth(FontWeight::SemiBold, 12, at) + 14;
+                const Rect tip{std::clamp(ui.in.mx - tw / 2, seekR.x, seekR.right() - tw), seekR.y - 28, tw, 22};
+                g.fillRect(tip, Color::rgb(0x11141a, uint8_t(0xe0 * ua)), 4);
+                g.textIn(FontWeight::SemiBold, 12, tip, at, white.alpha(ua), 1);
+                ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
+            }
+            g.fillRect({track.x, track.y, track.w * f, th}, t.accent.alpha(ua), th / 2);
+            if (seekHot)
+            {
+                g.fillRect({track.x + track.w * f - 7, track.cy() - 7, 14, 14}, t.accent.alpha(ua), 7);
+            }
+
+            float x = stage.x + 12;
+            const float y = stage.bottom() - 52;
+            auto btn = [&](const char *icon, const char *tip, const char *idName, float size = 36)
+            {
+                const bool pressed = ui.iconButton(ui.id(idName), {x, y, size, size}, icon, tip, white.alpha(ua), Color::rgb(0xffffff, 0x26));
+                x += size + 4;
+                return pressed;
+            };
+            if (btn(v.playing ? "pause" : "play", v.playing ? "Pause (Space)" : "Play (Space)", "video-play"))
+            {
+                toggle();
+            }
+            if (btn("chevron-left", "Back 10 s (J)", "video-back"))
+            {
+                seekTo(position - 10);
+            }
+            if (btn("chevron-right", "Forward 10 s (L)", "video-forward"))
+            {
+                seekTo(position + 10);
+            }
+            const float volume = active ? player->volume() : 0.f;
+            if (btn(volume <= 0.001f ? "volume-x" : "volume", volume <= 0.001f ? "Unmute (M)" : "Mute (M)", "video-mute"))
+            {
+                toggleMute();
+            }
+            if (stage.w > 560)
+            {
+                float vol = volume;
+                if (ui.slider(ui.id("video-volume"), {x - 2, y + 9, 96, 18}, vol, 0.f, 1.f, 0.01f))
+                {
+                    setVolume(vol);
+                }
+                x += 100;
+            }
+            const std::string timeText = formatVideoTime(position) + " / " + formatVideoTime(duration);
+            g.textIn(FontWeight::Regular, 13, {x + 8, y, 140, 36}, timeText, dimWhite.alpha(ua));
+
+            float rx = stage.right() - 12;
+            auto rbtn = [&](const char *icon, const char *tip, const char *idName)
+            {
+                rx -= 40;
+                return ui.iconButton(ui.id(idName), {rx, y, 36, 36}, icon, tip, white.alpha(ua), Color::rgb(0xffffff, 0x26));
+            };
+            if (rbtn(fullscreen ? "minimize" : "maximize", fullscreen ? "Exit full screen (F)" : "Full screen (F)", "video-fs"))
+            {
+                toggleFullscreen();
+            }
+            if (rbtn(v.videoFill ? "zoom-out" : "zoom-in", v.videoFill ? "Fit to screen (Z)" : "Fill the screen, crop the edges (Z)", "video-fill"))
+            {
+                v.videoFill = !v.videoFill;
+            }
+            if (rbtn("info", "Info (I)", "video-info"))
+            {
+                v.info = !v.info;
+            }
+
+            // top bar
+            const Rect top{stage.x, 0, stage.w, 56};
+            g.gradientV(top, Color::rgb(0x000000, uint8_t(0xb0 * ua)), Color::rgb(0x000000, 0));
+            if (ui.iconButton(ui.id("video-close"), {top.right() - 48, 9, 38, 38}, "close", "Close (Esc)", white.alpha(ua), Color::rgb(0xffffff, 0x26)))
+            {
+                close();
+                return;
+            }
+            g.textIn(FontWeight::Regular, 14, {top.x + 18, 14, top.w - 90, 26}, it.row.originalFilename, Color::rgb(0xeef0f5).alpha(ua), 0, true);
+        }
 
         if (inputOk && !ui.menuOpen())
         {
@@ -308,38 +423,20 @@ namespace cg
             {
                 switch (k)
                 {
-                    case SDLK_LEFT: seekBy(-5.0); break;
-                    case SDLK_RIGHT: seekBy(5.0); break;
-                    case SDLK_HOME:
-                        if (active)
-                        {
-                            player->seek(0);
-                        }
-                        break;
-                    case SDLK_END:
-                        if (active)
-                        {
-                            player->seek(duration);
-                        }
-                        break;
-                    case SDLK_SPACE: toggle(); break;
-                    case SDLK_UP:
-                        if (active)
-                        {
-                            player->setVolume(player->volume() + 0.05f);
-                        }
-                        break;
-                    case SDLK_DOWN:
-                        if (active)
-                        {
-                            player->setVolume(player->volume() - 0.05f);
-                        }
-                        break;
+                    case SDLK_LEFT: seekTo(position - 5); break;
+                    case SDLK_RIGHT: seekTo(position + 5); break;
+                    case SDLK_J: seekTo(position - 10); break;
+                    case SDLK_L: seekTo(position + 10); break;
+                    case SDLK_HOME: seekTo(0); break;
+                    case SDLK_END: seekTo(duration); break;
+                    case SDLK_SPACE:
+                    case SDLK_K: toggle(); break;
+                    case SDLK_UP: setVolume((active ? player->volume() : 0.f) + 0.05f); break;
+                    case SDLK_DOWN: setVolume((active ? player->volume() : 0.f) - 0.05f); break;
+                    case SDLK_M: toggleMute(); break;
+                    case SDLK_Z: v.videoFill = !v.videoFill; break;
                     case SDLK_F:
-                    case SDLK_F11:
-                        setFullscreen(app, app.m_window, !fullscreen);
-                        v.enteredFullscreen = !fullscreen;
-                        break;
+                    case SDLK_F11: toggleFullscreen(); break;
                     case SDLK_I: v.info = !v.info; break;
                     case SDLK_ESCAPE:
                     case SDLK_AC_BACK:
@@ -354,7 +451,12 @@ namespace cg
                             return;
                         }
                         break;
-                    default: break;
+                    default:
+                        if (k >= SDLK_0 && k <= SDLK_9 && duration > 0)
+                        {
+                            seekTo(duration * double(k - SDLK_0) / 10.0); // 0–9: jump to 0–90 %
+                        }
+                        break;
                 }
             }
         }
@@ -408,7 +510,7 @@ namespace cg
                     break;
                 }
             }
-            g.textBlock(FontWeight::Regular, 11, {px, p.bottom() - 44, pw, 36}, "Space play/pause · ←/→ seek · ↑/↓ volume · F full screen · I info", Color::rgb(0x6b7385));
+            g.textBlock(FontWeight::Regular, 11, {px, p.bottom() - 44, pw, 36}, "Space/K play · ←/→ 5 s · J/L 10 s · 0–9 jump · ↑/↓ volume · M mute · Z fill · F full screen · I info", Color::rgb(0x6b7385));
         }
         ui.redraw();
     }
