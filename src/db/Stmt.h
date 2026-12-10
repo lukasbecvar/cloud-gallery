@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Log.h"
 #include <sqlite3.h>
 #include <cstdint>
 #include <string>
@@ -15,6 +16,7 @@ namespace cg
             {
                 if (sqlite3_prepare_v2(db, sql.c_str(), int(sql.size()), &m_s, nullptr) != SQLITE_OK)
                 {
+                    log::warn("db", std::string("cannot prepare statement: ") + sqlite3_errmsg(db));
                     m_s = nullptr;
                 }
             }
@@ -77,5 +79,40 @@ namespace cg
             void bindOne(int i, int v) { sqlite3_bind_int64(m_s, i, v); }
             sqlite3 *m_db;
             sqlite3_stmt *m_s = nullptr;
+    };
+
+    // BEGIN … COMMIT; rolled back when it is not committed (early return, exception) or the commit fails
+    class Transaction
+    {
+        public:
+            explicit Transaction(sqlite3 *db): m_db(db) { m_open = sqlite3_exec(db, "BEGIN", nullptr, nullptr, nullptr) == SQLITE_OK; }
+            ~Transaction()
+            {
+                if (m_open)
+                {
+                    sqlite3_exec(m_db, "ROLLBACK", nullptr, nullptr, nullptr);
+                }
+            }
+            Transaction(const Transaction &) = delete;
+            Transaction &operator=(const Transaction &) = delete;
+            bool open() const { return m_open; }
+            bool commit()
+            {
+                if (!m_open)
+                {
+                    return false;
+                }
+                if (sqlite3_exec(m_db, "COMMIT", nullptr, nullptr, nullptr) == SQLITE_OK)
+                {
+                    m_open = false;
+                    return true;
+                }
+                log::warn("db", std::string("commit failed: ") + sqlite3_errmsg(m_db));
+                return false; // the destructor rolls back
+            }
+
+        private:
+            sqlite3 *m_db;
+            bool m_open = false;
     };
 }

@@ -166,21 +166,21 @@ namespace cg
         }
         auto step = [&](int to, std::vector<const char *> stmts)
         {
-            exec("BEGIN");
+            Transaction tx(m_db);
+            bool ok = tx.open();
             for (const char *sql : stmts)
             {
-                if (!exec(sql))
-                {
-                    exec("ROLLBACK");
-                    if (error)
-                    {
-                        *error = std::string("migration to v") + std::to_string(to) + " failed: " + sqlite3_errmsg(m_db);
-                    }
-                    return false;
-                }
+                ok = ok && exec(sql);
             }
-            exec(("UPDATE schema_version SET v = " + std::to_string(to)).c_str());
-            exec("COMMIT");
+            ok = ok && exec(("UPDATE schema_version SET v = " + std::to_string(to)).c_str()) && tx.commit();
+            if (!ok)
+            {
+                if (error)
+                {
+                    *error = std::string("migration to v") + std::to_string(to) + " failed: " + sqlite3_errmsg(m_db);
+                }
+                return false;
+            }
             log::info("db", "schema migrated to v" + std::to_string(to));
             return true;
         };
@@ -272,13 +272,13 @@ namespace cg
         r.id = newUuid();
         r.name = name;
         r.createdAt = r.updatedAt = nowMs();
-        exec("BEGIN");
+        Transaction tx(m_db);
         Stmt(m_db, "INSERT INTO galleries(id, name, created_at, updated_at, position) " "VALUES(?,?,?,?,(SELECT COALESCE(MAX(position), -1) + 1 FROM galleries))").bind(r.id, name, r.createdAt, r.updatedAt).run();
         for (const auto &h : hostIds)
         {
             Stmt(m_db, "INSERT INTO gallery_hosts(gallery_id, host_id) VALUES(?,?)").bind(r.id, h).run();
         }
-        exec("COMMIT");
+        tx.commit();
         return r;
     }
 
@@ -299,12 +299,12 @@ namespace cg
 
     void Database::setGalleryOrder(const std::vector<std::string> &ids)
     {
-        exec("BEGIN");
+        Transaction tx(m_db);
         for (size_t i = 0; i < ids.size(); ++i)
         {
             Stmt(m_db, "UPDATE galleries SET position = ? WHERE id = ?").bind(int64_t(i), ids[i]).run();
         }
-        exec("COMMIT");
+        tx.commit();
     }
 
     void Database::touchGallery(const std::string &galleryId)
@@ -400,7 +400,7 @@ namespace cg
         {
             return;
         }
-        exec("BEGIN");
+        Transaction tx(m_db);
         std::map<std::string, int> nextPosition; // per gallery
         Stmt insImage(m_db, std::string("INSERT INTO images(") + kImageCols + ") VALUES(?,?,?,?,?,?,?,?,?,?,?)");
         Stmt insHost(m_db, "INSERT INTO image_hosts(image_id, host_id, status) VALUES(?,?,'pending')");
@@ -432,12 +432,12 @@ namespace cg
             const auto first = std::find_if(rows.begin(), rows.end(), [&](const ImageRow &r) { return r.galleryId == galleryId; });
             Stmt(m_db, "UPDATE galleries SET cover_image_id = COALESCE(cover_image_id, ?), updated_at = ? WHERE id = ?").bind(first->id, nowMs(), galleryId).run();
         }
-        exec("COMMIT");
+        tx.commit();
     }
 
     void Database::insertVideo(ImageRow &r, std::vector<MediaPart> parts)
     {
-        exec("BEGIN");
+        Transaction tx(m_db);
         if (r.id.empty())
         {
             r.id = newUuid();
@@ -468,7 +468,7 @@ namespace cg
             insHost.bind(part.id, kVideoHostId).run();
         }
         Stmt(m_db, "UPDATE galleries SET cover_image_id = COALESCE(cover_image_id, ?), updated_at = ? WHERE id = ?").bind(r.id, nowMs(), r.galleryId).run();
-        exec("COMMIT");
+        tx.commit();
     }
 
     void Database::removeImage(const std::string &id)
@@ -478,21 +478,21 @@ namespace cg
         {
             return;
         }
-        exec("BEGIN");
+        Transaction tx(m_db);
         Stmt(m_db, "DELETE FROM images WHERE id = ?").bind(id).run();
         Stmt(m_db, "UPDATE galleries SET cover_image_id = (SELECT id FROM images WHERE gallery_id = ? ORDER BY position LIMIT 1) " "WHERE id = ? AND (cover_image_id IS NULL OR cover_image_id = ?)").bind(img->galleryId, img->galleryId, id).run();
-        exec("COMMIT");
+        tx.commit();
         touchGallery(img->galleryId);
     }
 
     void Database::setImageOrder(const std::string &galleryId, const std::vector<std::string> &ids)
     {
-        exec("BEGIN");
+        Transaction tx(m_db);
         for (size_t i = 0; i < ids.size(); ++i)
         {
             Stmt(m_db, "UPDATE images SET position = ? WHERE id = ? AND gallery_id = ?").bind(int64_t(i), ids[i], galleryId).run();
         }
-        exec("COMMIT");
+        tx.commit();
         touchGallery(galleryId);
     }
 
@@ -581,14 +581,14 @@ namespace cg
         {
             return;
         }
-        exec("BEGIN");
+        Transaction tx(m_db);
         Stmt ins(m_db, std::string("INSERT INTO media_parts(") + kPartCols + ") VALUES(?,?,?,?,?,?)");
         for (const MediaPart &p : parts)
         {
             ins.reset();
             ins.bind(p.id.empty() ? newUuid() : p.id, p.imageId, p.partIndex, p.offsetBytes, p.sizeBytes, p.sha256).run();
         }
-        exec("COMMIT");
+        tx.commit();
     }
 
     std::vector<PartHostRow> Database::partHosts(const std::string &partId) const

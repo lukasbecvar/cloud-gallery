@@ -670,6 +670,33 @@ TEST_CASE("library transfer never carries Catbox photo links")
     CHECK(partLinks.front().url == "https://files.catbox.moe/p0.part");
 }
 
+TEST_CASE("a failed import leaves the library unchanged and the database writable")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("rollback.sqlite"), nullptr));
+    const Json broken = {
+        {"format", "cloud-gallery-export"},
+        {"version", 2},
+        {"galleries", Json::array({{
+            {"id", "g1"}, {"name", "Broken"},
+            {"images", Json::array({{{"id", "v"}, {"original_filename", "v.mp4"}, {"sha256", "s"}, {"mime", "video/mp4"},
+                {"parts", Json::array({{{"id", "a"}, {"part_index", 0}, {"size_bytes", 1}, {"sha256", "x"}}, {{"id", "b"}, {"part_index", 0}, {"size_bytes", 1}, {"sha256", "y"}}})}}})},
+        }})},
+    };
+    ImportStats st;
+    std::string err;
+    CHECK_FALSE(db.importData(broken, &st, &err)); // the second part repeats part_index 0
+    CHECK_FALSE(err.empty());
+    CHECK(db.galleries().empty());
+    CHECK_FALSE(db.image("v"));
+    const auto g = db.createGallery("After", {"pixhost", "imgbox"}); // no transaction was left open
+    Database reopened;
+    REQUIRE(reopened.open(dir.file("rollback.sqlite"), nullptr));
+    REQUIRE(reopened.galleries().size() == 1);
+    CHECK(reopened.galleries().front().id == g.id);
+}
+
 TEST_CASE("jpeg metadata stripping is lossless")
 {
     const Bytes clean = encodeJpeg(gradient(32, 24), 90);

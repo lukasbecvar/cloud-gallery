@@ -159,7 +159,7 @@ namespace cg
             return false;
         }
         ImportStats st;
-        exec("BEGIN");
+        Transaction tx(m_db);
         const Json gal = data.contains("galleries") && data["galleries"].is_array() ? data["galleries"] : Json::array();
         for (const Json &g : gal)
         {
@@ -230,7 +230,6 @@ namespace cg
                     s.bind(iid, gid, galleryIsNew ? Stmt::Value(jint(im, "position")) : Stmt::Value(gid), jstr(im, "original_filename"), jstr(im, "sha256"), jstr(im, "mime"), jint(im, "width"), jint(im, "height"), jint(im, "size_bytes"), jint(im, "created_at"));
                     if (!s.run())
                     {
-                        exec("ROLLBACK");
                         if (error)
                         {
                             *error = sqlite3_errmsg(m_db);
@@ -257,8 +256,7 @@ namespace cg
                                 Stmt ins(m_db, "INSERT INTO media_parts(id, image_id, part_index, offset_bytes, size_bytes, sha256) VALUES(?,?,?,?,?,?)");
                                 if (!ins.bind(partId, iid, jint(p, "part_index"), jint(p, "offset_bytes"), jint(p, "size_bytes"), jstr(p, "sha256")).run())
                                 {
-                                    exec("ROLLBACK");
-                                    if (error)
+                                                if (error)
                                     {
                                         *error = sqlite3_errmsg(m_db);
                                     }
@@ -348,7 +346,14 @@ namespace cg
                 }
             }
         }
-        exec("COMMIT");
+        if (!tx.commit())
+        {
+            if (error)
+            {
+                *error = sqlite3_errmsg(m_db);
+            }
+            return false;
+        }
         if (stats)
         {
             *stats = st;
