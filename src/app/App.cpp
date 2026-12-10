@@ -257,10 +257,6 @@ namespace cg
                 ++uploading;
             }
         }
-        if (ok + skipped == int(hosts.size()) && ok >= 1)
-        {
-            return "ok"; // skipped = too large for a host, not needed
-        }
         failed += skipped;
         if (uploading)
         {
@@ -268,9 +264,10 @@ namespace cg
         }
         if (ok + failed == int(hosts.size()))
         {
-            return ok >= 1 ? "partial" : "failed";
+            // 2 copies are the goal: a failed or skipped third host is not a problem; one copy left is
+            return ok >= UploadQueue::kMinCopies ? "ok" : ok == 1 ? "partial" : "failed";
         }
-        return "pending";
+        return ok >= UploadQueue::kMinCopies ? "ok" : "pending";
     }
 
     std::string ImageItem::errors() const

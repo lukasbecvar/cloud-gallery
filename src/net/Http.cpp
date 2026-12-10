@@ -154,7 +154,8 @@ namespace cg
 
     std::string HttpSession::userAgent()
     {
-        return "CloudGallery/1.0 (desktop gallery client)";
+        // a current desktop Chrome: the web upload flows (Imgbox, ImageBam) are made for browsers
+        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
     }
 
     std::string HttpSession::escape(const std::string &s)
