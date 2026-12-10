@@ -199,7 +199,11 @@ test | appimage | deb | rpm) run linux "$target" ;;
 windows | android) run "$target" "$target" ;;
 release)
     rm -rf dist
-    run linux test native appimage deb rpm && run windows windows && run android android && run linux checksums
+    # one step per line: under "set -e" a failing step ends the script with its status (an && chain would not)
+    run linux test native appimage deb rpm
+    run windows windows
+    run android android
+    run linux checksums
     ls -lh dist/
     ;;
 -h | --help | help) sed -n '2,21p' "$0" ;;
