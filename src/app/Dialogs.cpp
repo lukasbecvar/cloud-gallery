@@ -313,7 +313,7 @@ namespace cg
             {
                 auto &s = app.m_settings;
                 const bool mobile = ui.W < 600;
-                const Rect c = frame(ui, "Settings", mobile ? ui.W - 16 : 640, mobile ? ui.H - 16 : 900, d.openedAt, uint64_t(d.kind), closeReq);
+                const Rect c = frame(ui, "Settings", mobile ? ui.W - 16 : std::min(860.f, ui.W - 48), mobile ? ui.H - 16 : 900, d.openedAt, uint64_t(d.kind), closeReq);
                 const Ui::Id sid = ui.id("settings-scroll");
                 const float contentH = mobile ? 1500 : 1000;
                 const float off = ui.beginScroll(sid, {c.x - 8, c.y, c.w + 16, c.h}, contentH);
@@ -503,38 +503,50 @@ namespace cg
                 }
                 // walking a large cache takes a while: measure it on a worker, never in the frame
                 static auto usageValue = std::make_shared<std::atomic<int64_t>>(-1);
+                static auto videoValue = std::make_shared<std::atomic<int64_t>>(0);
                 static auto usageBusy = std::make_shared<std::atomic<bool>>(false);
                 static double usageAt = -10;
                 if (SDL_GetTicks() / 1000.0 - usageAt > 3 && !usageBusy->exchange(true))
                 {
                     usageAt = SDL_GetTicks() / 1000.0;
                     ImageLoader *loader = app.m_loader.get();
-                    app.m_preparePool->submit([loader, value = usageValue, busy = usageBusy]
+                    app.m_preparePool->submit([loader, videos = app.cacheSets().videos, value = usageValue, videoBytes = videoValue, busy = usageBusy]
                     {
+                        *videoBytes = loader->usageOf(videos);
                         *value = loader->usage();
                         *busy = false;
                     });
                 }
-                const int64_t usage = usageValue->load();
+                const int64_t usage = std::max<int64_t>(0, usageValue->load());
+                const int64_t videoUsage = std::min(usage, videoValue->load());
+                const std::string usageText = "Used: " + formatSize(usage) + "  ·  photos " + formatSize(usage - videoUsage) + "  ·  videos " + formatSize(videoUsage);
+                auto clearMenu = [&](float mx, float my)
+                {
+                    std::vector<MenuItem> items;
+                    items.push_back({"Clear everything", "trash", [&app] { app.clearCache(App::CacheKind::All); usageAt = -10; }});
+                    items.push_back({"Clear photos only", "image", [&app] { app.clearCache(App::CacheKind::Photos); usageAt = -10; }});
+                    items.push_back({"Clear videos only", "play", [&app] { app.clearCache(App::CacheKind::Videos); usageAt = -10; }});
+                    items.push_back(MenuItem::sep());
+                    MenuItem note{"Originals that no host stores unchanged are kept"};
+                    note.enabled = false;
+                    items.push_back(note);
+                    ui.openMenu(mx, my, std::move(items), 300);
+                };
                 if (mobile)
                 {
-                    g.text(FontWeight::Regular, 13, x, y + 4, "Used: " + formatSize(std::max<int64_t>(0, usage)), t.textDim);
-                    if (ui.button(ui.id("set-clear"), {x, y + 26, w, 40}, "Clear cache", "", ButtonStyle::Ghost))
+                    g.textIn(FontWeight::Regular, 13, {x, y, w, 22}, usageText, t.textDim, 0, true);
+                    if (ui.button(ui.id("set-clear"), {x, y + 26, w, 40}, "Clear cache…", "trash", ButtonStyle::Ghost))
                     {
-                        app.m_loader->clearCache();
-                        usageAt = 0;
-                        app.toast("Cache cleared");
+                        clearMenu(x, y + 70);
                     }
                     y += 76;
                 }
                 else
                 {
-                    g.text(FontWeight::Regular, 13, x, y + 10, "Used: " + formatSize(std::max<int64_t>(0, usage)), t.textDim);
-                    if (ui.button(ui.id("set-clear"), {x + w - 140, y, 140, 38}, "Clear cache", "", ButtonStyle::Ghost))
+                    g.textIn(FontWeight::Regular, 13, {x, y, w - 170, 38}, usageText, t.textDim, 0, true);
+                    if (ui.button(ui.id("set-clear"), {x + w - 160, y, 160, 38}, "Clear cache…", "trash", ButtonStyle::Ghost))
                     {
-                        app.m_loader->clearCache();
-                        usageAt = 0;
-                        app.toast("Cache cleared");
+                        clearMenu(x + w - 300, y + 42);
                     }
                     y += 50;
                 }

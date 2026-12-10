@@ -1423,6 +1423,118 @@ namespace cg
         }
     }
 
+    App::CacheSets App::cacheSets() const
+    {
+        CacheSets sets;
+        std::map<std::string, std::vector<ImageHostRow>> hosts;
+        for (ImageHostRow &h : m_db.allImageHosts())
+        {
+            hosts[h.imageId].push_back(std::move(h));
+        }
+        for (const ImageRow &img : m_db.allImages())
+        {
+            const bool staged = !img.stagedPath.empty() && fileExists(img.stagedPath);
+            if (isVideoMime(img.mime))
+            {
+                sets.videos.insert(img.sha256);
+                const auto parts = m_db.mediaParts(img.id);
+                const auto links = m_db.partHostsForImage(img.id);
+                const bool onCatbox = !parts.empty() && std::all_of(parts.begin(), parts.end(), [&](const MediaPart &p) { return std::any_of(links.begin(), links.end(), [&](const PartHostRow &h) { return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); }); });
+                if (!onCatbox && !staged)
+                {
+                    sets.keep.insert(img.sha256); // the only complete copy
+                }
+                continue;
+            }
+            sets.photos.insert(img.sha256);
+            bool exactOnHost = false;
+            for (const ImageHostRow &h : hosts[img.id])
+            {
+                if (h.status != HostStatus::Ok || h.imageUrl.empty())
+                {
+                    continue;
+                }
+                if (h.variantSha.empty())
+                {
+                    exactOnHost = true;
+                }
+                else
+                {
+                    sets.photos.insert(h.variantSha);
+                }
+            }
+            if (!exactOnHost && !staged)
+            {
+                sets.keep.insert(img.sha256); // no host has these exact bytes: deleting would lose the original
+            }
+        }
+        return sets;
+    }
+
+    void App::clearCache(CacheKind kind)
+    {
+        CacheSets sets = cacheSets();
+        std::set<std::string> only;
+        if (kind == CacheKind::Photos)
+        {
+            only = sets.photos;
+        }
+        else if (kind == CacheKind::Videos)
+        {
+            only = sets.videos;
+        }
+        if (kind != CacheKind::All && only.empty())
+        {
+            toast(kind == CacheKind::Photos ? "There are no photos in the cache" : "There are no videos in the cache");
+            return;
+        }
+        int kept = 0;
+        for (const std::string &sha : sets.keep)
+        {
+            kept += (only.empty() || only.count(sha)) && fileExists(m_loader->fullPath(sha));
+        }
+        // the shown thumbnails of the cleared items must go too, or they look as if the files were still there
+        std::set<std::string> ids;
+        for (const ImageRow &img : m_db.allImages())
+        {
+            const bool video = isVideoMime(img.mime);
+            if (kind == CacheKind::All || (kind == CacheKind::Videos) == video)
+            {
+                ids.insert(img.id);
+            }
+        }
+        for (auto it = m_textures.begin(); it != m_textures.end();)
+        {
+            const std::string id = it->first.substr(0, it->first.rfind(':'));
+            if (ids.count(id) && !it->second.loading)
+            {
+                if (it->second.tex)
+                {
+                    SDL_DestroyTexture(it->second.tex);
+                }
+                it = m_textures.erase(it);
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        const char *what = kind == CacheKind::All ? "Cache" : kind == CacheKind::Photos ? "Photo cache" : "Video cache";
+        ImageLoader *loader = m_loader.get();
+        auto alive = m_alive;
+        m_preparePool->submit([this, loader, alive, only, keep = std::move(sets.keep), kept, what]
+        {
+            const int removed = loader->clearCache(only, keep);
+            MainQueue::post([this, alive, removed, kept, what]
+            {
+                if (*alive)
+                {
+                    toast(std::string(what) + " cleared: " + std::to_string(removed) + (removed == 1 ? " file" : " files") + (kept > 0 ? "\nKept " + std::to_string(kept) + " originals that no host stores unchanged" : std::string()));
+                }
+            });
+        });
+    }
+
     void App::evictTextures()
     {
         // keep what was used in the last few seconds; cap thumbnails and full images separately

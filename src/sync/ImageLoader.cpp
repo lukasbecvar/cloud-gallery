@@ -507,15 +507,37 @@ namespace cg
         }
     }
 
-    void ImageLoader::clearCache()
+    int64_t ImageLoader::usageOf(const std::set<std::string> &sha256s) const
     {
+        int64_t total = 0;
+        for (const std::string &sha : sha256s)
+        {
+            total += std::max<int64_t>(0, fileSize(fullPath(sha)));
+        }
+        return total;
+    }
+
+    int ImageLoader::clearCache(const std::set<std::string> &only, const std::set<std::string> &keep)
+    {
+        // full/<sha> and thumbs/<sha>_<side>.jpg: the checksum is the name up to the first '_' or '.'
+        int removed = 0;
         std::error_code ec;
         for (const char *sub : {"full", "thumbs"})
         {
             for (const auto &e : fs::directory_iterator(joinPath(m_dir, sub), ec))
             {
-                fs::remove(e.path(), ec);
+                const std::string name = e.path().filename().string();
+                const std::string sha = name.substr(0, name.find_first_of("_."));
+                if ((!only.empty() && !only.count(sha)) || keep.count(sha))
+                {
+                    continue;
+                }
+                if (fs::remove(e.path(), ec) && std::string(sub) == "full")
+                {
+                    ++removed;
+                }
             }
         }
+        return removed;
     }
 }

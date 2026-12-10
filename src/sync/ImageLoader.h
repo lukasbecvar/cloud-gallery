@@ -38,7 +38,9 @@ namespace cg
             void removeSource(const std::string &imageId);
             void setLimit(int64_t bytes);
             int64_t usage() const;
-            void clearCache();
+            int64_t usageOf(const std::set<std::string> &sha256s) const; // cached originals/copies with these checksums
+            // removes cached files: with `only` empty every file, otherwise the files of those checksums; files of `keep` stay. Returns the files removed. Thread-safe.
+            int clearCache(const std::set<std::string> &only = {}, const std::set<std::string> &keep = {});
             void adoptFile(const std::string &sha256, const std::string &path);
             void load(const std::string &imageId, int maxSide, bool thumb, Done done);
             void cancelPending() { m_pool.clearPending(); }

@@ -200,6 +200,26 @@ TEST_CASE("a re-encoded host copy is shown but never restored as the original")
     CHECK(error.find("host returned different data") != std::string::npos);
 }
 
+TEST_CASE("cache clearing by kind keeps protected originals")
+{
+    TempDir dir;
+    ImageLoader loader(dir.file("cache"), 64 * 1024 * 1024);
+    for (const char *sha : {"photo", "video", "only-here", "orphan"})
+    {
+        REQUIRE(writeFileAtomic(loader.fullPath(sha), Bytes{1, 2, 3}));
+        REQUIRE(writeFileAtomic(joinPath(dir.file("cache"), std::string("thumbs/") + sha + "_256.jpg"), Bytes{4}));
+    }
+    CHECK(loader.usageOf({"photo", "video"}) == 6);
+    CHECK(loader.clearCache({"video"}, {}) == 1); // videos only
+    CHECK_FALSE(fileExists(loader.fullPath("video")));
+    CHECK_FALSE(fileExists(dir.file("cache/thumbs/video_256.jpg")));
+    CHECK(fileExists(loader.fullPath("photo")));
+    CHECK(loader.clearCache({}, {"only-here"}) == 2); // everything except the protected original
+    CHECK(fileExists(loader.fullPath("only-here")));
+    CHECK_FALSE(fileExists(loader.fullPath("photo")));
+    CHECK_FALSE(fileExists(loader.fullPath("orphan")));
+}
+
 TEST_CASE("clearing failed uploads stops retrying them")
 {
     TempDir dir;

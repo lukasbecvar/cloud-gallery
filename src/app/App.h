@@ -155,6 +155,13 @@ namespace cg
             void expireVideoRestores();
             void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done); // never blocks the UI thread
             void evictTextures();
+            enum class CacheKind { All, Photos, Videos };
+            void clearCache(CacheKind kind); // keeps originals that no host stores byte for byte
+            struct CacheSets
+            {
+                std::set<std::string> photos, videos, keep;
+            };
+            CacheSets cacheSets() const;
             void flushImports();
             SDL_Window *m_window;
             SDL_Renderer *m_renderer;
