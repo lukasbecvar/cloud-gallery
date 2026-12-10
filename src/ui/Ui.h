@@ -131,6 +131,7 @@ namespace cg
             // scroll area: returns the current offset; draw content at y - offset inside the clip
             float beginScroll(Id id, const Rect &view, float contentH, float step = 260.f);
             void endScroll();
+            const std::vector<Rect> &scrollbars() const { return m_scrollbars; } // grab areas of this frame's scrollbars
             void scrollTo(Id id, float offset, bool animate = true);
             void scrollIntoView(Id id, float top, float bottom);
             float scrollOffset(Id id) const;
@@ -176,6 +177,7 @@ namespace cg
             std::map<Id, float> m_anims;
             std::map<Id, Scroll> m_scrolls;
             std::vector<ScrollFrame> m_scrollStack;
+            std::vector<Rect> m_scrollbars;
             Id m_touchScroll = 0; // scroll area being dragged by finger
             Id m_focus = 0, m_focusRequest = 0;
             size_t m_caret = 0, m_anchor = 0;

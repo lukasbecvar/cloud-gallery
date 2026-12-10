@@ -132,8 +132,11 @@ namespace
         const bool maximized = (SDL_GetWindowFlags(win) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) != 0;
         if (!maximized)
         {
-            const float b = 12;
-            const bool l = x < b, r = x >= W - b, t = y < b, bo = y >= H - b;
+            // a wide border is easy to grab, but over a scrollbar at the window edge it would swallow the scrollbar:
+            // there only the outermost pixels resize the window
+            const bool overScrollbar = std::any_of(c.scrollbars.begin(), c.scrollbars.end(), [&](const Rect &sb) { return sb.contains(x, y); });
+            const float b = 12, side = overScrollbar ? 4.f : b;
+            const bool l = x < side, r = x >= W - side, t = y < b, bo = y >= H - b;
             if (t && l)
             {
                 return SDL_HITTEST_RESIZE_TOPLEFT;
@@ -572,6 +575,7 @@ int main(int argc, char **argv)
         ui.begin(in, pw / scale, ph / scale, dt);
         app.frame(ui);
         ui.end();
+        app.chrome().scrollbars = ui.scrollbars();
         const Uint64 frameNs = SDL_GetTicksNS() - frameStart; // the app's own work, without waiting for vsync
         SDL_RenderPresent(renderer);
         static const Uint64 slowFrameNs = Uint64(std::max(1, SDL_getenv("CG_SLOW_FRAME_MS") ? std::atoi(SDL_getenv("CG_SLOW_FRAME_MS")) : 100)) * 1'000'000; // CG_SLOW_FRAME_MS: threshold

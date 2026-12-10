@@ -74,6 +74,7 @@ namespace cg
     {
         float titleH = 0;
         std::vector<Rect> noDrag;
+        std::vector<Rect> scrollbars; // scrollbar grab areas: the resize border at the window edge is thin there
         bool maximized = false;
         float scale = 1;
     };

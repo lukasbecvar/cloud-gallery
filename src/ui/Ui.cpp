@@ -48,6 +48,7 @@ namespace cg
         in = input;
         W = w;
         H = h;
+        m_scrollbars.clear();
         dt = std::min(dtSeconds, 0.1f);
         time += dt;
         m_redraw = false;
@@ -721,6 +722,7 @@ namespace cg
         const float maxOff = s.contentH - f.view.h;
         const float thumbY = f.view.y + 4 + (trackH - thumbH) * (s.offset / maxOff);
         const Rect hit{f.view.right() - 12, f.view.y, 12, f.view.h};
+        m_scrollbars.push_back(hit); // the window keeps its resize border thin here (see the hit test in main)
         const Id bar = f.id ^ 0x5a5a5a5a;
         const Hit h = interact(bar, hit);
         if (h.held && in.down[0])
