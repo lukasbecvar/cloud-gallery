@@ -711,6 +711,7 @@ namespace cg
             resetVideo(false);
             m_viewer.open = false;
             m_current = kSearchId;
+            m_selected.clear();
             m_currentHosts.clear();
         }
         if (q != m_shownSearch)
@@ -726,6 +727,8 @@ namespace cg
             return;
         }
         resetVideo(false);
+        m_selected.clear();
+        m_selectAnchor = -1;
         m_current = id;
         m_currentHosts = id == kAllImagesId || id == kSearchId || id.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(id);
         m_viewer.open = false;
@@ -1085,6 +1088,122 @@ namespace cg
         {
             m_viewer.open = false;
         }
+    }
+
+    void App::removeImages(const std::vector<std::string> &ids)
+    {
+        resetVideo();
+        for (const std::string &id : ids)
+        {
+            const auto img = m_db.image(id);
+            if (!img)
+            {
+                continue;
+            }
+            if (!img->stagedPath.empty())
+            {
+                removeFile(img->stagedPath);
+            }
+            for (const auto &h : m_db.imageHosts(id))
+            {
+                if (!h.variantPath.empty())
+                {
+                    removeFile(h.variantPath);
+                }
+            }
+            m_db.removeImage(id);
+            m_loader->removeSource(id);
+            if (isVideoMime(img->mime))
+            {
+                m_loader->removePosters(img->sha256);
+            }
+        }
+        m_selected.clear();
+        reloadImages();
+        m_galleriesDirty = true;
+        m_viewer.open = m_viewer.open && !m_images.empty();
+        m_viewer.index = std::clamp(m_viewer.index, 0, std::max(0, int(m_images.size()) - 1));
+        toast("Removed " + std::to_string(ids.size()) + (ids.size() == 1 ? " item" : " items") + " from the app");
+    }
+
+    void App::moveImages(const std::vector<std::string> &ids, const std::string &galleryId)
+    {
+        const int moved = m_db.moveImages(ids, galleryId);
+        for (const std::string &id : ids)
+        {
+            refreshImage(id);
+        }
+        m_selected.clear();
+        m_selectAnchor = -1;
+        reloadGalleries();
+        reloadImages();
+        if (m_viewer.open)
+        {
+            m_viewer.open = !m_images.empty();
+            m_viewer.index = std::clamp(m_viewer.index, 0, std::max(0, int(m_images.size()) - 1));
+        }
+        const auto target = m_db.gallery(galleryId);
+        toast("Moved " + std::to_string(moved) + (moved == 1 ? " item" : " items") + " to “" + (target ? target->name : std::string("?")) + "”");
+        m_queue->kick();
+    }
+
+    void App::openMoveMenu(Ui &ui, std::vector<std::string> ids, float x, float y)
+    {
+        std::set<std::string> from;
+        for (const std::string &id : ids)
+        {
+            if (auto img = m_db.image(id))
+            {
+                from.insert(img->galleryId);
+            }
+        }
+        std::vector<MenuItem> items;
+        for (const GalleryRow &g : m_galleries)
+        {
+            MenuItem m{g.name, "images", [this, ids, gid = g.id] { moveImages(ids, gid); }};
+            m.enabled = !(from.size() == 1 && from.count(g.id)); // already there
+            items.push_back(m);
+        }
+        if (items.empty())
+        {
+            return;
+        }
+        ui.openMenu(x, y, std::move(items), 260);
+    }
+
+    void App::toggleSelected(int index, bool range)
+    {
+        if (index < 0 || index >= int(m_images.size()))
+        {
+            return;
+        }
+        if (range && m_selectAnchor >= 0 && m_selectAnchor < int(m_images.size()))
+        {
+            for (int i = std::min(index, m_selectAnchor); i <= std::max(index, m_selectAnchor); ++i)
+            {
+                m_selected.insert(m_images[size_t(i)].row.id);
+            }
+            return;
+        }
+        const std::string &id = m_images[size_t(index)].row.id;
+        if (!m_selected.erase(id))
+        {
+            m_selected.insert(id);
+        }
+        m_selectAnchor = index;
+    }
+
+    std::vector<std::string> App::selectedIds() const
+    {
+        std::vector<std::string> out;
+        for (const ImageItem &it : m_images)
+        {
+            if (m_selected.count(it.row.id))
+            {
+                out.push_back(it.row.id);
+            }
+        }
+        return out;
     }
 
     void App::setCover(const std::string &imageId)
@@ -2110,6 +2229,20 @@ namespace cg
         if (!dialog && std::find(ui.in.keys.begin(), ui.in.keys.end(), SDLK_F5) != ui.in.keys.end())
         {
             refresh();
+        }
+        if (!dialog && !m_viewer.open && !ui.textInputActive() && !ui.menuOpen())
+        {
+            if (ui.in.key(SDLK_ESCAPE) && !m_selected.empty())
+            {
+                m_selected.clear();
+            }
+            if (ui.in.key(SDLK_A) && ui.in.ctrl())
+            {
+                for (const ImageItem &it : m_images)
+                {
+                    m_selected.insert(it.row.id);
+                }
+            }
         }
         ui.setModalLayer(dialog ? 2 : m_viewer.open ? 1 : 0);
         ui.setLayer(0);

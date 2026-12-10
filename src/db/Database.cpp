@@ -4,6 +4,7 @@
 #include "db/Stmt.h"
 #include <sqlite3.h>
 #include <algorithm>
+#include <set>
 
 namespace cg
 {
@@ -483,6 +484,37 @@ namespace cg
         Stmt(m_db, "UPDATE galleries SET cover_image_id = (SELECT id FROM images WHERE gallery_id = ? ORDER BY position LIMIT 1) " "WHERE id = ? AND (cover_image_id IS NULL OR cover_image_id = ?)").bind(img->galleryId, img->galleryId, id).run();
         tx.commit();
         touchGallery(img->galleryId);
+    }
+
+    int Database::moveImages(const std::vector<std::string> &ids, const std::string &galleryId)
+    {
+        if (!gallery(galleryId))
+        {
+            return 0;
+        }
+        Transaction tx(m_db);
+        std::set<std::string> sources;
+        int moved = 0;
+        for (const std::string &id : ids)
+        {
+            const auto img = image(id);
+            if (!img || img->galleryId == galleryId)
+            {
+                continue;
+            }
+            Stmt(m_db, "UPDATE images SET gallery_id = ?1, position = (SELECT COALESCE(MAX(position), -1) + 1 FROM images WHERE gallery_id = ?1) WHERE id = ?2").bind(galleryId, id).run();
+            sources.insert(img->galleryId);
+            ++moved;
+        }
+        // a moved cover is replaced by the first image left; the target takes one if it had none
+        for (const std::string &g : sources)
+        {
+            Stmt(m_db, "UPDATE galleries SET cover_image_id = (SELECT id FROM images WHERE gallery_id = ?1 ORDER BY position LIMIT 1), updated_at = ?2 WHERE id = ?1 AND (cover_image_id IS NULL OR cover_image_id NOT IN (SELECT id FROM images WHERE gallery_id = ?1))").bind(g, nowMs()).run();
+            touchGallery(g);
+        }
+        Stmt(m_db, "UPDATE galleries SET cover_image_id = COALESCE(cover_image_id, (SELECT id FROM images WHERE gallery_id = ?1 ORDER BY position LIMIT 1)), updated_at = ?2 WHERE id = ?1").bind(galleryId, nowMs()).run();
+        tx.commit();
+        return moved;
     }
 
     void Database::renameImage(const std::string &id, const std::string &filename)

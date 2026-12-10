@@ -153,6 +153,7 @@ namespace cg
             void insertVideo(ImageRow &row, std::vector<MediaPart> parts); // one transaction; every part gets a pending Catbox copy
             void removeImage(const std::string &id);
             void renameImage(const std::string &id, const std::string &filename); // the name in the app; copies on the hosts keep theirs
+            int moveImages(const std::vector<std::string> &ids, const std::string &galleryId); // to the end of that gallery; returns how many moved
             void setImageOrder(const std::string &galleryId, const std::vector<std::string> &ids);
             void clearStaged(const std::string &imageId);
             std::vector<ImageHostRow> imageHosts(const std::string &imageId) const;

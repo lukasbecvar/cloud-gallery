@@ -521,6 +521,36 @@ TEST_CASE("schema v5 turns size refusals of images already on 2 hosts into skipp
     }
 }
 
+TEST_CASE("moving images between galleries keeps their copies and fixes covers")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("move.sqlite"), nullptr));
+    const auto a = db.createGallery("A", {"pixhost", "imgbox"});
+    const auto b = db.createGallery("B", {"pixhost", "imgbox"});
+    std::vector<std::string> ids;
+    for (const char *n : {"1.jpg", "2.jpg", "3.jpg"})
+    {
+        ImageRow img;
+        img.galleryId = a.id;
+        img.originalFilename = n;
+        img.sha256 = n;
+        db.insertImage(img, {"pixhost", "imgbox"});
+        ids.push_back(img.id);
+    }
+    REQUIRE(db.gallery(a.id)->coverImageId == ids[0]);
+    CHECK(db.moveImages({ids[0], ids[1]}, b.id) == 2);
+    CHECK(db.images(a.id).size() == 1);
+    const auto moved = db.images(b.id);
+    REQUIRE(moved.size() == 2);
+    CHECK(moved[0].position < moved[1].position);
+    CHECK(db.imageHosts(ids[0]).size() == 2); // host copies come along
+    CHECK(db.gallery(a.id)->coverImageId == ids[2]); // the moved cover was replaced
+    CHECK(db.gallery(b.id)->coverImageId == ids[0]); // the empty target took one
+    CHECK(db.moveImages({ids[0]}, b.id) == 0); // already there
+    CHECK(db.moveImages({ids[2]}, "missing") == 0);
+}
+
 TEST_CASE("renaming an image changes only its name in the app")
 {
     TempDir dir;

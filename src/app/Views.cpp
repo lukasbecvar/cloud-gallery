@@ -804,7 +804,8 @@ namespace cg
             }
         }
         float tr = r.right() - padX + 6;
-        if (app.m_settings.viewMode == "grid" && !narrow && !app.m_images.empty())
+        const bool selecting = !app.m_selected.empty(); // the selection bar takes this row
+        if (app.m_settings.viewMode == "grid" && !narrow && !app.m_images.empty() && !selecting)
         {
             float v = float(app.m_settings.thumbSize);
             const Rect sl{tr - 130, ty, 130, tbh};
@@ -822,7 +823,7 @@ namespace cg
             }
             tr -= 140;
         }
-        if (app.m_images.size() > 1)
+        if (app.m_images.size() > 1 && !selecting)
         {
             const std::string sl = sortLabel(app.imageSort());
             const float sw = narrow ? 40 : g.textWidth(FontWeight::SemiBold, 14, sl) + 52;
@@ -850,7 +851,7 @@ namespace cg
             }
             tr -= sw + 4;
         }
-        if (!app.m_images.empty())
+        if (!app.m_images.empty() && !selecting)
         {
             const bool listMode = app.m_settings.viewMode == "list";
             if (ui.iconButton(ui.id("view-list"), {tr - 34, ty, 34, tbh}, "list", "List view", listMode ? t.accent : t.textDim))
@@ -877,7 +878,59 @@ namespace cg
             galleryCount = ids.size();
         }
         const std::string summary = all ? images(int(app.m_images.size())) + "  ·  " + (app.searchMode() ? "in " : "") + std::to_string(galleryCount) + (galleryCount == 1 ? " gallery" : " galleries") : images(int(app.m_images.size())) + "  ·  " + join(hostNames, ", ");
-        g.textIn(FontWeight::Regular, 13, {r.x + padX, ty, tr - r.x - padX, tbh}, summary, t.textDim);
+        if (!selecting)
+        {
+            g.textIn(FontWeight::Regular, 13, {r.x + padX, ty, tr - r.x - padX, tbh}, summary, t.textDim);
+        }
+        else
+        {
+            const std::vector<std::string> ids = app.selectedIds();
+            const Rect bar{r.x + padX - 6, ty - 2, r.w - 2 * padX + 12, tbh + 4};
+            g.fillRect(bar, t.accentSoft, t.radius);
+            if (ui.iconButton(ui.id("sel-clear"), {bar.x + 4, bar.y + 3, 32, 32}, "close", "Clear the selection (Esc)"))
+            {
+                app.m_selected.clear();
+            }
+            g.textIn(FontWeight::SemiBold, 14, {bar.x + 42, bar.y, 160, bar.h}, std::to_string(ids.size()) + " selected", t.text);
+            float bx = bar.right() - 4;
+            auto action = [&](const char *idName, const char *label, const char *icon, ButtonStyle style)
+            {
+                const float w = narrow ? 40.f : g.textWidth(FontWeight::SemiBold, 14, label) + 52;
+                bx -= w + 4;
+                return ui.button(ui.id(idName), {bx, bar.y + 2, w, bar.h - 4}, narrow ? "" : label, icon, style);
+            };
+            if (action("sel-remove", "Remove", "trash", ButtonStyle::Ghost))
+            {
+                app.confirm("Remove " + std::to_string(ids.size()) + (ids.size() == 1 ? " item?" : " items?"), "They are removed from the app. Copies on the hosts remain.", "Remove", [&app, ids] { app.removeImages(ids); });
+            }
+            if (action("sel-links", "Copy links", "link", ButtonStyle::Ghost))
+            {
+                std::vector<std::string> links;
+                for (const ImageItem &it : app.m_images)
+                {
+                    if (app.m_selected.count(it.row.id))
+                    {
+                        const std::string c = app.imageCode(it, "links");
+                        if (!c.empty())
+                        {
+                            links.push_back(c);
+                        }
+                    }
+                }
+                app.copy(join(links, "\n"), std::to_string(links.size()) + " links");
+            }
+            if (app.m_galleries.size() > 1 && action("sel-move", "Move to…", "images", ButtonStyle::Primary))
+            {
+                app.openMoveMenu(ui, ids, bx, bar.bottom() + 4);
+            }
+            if (!narrow && ids.size() < app.m_images.size() && action("sel-all", "Select all", "check", ButtonStyle::Ghost))
+            {
+                for (const ImageItem &it : app.m_images)
+                {
+                    app.m_selected.insert(it.row.id);
+                }
+            }
+        }
 
         // content
         const Rect content{r.x, ty + tbh + 8, r.w, r.bottom() - (ty + tbh + 8)};
@@ -937,6 +990,14 @@ namespace cg
         items.push_back({"Copy HTML", "", [&app, it] { app.copy(app.imageCode(it, "html"), "HTML"); }});
         items.push_back(MenuItem::sep());
         items.push_back({"Rename…", "edit", [&app, id] { app.startRenameImage(id); }});
+        if (app.m_galleries.size() > 1)
+        {
+            items.push_back({"Move to gallery…", "images", [&app, &ui, id, x, y] { app.openMoveMenu(ui, {id}, x, y); }});
+        }
+        if (!app.m_viewer.open)
+        {
+            items.push_back({app.m_selected.count(id) ? "Unselect" : "Select", "check", [&app, index] { app.toggleSelected(index, false); }});
+        }
         items.push_back({"Set as gallery cover", "star", [&app, id] { app.setCover(id); }});
         items.push_back({"Save original…", "download", [&app, id] { app.chooseSaveOriginal(id); }});
         items.push_back(MenuItem::sep());
@@ -1076,6 +1137,25 @@ namespace cg
             }
         }
         
+        // selection: accent frame and a check in the corner
+        const bool isSelected = app.m_selected.count(it.row.id) > 0;
+        const float sa = ui.anim(id ^ 0x61, isSelected ? 1.f : 0.f, 18.f);
+        if (sa > 0.01f)
+        {
+            g.fillRect(card, t.accent.alpha(0.18f * sa), t.radius);
+            g.strokeRect(card, t.accent.alpha(sa), t.radius, 3);
+        }
+        if (!app.m_selected.empty() || isSelected)
+        {
+            const Rect cb{card.right() - 34, card.bottom() - 34, 26, 26};
+            g.fillRect(cb, isSelected ? t.accent : Color::rgb(0x000000, 0x70), 13);
+            g.strokeRect(cb, Color::rgb(0xffffff, 0xd0), 13, 1.5f);
+            if (isSelected)
+            {
+                g.icon("check", cb.inset(5), Color::rgb(0xffffff));
+            }
+        }
+
         // more button
         if (hv > 0.5f && !lifted)
         {
@@ -1093,7 +1173,11 @@ namespace cg
         }
         if (h.clicked)
         {
-            if (!isVideoMime(it.row.mime) && !tex->tex && !tex->loading)
+            if (ui.in.ctrl() || ui.in.shift() || !app.m_selected.empty())
+            {
+                app.toggleSelected(index, ui.in.shift()); // selecting: plain clicks toggle until the selection is empty
+            }
+            else if (!isVideoMime(it.row.mime) && !tex->tex && !tex->loading)
             {
                 app.retryTexture(it.row.id, texSize);
             }
@@ -1233,7 +1317,12 @@ namespace cg
             }
             else
             {
-                g.fillRect(row, t.hover.alpha(hv), t.radius);
+                const bool rowSelected = app.m_selected.count(it.row.id) > 0;
+                g.fillRect(row, rowSelected ? t.accentSoft : t.hover.alpha(hv), t.radius);
+                if (rowSelected)
+                {
+                    g.strokeRect(row, t.accent, t.radius, 1.5f);
+                }
             }
             const Rect th{row.x + 8, row.cy() - 26, 52, 52};
             g.fillRect(th, t.surface2, 4);
@@ -1314,7 +1403,14 @@ namespace cg
             }
             if (h.clicked)
             {
-                app.openViewer(i);
+                if (ui.in.ctrl() || ui.in.shift() || !app.m_selected.empty())
+                {
+                    app.toggleSelected(i, ui.in.shift());
+                }
+                else
+                {
+                    app.openViewer(i);
+                }
             }
             if (h.rightClicked)
             {

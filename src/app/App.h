@@ -129,6 +129,11 @@ namespace cg
             void renameImage(const std::string &imageId, const std::string &baseName); // keeps the file extension
             void deleteGallery(const std::string &id);
             void removeImage(const std::string &imageId);
+            void removeImages(const std::vector<std::string> &ids);
+            void moveImages(const std::vector<std::string> &ids, const std::string &galleryId);
+            void openMoveMenu(Ui &ui, std::vector<std::string> ids, float x, float y);
+            void toggleSelected(int index, bool range); // Ctrl/Shift click
+            std::vector<std::string> selectedIds() const; // in view order
             void setCover(const std::string &imageId);
             void retryFailed(const std::string &galleryId);
             void commitImageOrder();
@@ -205,6 +210,8 @@ namespace cg
             std::map<std::string, TexEntry> m_textures;
             uint64_t m_frameNo = 0;
             int m_maxTexture = 8192;
+            std::set<std::string> m_selected; // multi-selection in the current view
+            int m_selectAnchor = -1; // Shift+click selects from here
             std::string m_search, m_shownSearch; // m_shownSearch: what the results were made for
             std::string m_beforeSearch; // the view to go back to when the search is cleared
             bool m_drawerOpen = false;
