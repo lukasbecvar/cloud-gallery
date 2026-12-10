@@ -567,10 +567,18 @@ int main(int argc, char **argv)
         }
         dirty = false;
 
+        in.mods = SDL_GetModState(); // Ctrl/Shift held while clicking: also when pressed before the window had focus
+        const Uint64 frameStart = SDL_GetTicksNS();
         ui.begin(in, pw / scale, ph / scale, dt);
         app.frame(ui);
         ui.end();
+        const Uint64 frameNs = SDL_GetTicksNS() - frameStart; // the app's own work, without waiting for vsync
         SDL_RenderPresent(renderer);
+        static const Uint64 slowFrameNs = Uint64(std::max(1, SDL_getenv("CG_SLOW_FRAME_MS") ? std::atoi(SDL_getenv("CG_SLOW_FRAME_MS")) : 100)) * 1'000'000; // CG_SLOW_FRAME_MS: threshold
+        if (frameNs > slowFrameNs)
+        {
+            log::warn("perf", "slow frame: " + std::to_string(frameNs / 1'000'000) + " ms"); // shows when and how long the UI stood still
+        }
         in.pressed[0] = in.pressed[1] = in.pressed[2] = false;
         in.released[0] = in.released[1] = in.released[2] = false;
         in.wheelY = 0;

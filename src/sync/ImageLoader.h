@@ -46,7 +46,10 @@ namespace cg
             int64_t usageOf(const std::set<std::string> &sha256s) const; // cached originals/copies with these checksums
             // removes cached files: with `only` empty every file, otherwise the files of those checksums; files of `keep` stay. Returns the files removed. Thread-safe.
             int clearCache(const std::set<std::string> &only = {}, const std::set<std::string> &keep = {});
-            void adoptFile(const std::string &sha256, const std::string &path);
+            // Moves a finished upload into the cache (the source is gone afterwards). On the same disk a rename,
+            // done at once; across disks a copy on a worker. done (main thread) runs when the file is in the cache.
+            void adoptFile(const std::string &sha256, const std::string &path, std::function<void()> done = {});
+            void requestTrim(); // at most one cache trim waits at a time
             void load(const std::string &imageId, int maxSide, bool thumb, Done done);
             void cancelPending() { m_pool.clearPending(); }
             bool downloading(const std::string &imageId) const; // a worker is fetching this image from a host right now (thread-safe)
@@ -81,6 +84,7 @@ namespace cg
             std::shared_ptr<std::mutex> lockFor(const std::string &sha);
             std::string m_dir;
             std::atomic<int64_t> m_limit;
+            std::atomic<bool> m_trimQueued{false};
             std::unique_ptr<HttpSession> m_http;
             mutable std::mutex m_mutex;
             std::map<std::string, ImageSource> m_sources;
@@ -88,6 +92,6 @@ namespace cg
             std::multiset<std::string> m_downloading;
             std::map<std::string, std::weak_ptr<std::mutex>> m_shaLocks;
             std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
-            ThreadPool m_pool{4, true};
+            ThreadPool m_pool{4, true, true}; // low priority: decoding must not take the CPU from the UI thread
     };
 }

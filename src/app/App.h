@@ -10,6 +10,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <atomic>
+#include <deque>
 #include <map>
 #include <memory>
 #include <functional>
@@ -178,6 +179,8 @@ namespace cg
             };
             CacheSets cacheSets() const;
             void flushImports();
+            void showImported(const std::string &galleryId, std::vector<ImageItem> items); // adds new items to the shown list without a full reload
+            void addFolderFiles(const std::string &name, const std::vector<std::string> &files); // after a folder was listed in the background
             SDL_Window *m_window;
             SDL_Renderer *m_renderer;
             std::string m_dataDir, m_cacheDir;
@@ -200,6 +203,11 @@ namespace cg
             std::map<std::string, std::shared_ptr<VideoRestore>> m_videoRestores;
             std::map<std::string, std::vector<std::function<void(std::string source, std::string error)>>> m_videoSourceWaiters;
             std::unique_ptr<ThreadPool> m_preparePool;
+            std::unique_ptr<ThreadPool> m_importPool; // preparing added files only
+            std::deque<std::pair<std::string, Bitmap>> m_texUploads; // decoded, waiting for the GPU (a few per frame)
+            void uploadTextures();
+            int m_listingFolders = 0;                  // folders being listed in the background
+            std::string m_listingName;                 // the last of them, for the status bar
             Chrome m_chrome;
             std::vector<GalleryRow> m_galleries;
             std::string m_current;

@@ -4,6 +4,7 @@
 #include "db/Stmt.h"
 #include <sqlite3.h>
 #include <algorithm>
+#include <chrono>
 #include <set>
 
 namespace cg
@@ -107,10 +108,58 @@ namespace cg
 
     Database::~Database()
     {
+        stopCheckpointer();
         if (m_db)
         {
             sqlite3_close(m_db);
         }
+    }
+
+    void Database::startCheckpointer(const std::string &path)
+    {
+        stopCheckpointer(); // opened again: one checkpointer at a time
+        m_cpStop = false;
+        exec("PRAGMA wal_autocheckpoint = 0"); // the main connection never checkpoints by itself
+        m_checkpointer = std::thread([this, path]
+        {
+            sqlite3 *db = nullptr;
+            if (sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE, nullptr) != SQLITE_OK)
+            {
+                log::warn("db", "checkpoint connection: " + std::string(db ? sqlite3_errmsg(db) : "cannot open"));
+                sqlite3_close(db);
+                return;
+            }
+            sqlite3_busy_timeout(db, 2000);
+            std::unique_lock l(m_cpMutex);
+            for (;;)
+            {
+                const bool stop = m_cpCv.wait_for(l, std::chrono::seconds(2), [this] { return m_cpStop; });
+                l.unlock();
+                // PASSIVE: copies what it can without waiting for or blocking the app's reads and writes
+                sqlite3_wal_checkpoint_v2(db, nullptr, SQLITE_CHECKPOINT_PASSIVE, nullptr, nullptr);
+                l.lock();
+                if (stop)
+                {
+                    break;
+                }
+            }
+            l.unlock();
+            sqlite3_close(db);
+        });
+    }
+
+    void Database::stopCheckpointer()
+    {
+        if (!m_checkpointer.joinable())
+        {
+            return;
+        }
+        {
+            std::lock_guard l(m_cpMutex);
+            m_cpStop = true;
+        }
+        m_cpCv.notify_all();
+        m_checkpointer.join();
     }
 
     bool Database::exec(const char *sql) const
@@ -138,7 +187,12 @@ namespace cg
         exec("PRAGMA foreign_keys = ON");
         exec("PRAGMA journal_mode = WAL");
         exec("PRAGMA synchronous = NORMAL");
-        return migrate(error);
+        if (!migrate(error))
+        {
+            return false;
+        }
+        startCheckpointer(path);
+        return true;
     }
 
     bool Database::migrate(std::string *error)
@@ -221,6 +275,11 @@ namespace cg
         }
         // v6: duplicate check by content when adding files
         if (version < 6 && !step(6, {"CREATE INDEX IF NOT EXISTS images_sha ON images(sha256)"}))
+        {
+            return false;
+        }
+        // v7: the scheduler reads due jobs per host (thousands of queued uploads)
+        if (version < 7 && !step(7, {"CREATE INDEX IF NOT EXISTS image_hosts_host_status ON image_hosts(host_id, status)"}))
         {
             return false;
         }
@@ -711,6 +770,58 @@ namespace cg
             out.push_back(std::move(j));
         }
         return out;
+    }
+
+    std::vector<QueueJob> Database::dueJobs(const std::string &hostId, int64_t now, int limit, int64_t afterRowid, const std::vector<std::string> &skipGalleries) const
+    {
+        std::string skip;
+        for (size_t i = 0; i < skipGalleries.size(); ++i)
+        {
+            skip += i ? ",?" : "?";
+        }
+        Stmt s(m_db, std::string("SELECT ") + kHostCols + ", i.id, i.gallery_id, i.position, i.original_filename, i.sha256, i.mime, i.width, i.height, i.size_bytes, i.created_at, i.staged_path, ih.rowid FROM image_hosts ih JOIN images i ON i.id = ih.image_id " "WHERE ih.host_id = ? AND ih.status = 'pending' AND (ih.next_attempt_at IS NULL OR ih.next_attempt_at <= ?) AND ih.rowid > ? " + (skip.empty() ? std::string() : "AND i.gallery_id NOT IN (" + skip + ") ") + "ORDER BY ih.rowid LIMIT ?");
+        s.bind(hostId, now, afterRowid);
+        int next = 4;
+        for (const std::string &g : skipGalleries)
+        {
+            s.bindAt(next++, g);
+        }
+        s.bindAt(next, int64_t(limit));
+        std::vector<QueueJob> out;
+        while (s.step())
+        {
+            QueueJob j;
+            j.row = readHost(s);
+            j.image = readImage(s, 14);
+            j.galleryId = j.image.galleryId;
+            j.rowid = s.int64(25);
+            out.push_back(std::move(j));
+        }
+        return out;
+    }
+
+    int64_t Database::nextRetryAt(const std::string &hostId, int64_t now) const
+    {
+        Stmt s(m_db, "SELECT MIN(next_attempt_at) FROM image_hosts WHERE host_id = ? AND status = 'pending' AND next_attempt_at > ?");
+        s.bind(hostId, now);
+        return s.step() && !s.isNull(0) ? s.int64(0) : 0;
+    }
+
+    int Database::failJobsOfOtherHosts(const std::vector<std::string> &photoHosts, const std::string &error)
+    {
+        std::string in;
+        for (size_t i = 0; i < photoHosts.size(); ++i)
+        {
+            in += i ? ",?" : "?";
+        }
+        Stmt s(m_db, "UPDATE image_hosts SET status = 'failed', error = ? WHERE status IN ('pending','uploading')" + (in.empty() ? std::string() : " AND host_id NOT IN (" + in + ")"));
+        s.bind(error);
+        for (size_t i = 0; i < photoHosts.size(); ++i)
+        {
+            s.bindAt(int(i) + 2, photoHosts[i]);
+        }
+        s.run();
+        return sqlite3_changes(m_db);
     }
 
     StatusCounts Database::statusCounts(int minPhotoCopies) const

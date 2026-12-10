@@ -72,6 +72,11 @@ namespace cg
     void UploadQueue::start()
     {
         m_db.resetInterrupted();
+        // jobs of a host that no longer exists would wait forever: the scheduler only reads the known photo hosts
+        if (const int n = m_db.failJobsOfOtherHosts(m_registry.photoHostIds(), "This host is no longer available"))
+        {
+            log::warn("queue", std::to_string(n) + " queued uploads to unknown hosts marked failed");
+        }
         kick();
     }
 
@@ -205,18 +210,19 @@ namespace cg
         }
         std::set<std::string> blocked;
         std::map<std::string, std::optional<GalleryHostRow>> galleryHosts;
-        for (const QueueJob &qj : m_db.queueJobs())
+        // one queued (image, host) job: start it if it can start now; otherwise note why it waits
+        auto consider = [&](const QueueJob &qj)
         {
             const ImageHostRow &job = qj.row;
             const std::string k = key(job.imageId, job.hostId);
             if (m_active.count(k) || m_compressing.count(k))
             {
-                continue;
+                return;
             }
             if (job.nextAttemptAt && job.nextAttemptAt > now)
             {
                 wakeAt(job.nextAttemptAt);
-                continue;
+                return;
             }
             HostProvider *p = m_registry.photoHost(job.hostId);
             if (!p)
@@ -227,16 +233,16 @@ namespace cg
                 m_db.saveImageHost(r);
                 noteFailed(job.imageId, job.hostId, r.error);
                 changed(qj.galleryId, job.imageId);
-                continue;
+                return;
             }
             if (m_activePerHost[job.hostId] >= maxPerHost(job.hostId) || hostResting(job.hostId, now))
             {
-                continue;
+                return;
             }
             const std::string gk = key(qj.galleryId, job.hostId);
             if (blocked.count(gk))
             {
-                continue;
+                return;
             }
             std::optional<GalleryHostRow> gh;
             if (p->supportsGalleries())
@@ -262,12 +268,12 @@ namespace cg
                             createRemoteGallery(qj.galleryId, job.hostId);
                         }
                     }
-                    continue;
+                    return;
                 }
                 if (m_activePerGalleryHost[gk] >= p->maxParallelUploadsPerGallery())
                 {
                     blocked.insert(gk);
-                    continue;
+                    return;
                 }
             }
             const ImageRow *img = &qj.image;
@@ -289,11 +295,11 @@ namespace cg
                     {
                         restoreSourceFor(job, *img); // async cache restore; do not block the UI thread
                     }
-                    continue; // otherwise it waits for a free slot; a finished restore kicks the queue
+                    return; // otherwise it waits for a free slot; a finished restore kicks the queue
                 }
                 if (m_restoring.count(img->id))
                 {
-                    continue; // another host for this image is restoring the shared original
+                    return; // another host for this image is restoring the shared original
                 }
                 ImageHostRow r = job;
                 r.status = HostStatus::Failed;
@@ -301,7 +307,7 @@ namespace cg
                 m_db.saveImageHost(r);
                 noteFailed(img->originalFilename, p->displayName(), r.error);
                 changed(img->galleryId, img->id);
-                continue;
+                return;
             }
             if (fileSize(path) > effectiveLimit(job.hostId))
             {
@@ -314,12 +320,53 @@ namespace cg
                 ensureMinCopies(job.imageId);
                 maybeComplete(job.imageId);
                 changed(img->galleryId, img->id);
-                continue;
+                return;
             }
             startJob(job, *img, gh);
-            if (saturated())
+        };
+        // Only the jobs that can start are read: per photo host with a free slot (and not in its pause),
+        // due pending jobs oldest first, a page at a time. Thousands of queued uploads cost a few small queries.
+        constexpr int kPage = 100, kMaxPages = 20;
+        for (const std::string &hostId : m_registry.photoHostIds())
+        {
+            if (m_activePerHost[hostId] >= maxPerHost(hostId) || hostResting(hostId, now))
             {
-                break;
+                continue;
+            }
+            if (const int64_t retry = m_db.nextRetryAt(hostId, now))
+            {
+                wakeAt(retry);
+            }
+            int64_t after = 0;
+            for (int page = 0; page < kMaxPages; ++page)
+            {
+                // galleries that can't take a job on this host right now are left out by the query itself
+                std::vector<std::string> skip;
+                const std::string suffix = "|" + hostId;
+                for (const std::string &gk : blocked)
+                {
+                    if (endsWith(gk, suffix))
+                    {
+                        skip.push_back(gk.substr(0, gk.size() - suffix.size()));
+                    }
+                }
+                const std::vector<QueueJob> jobs = m_db.dueJobs(hostId, now, kPage, after, skip);
+                if (!jobs.empty())
+                {
+                    after = jobs.back().rowid;
+                }
+                for (const QueueJob &qj : jobs)
+                {
+                    consider(qj);
+                    if (m_activePerHost[hostId] >= maxPerHost(hostId) || hostResting(hostId, now))
+                    {
+                        break;
+                    }
+                }
+                if (int(jobs.size()) < kPage || m_activePerHost[hostId] >= maxPerHost(hostId) || hostResting(hostId, now))
+                {
+                    break;
+                }
             }
         }
         scheduleVideo();

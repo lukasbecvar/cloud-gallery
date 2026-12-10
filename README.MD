@@ -63,7 +63,7 @@ Docker and compiler output is indented below the step it belongs to. Colours are
   Catbox `part_hosts` links, not original video bytes. `.bambox` files are imported too, and a BamBox database is taken
   over on first start.
 - **Window:** custom title bar, dark and light theme, HiDPI, touch support (long press = menu).
-- **Command line:** `--data-dir DIR` (portable mode), `--new-gallery "Name" files…`, `--export/--import file`, `--size WxH`, `--screenshot file.png`, `CG_DEBUG=1`.
+- **Command line:** `--data-dir DIR` (portable mode), `--new-gallery "Name" files…`, `--export/--import file`, `--size WxH`, `--screenshot file.png`, `CG_DEBUG=1`, `CG_SLOW_FRAME_MS=50` (log every UI frame slower than that; default 100 ms).
 
 ## Hosts
 All hosts are used anonymously, with no account. The app stores the links (page, direct, thumbnail, edit/delete) in its database. It never changes the file bytes, because loading checks the SHA-256.

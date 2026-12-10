@@ -403,13 +403,58 @@ TEST_CASE("gallery lifecycle")
     CHECK(db.queueJobs().empty());
 }
 
+TEST_CASE("the scheduler reads due jobs per host, a page at a time")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("due.sqlite"), nullptr));
+    const auto g = db.createGallery("G", {"pixhost", "imgbox"});
+    std::vector<ImageRow> rows(5);
+    for (size_t i = 0; i < rows.size(); ++i)
+    {
+        rows[i].galleryId = g.id;
+        rows[i].originalFilename = "f" + std::to_string(i) + ".jpg";
+        rows[i].sha256 = "s" + std::to_string(i);
+    }
+    db.insertImages(rows, {"pixhost", "imgbox"});
+    const int64_t now = nowMs();
+
+    // a job waiting for its retry is not due, but tells when to wake up
+    ImageHostRow later = db.imageHosts(rows[0].id).front(); // pixhost
+    later.nextAttemptAt = now + 60'000;
+    db.saveImageHost(later);
+    // an uploading job is not due either
+    ImageHostRow running = db.imageHosts(rows[1].id).front();
+    running.status = HostStatus::Uploading;
+    db.saveImageHost(running);
+
+    const auto first = db.dueJobs("pixhost", now, 2, 0);
+    REQUIRE(first.size() == 2);
+    CHECK(first[0].row.imageId == rows[2].id); // in the order they were queued
+    CHECK(first[1].row.imageId == rows[3].id);
+    CHECK(first[0].galleryId == g.id);
+    CHECK(first[0].image.originalFilename == "f2.jpg");
+    const auto second = db.dueJobs("pixhost", now, 2, first.back().rowid);
+    REQUIRE(second.size() == 1);
+    CHECK(second[0].row.imageId == rows[4].id);
+    CHECK(db.dueJobs("imgbox", now, 100, 0).size() == 5);
+    CHECK(db.nextRetryAt("pixhost", now) == now + 60'000);
+    CHECK(db.nextRetryAt("imgbox", now) == 0);
+    CHECK(db.dueJobs("imgbox", now, 100, 0, {g.id}).empty()); // a blocked gallery is left out by the query
+
+    // queued rows of a host that is gone fail instead of waiting forever
+    CHECK(db.failJobsOfOtherHosts({"pixhost"}, "gone") == 5);
+    CHECK(db.dueJobs("imgbox", now, 100, 0).empty());
+    CHECK(db.imageHosts(rows[0].id).back().error == "gone");
+}
+
 TEST_CASE("split-part storage for videos")
 {
     TempDir dir;
     Database db;
     std::string err;
     REQUIRE(db.open(dir.file("video.sqlite"), &err));
-    CHECK(Database::kSchemaVersion == 6);
+    CHECK(Database::kSchemaVersion == 7);
 
     const auto g = db.createGallery("Videos", {});
     ImageRow video;

@@ -31,6 +31,18 @@ namespace cg
                 return *this;
             }
 
+            // one value at a 1-based position (lists whose length is known only at run time)
+            Stmt &bindAt(int index, const std::string &value)
+            {
+                bindOne(index, value);
+                return *this;
+            }
+            Stmt &bindAt(int index, int64_t value)
+            {
+                bindOne(index, value);
+                return *this;
+            }
+
             bool step() { return m_s && sqlite3_step(m_s) == SQLITE_ROW; }
             bool run() { return m_s && sqlite3_step(m_s) == SQLITE_DONE; }
 

@@ -1,5 +1,9 @@
 #include "core/Util.h"
 #include <cstring>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 #include <SDL3/SDL.h>
 #include <mbedtls/sha256.h>
 #include <algorithm>
@@ -539,6 +543,20 @@ namespace cg
         std::error_code ec;
         fs::copy_file(u8path(from), u8path(to), fs::copy_options::overwrite_existing, ec);
         return !ec;
+    }
+
+    void syncFile(const std::string &path)
+    {
+#ifndef _WIN32
+        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd >= 0)
+        {
+            ::fdatasync(fd);
+            ::close(fd);
+        }
+#else
+        (void)path;
+#endif
     }
 
     bool makeDirs(const std::string &path)

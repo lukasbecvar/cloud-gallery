@@ -1034,12 +1034,15 @@ namespace cg
         const Rect card = cell.inset(5);
         const Ui::Id id = ui.id("tile", std::hash<std::string>{}(it.row.id));
         const auto &drag = app.m_drag;
+        // the "…" button lies on the tile: over it the tile takes no click, so the press goes to the button (menu)
+        const Rect moreR{card.right() - 38, card.y + 6, 32, 32};
+        const bool overMore = !lifted && !drag.active && ui.hovering(moreR);
         Ui::Hit h;
-        if (!lifted && !drag.active)
+        if (!lifted && !drag.active && !overMore)
         {
             h = ui.interact(id, card, true);
         }
-        const float hv = ui.anim(id ^ 2, h.hovered || lifted ? 1.f : 0.f, 18.f);
+        const float hv = ui.anim(id ^ 2, h.hovered || overMore || lifted ? 1.f : 0.f, 18.f);
         if (lifted)
         {
             g.shadow(card, t.radius, 16, Color::rgb(0x000000, 0x60));
@@ -1176,9 +1179,9 @@ namespace cg
         }
 
         // more button
-        if (hv > 0.5f && !lifted)
+        if ((hv > 0.5f || overMore) && !lifted)
         {
-            const Rect mb{card.right() - 38, card.y + 6, 32, 32};
+            const Rect mb = moreR;
             g.fillRect(mb, Color::rgb(0x000000, 0x70), t.radius);
             if (ui.iconButton(ui.id("tile-more", std::hash<std::string>{}(it.row.id)), mb, "more", "", Color::rgb(0xffffff), Color::rgb(0xffffff, 0x30)))
             {
@@ -1322,12 +1325,15 @@ namespace cg
         {
             ImageItem &it = app.m_images[size_t(i)];
             const Ui::Id id = ui.id("row", std::hash<std::string>{}(it.row.id));
+            // same as the tiles: the row takes no click over its "…" button
+            const Rect moreR{row.right() - 44, row.cy() - 18, 36, 36};
+            const bool overMore = !lifted && !dragging && ui.hovering(moreR);
             Ui::Hit h;
-            if (!lifted && !dragging)
+            if (!lifted && !dragging && !overMore)
             {
                 h = ui.interact(id, row, true);
             }
-            const float hv = ui.anim(id ^ 1, h.hovered ? 1.f : 0.f, 20.f);
+            const float hv = ui.anim(id ^ 1, h.hovered || overMore ? 1.f : 0.f, 20.f);
             if (lifted)
             {
                 g.shadow(row, 6, 12, Color::rgb(0x000000, 0x50));
@@ -1411,7 +1417,7 @@ namespace cg
             }
             if (!lifted)
             {
-                if (ui.iconButton(ui.id("row-more", std::hash<std::string>{}(it.row.id)), {row.right() - 44, row.cy() - 18, 36, 36}, "more", "", t.textDim.alpha(0.4f + 0.6f * hv)))
+                if (ui.iconButton(ui.id("row-more", std::hash<std::string>{}(it.row.id)), moreR, "more", "", t.textDim.alpha(0.4f + 0.6f * hv)))
                 {
                     openImageMenu(app, ui, i, row.right() - 260, row.cy() + 18);
                 }
@@ -1480,6 +1486,10 @@ namespace cg
     std::string Views::statusText(App &app, bool *problem)
     {
         *problem = app.m_statFailed > 0;
+        if (app.m_listingFolders > 0)
+        {
+            return "Reading folder “" + app.m_listingName + "”…";
+        }
         if (app.m_importing > 0)
         {
             return "Preparing " + std::to_string(app.m_importing) + (app.m_importing == 1 ? " file…" : " files…");

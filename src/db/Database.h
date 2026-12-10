@@ -1,10 +1,13 @@
 #pragma once
 
 #include "core/Types.h"
+#include <condition_variable>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 struct sqlite3;
@@ -104,6 +107,7 @@ namespace cg
     // an open upload job with the gallery of its image (lets the scheduler skip jobs without extra queries)
     struct QueueJob
     {
+        int64_t rowid = 0; // image_hosts row (paging in dueJobs)
         ImageHostRow row;
         std::string galleryId;
         ImageRow image; // read in the same query: the scheduler runs often and needs it for every job
@@ -127,7 +131,7 @@ namespace cg
     class Database
     {
         public:
-            static constexpr int kSchemaVersion = 6;
+            static constexpr int kSchemaVersion = 7;
             static constexpr int kExportVersion = 2;
             Database() = default;
             ~Database();
@@ -172,6 +176,12 @@ namespace cg
             void savePartHost(const PartHostRow &row);
             std::vector<PartHostRow> openPartJobs() const;
             std::vector<QueueJob> queueJobs() const;
+            // the scheduler reads only what it can start: due pending jobs of one host in the order they were queued,
+            // a page at a time; afterRowid = the last row of the previous page (0 = start). No sort, no OFFSET rescans.
+            // skipGalleries: galleries whose jobs can't start on this host now (gallery not created yet, its upload slot taken)
+            std::vector<QueueJob> dueJobs(const std::string &hostId, int64_t now, int limit, int64_t afterRowid = 0, const std::vector<std::string> &skipGalleries = {}) const;
+            int64_t nextRetryAt(const std::string &hostId, int64_t now) const; // earliest later attempt of a pending job, 0 = none
+            int failJobsOfOtherHosts(const std::vector<std::string> &photoHosts, const std::string &error); // pending rows of hosts that are gone
             // minPhotoCopies: copies a photo needs; a video part needs 1
             StatusCounts statusCounts(int minPhotoCopies) const;
             void resetInterrupted();
@@ -185,7 +195,15 @@ namespace cg
             bool migrate(std::string *error);
             void touchGallery(const std::string &galleryId);
             bool exec(const char *sql) const;
+            void startCheckpointer(const std::string &path);
+            void stopCheckpointer();
             sqlite3 *m_db = nullptr;
             int m_upgradedFrom = -1;
+            // WAL checkpoints (they fsync) run on their own thread and connection: on a disk busy with an import
+            // a checkpoint can take seconds, and on the UI thread that froze the app
+            std::thread m_checkpointer;
+            std::mutex m_cpMutex;
+            std::condition_variable m_cpCv;
+            bool m_cpStop = false;
     };
 }

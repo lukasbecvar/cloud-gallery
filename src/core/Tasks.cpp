@@ -1,6 +1,10 @@
 #include "core/Tasks.h"
 #include "core/Log.h"
 #include <SDL3/SDL.h>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <sys/syscall.h>
+#include <unistd.h>
+#endif
 #include <exception>
 
 namespace cg
@@ -100,6 +104,12 @@ namespace cg
         if (m_lowPriority)
         {
             SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
+#if defined(__linux__) && !defined(__ANDROID__)
+            // lowest best-effort disk priority too: staging gigabytes of an import must not starve the UI thread
+            // (SQLite, thumbnails) or other programs; it still gets the disk whenever nobody else needs it
+            constexpr int kWhoProcess = 1, kClassBestEffort = 2, kClassShift = 13, kLowestLevel = 7; // linux/ioprio.h
+            syscall(SYS_ioprio_set, kWhoProcess, int(syscall(SYS_gettid)), (kClassBestEffort << kClassShift) | kLowestLevel);
+#endif
         }
         for (;;)
         {

@@ -36,6 +36,9 @@ namespace cg
     int64_t fileSize(const std::string &path);
     bool removeFile(const std::string &path);
     bool copyFile(const std::string &from, const std::string &to);
+    // Writes a file's data to the disk now (fdatasync; nothing on Windows). Background writers of big data call it,
+    // so the system does not pile up gigabytes of unwritten data that every later fsync (SQLite) must wait for.
+    void syncFile(const std::string &path);
     bool makeDirs(const std::string &path);
     std::string fileName(std::string_view path);
     std::string fileSuffix(std::string_view path);

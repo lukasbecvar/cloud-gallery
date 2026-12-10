@@ -119,6 +119,6 @@ namespace cg
             std::map<std::string, int> m_galleryAttempts;
             std::map<std::string, int64_t> m_galleryRetryAt;
             std::map<std::string, int64_t> m_learnedLimit;
-            ThreadPool m_pool{6};
+            ThreadPool m_pool{6, false, true}; // low priority: compression / conversion run here too
     };
 }

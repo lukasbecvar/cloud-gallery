@@ -480,6 +480,7 @@ namespace cg
             r.error = "Cannot write to " + stagingDir;
             return r;
         }
+        syncFile(r.stagedPath); // on the import worker: keeps a big import from flooding the disk cache
         probeSize(bytes, r.width, r.height);
         r.sizeBytes = int64_t(bytes.size());
         r.sha256 = sha256Hex(bytes);
@@ -555,6 +556,7 @@ namespace cg
             r.error = "Cannot write " + outPath;
             return r;
         }
+        syncFile(outPath);
         r.ok = true;
         r.converted = true;
         r.stagedPath = outPath;

@@ -43,7 +43,7 @@ namespace cg
     void ImageLoader::setLimit(int64_t bytes)
     {
         m_limit = bytes;
-        m_pool.submit([this] { trim(); });
+        requestTrim();
     }
 
     bool ImageLoader::downloading(const std::string &imageId) const
@@ -398,7 +398,7 @@ namespace cg
         {
             if (copyFile(staged, dst))
             {
-                m_pool.submit([this] { trim(); });
+                requestTrim();
                 return true;
             }
             if (error)
@@ -535,14 +535,66 @@ namespace cg
         });
     }
 
-    void ImageLoader::adoptFile(const std::string &sha256, const std::string &path)
+    void ImageLoader::adoptFile(const std::string &sha256, const std::string &path, std::function<void()> done)
     {
+        // a copy of every finished upload (gigabytes for a big import or a video) on the UI thread made the app stutter
+        // and the disk busy: a rename costs nothing when staging and cache share a disk
         const std::string dst = fullPath(sha256);
-        if (!fileExists(dst))
+        std::error_code ec;
+        if (fileExists(dst))
         {
-            copyFile(path, dst);
+            removeFile(path);
         }
-        m_pool.submit([this] { trim(); });
+        else
+        {
+            fs::rename(u8path(path), u8path(dst), ec);
+        }
+        if (!ec)
+        {
+            requestTrim();
+            if (done)
+            {
+                done();
+            }
+            return;
+        }
+        // another disk: copy in the background into a temporary name, so the cache never holds half a file
+        m_pool.submit([this, path, dst, done]
+        {
+            const std::string tmp = dst + ".part-" + newUuid();
+            if (copyFile(path, tmp))
+            {
+                std::error_code e;
+                fs::rename(u8path(tmp), u8path(dst), e);
+                if (e)
+                {
+                    removeFile(tmp);
+                }
+            }
+            else
+            {
+                removeFile(tmp);
+                log::warn("cache", "cannot copy " + path + " into the cache");
+            }
+            removeFile(path);
+            requestTrim();
+            if (done)
+            {
+                MainQueue::post(done);
+            }
+        });
+    }
+
+    void ImageLoader::requestTrim()
+    {
+        if (!m_trimQueued.exchange(true))
+        {
+            m_pool.submit([this]
+            {
+                m_trimQueued = false;
+                trim();
+            });
+        }
     }
 
     int64_t ImageLoader::usage() const
