@@ -18,6 +18,7 @@
 #                            (default: a local key generated once in build/android-keystore.jks)
 set -eu
 cd "$(dirname "$0")"
+. ./scripts/lib.sh
 IMAGE=${IMAGE:-cloud-gallery-compiler}
 JOBS=${JOBS:-2}
 VERSION=${VERSION:-$(sed -n 's/^project(CloudGallery VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)}
@@ -51,7 +52,7 @@ if [ "${1:-}" = "--inside" ]; then
     }
 
     for target in "$@"; do
-    echo "==> $target ($VERSION)"
+    cg_mark step "$target ($VERSION)"
     case "$target" in
     native)
         linux_binary
@@ -135,10 +136,11 @@ if [ "${1:-}" = "--inside" ]; then
         (cd dist && rm -f SHA256SUMS && sha256sum -- * > SHA256SUMS)
         ;;
     *)
-        echo "unknown target $target" >&2
+        cg_error "unknown target $target"
         exit 2
         ;;
     esac
+    cg_mark ok "$target"
     done
     exit 0
 fi
@@ -146,24 +148,53 @@ fi
 # on the host
 # local targets use the small "linux" image; windows and android have their own (used by the GitHub release)
 image() {   # $1 = linux | windows | android
-    echo "==> building compiler image $IMAGE:$1 (JOBS=$JOBS)"
-    nice -n 15 docker build --target "$1" --build-arg JOBS="$JOBS" -t "$IMAGE:$1" .
+    cg_step "compiler image $IMAGE:$1 (JOBS=$JOBS)"
+    cg_stream "docker build $IMAGE:$1" nice -n 15 docker build --target "$1" --build-arg JOBS="$JOBS" -t "$IMAGE:$1" .
+    cg_ok "compiler image $IMAGE:$1"
 }
 run() { # $1 = image flavour, rest = targets
     flavour=$1; shift
-    docker image inspect "$IMAGE:$flavour" >/dev/null 2>&1 || image "$flavour"
+    if ! docker image inspect "$IMAGE:$flavour" >/dev/null 2>&1; then
+        cg_warn "compiler image $IMAGE:$flavour is missing; building it first (takes a few minutes)"
+        image "$flavour"
+    fi
     # docker refuses --cpus above the machine's CPU count (e.g. 2-CPU CI runners): cap it
     cpus=$(awk -v want="${CPUS:-1.5}" -v have="$(nproc)" 'BEGIN { print (want + 0 > have + 0) ? have : want }')
-    docker run --rm --init --cpus="$cpus" --memory="${MEM:-4g}" -u "$(id -u):$(id -g)" \
-        -e HOME=/tmp -e JOBS="$JOBS" -e VERSION="$VERSION" \
+    [ "$cpus" = "${CPUS:-1.5}" ] || cg_warn "CPUS=${CPUS:-1.5} is more than this machine has; using $cpus"
+    cg_info "${CG_DIM}limits: JOBS=$JOBS CPUS=$cpus MEM=${MEM:-4g} · image $IMAGE:$flavour${CG_RESET}"
+    cg_stream "build $*" docker run --rm --init --cpus="$cpus" --memory="${MEM:-4g}" -u "$(id -u):$(id -g)" \
+        -e HOME=/tmp -e JOBS="$JOBS" -e VERSION="$VERSION" -e CG_MARKERS=1 \
         -e ANDROID_KEYSTORE -e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS \
         -v "$PWD":/src -w /src "$IMAGE:$flavour" ./build.sh --inside "$@"
+}
+summary() { # $1 = exit status; runs on exit for build targets
+    echo
+    if [ "$1" -eq 0 ]; then
+        cg_ok "${CG_BOLD}$target finished${CG_RESET} in $(cg_elapsed) (version $VERSION)"
+        if [ -f "$stamp" ]; then
+            find dist -maxdepth 1 -type f -newer "$stamp" 2>/dev/null | sort | while IFS= read -r f; do
+                cg_info "$f  ($(du -h "$f" | cut -f1))"
+            done
+        fi
+        [ "$target" != test ] || cg_info "unit tests passed"
+        [ "$target" != native ] || cg_info "start it with ./start.sh"
+    else
+        cg_error "$target failed (exit $1) after $(cg_elapsed)"
+        [ -z "$CG_GHA" ] || printf '::error::./build.sh %s failed (exit %s)\n' "$target" "$1"
+    fi
+    rm -f "$stamp"
 }
 
 target=${1:-native}
 case "$target" in
+image | native | test | appimage | deb | rpm | windows | android | release)
+    stamp=$(mktemp)
+    trap 'rc=$?; summary "$rc"; exit "$rc"' EXIT
+    ;;
+esac
+case "$target" in
 image) image "${2:-linux}" ;;
-native) run linux native && echo "==> dist/cloud-gallery  (start it with ./start.sh)" ;;
+native) run linux native ;;
 test | appimage | deb | rpm) run linux "$target" ;;
 windows | android) run "$target" "$target" ;;
 release)
@@ -172,5 +203,5 @@ release)
     ls -lh dist/
     ;;
 -h | --help | help) sed -n '2,21p' "$0" ;;
-*) sed -n '2,21p' "$0"; exit 2 ;;
+*) sed -n '2,21p' "$0"; cg_error "unknown target $target"; exit 2 ;;
 esac

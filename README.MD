@@ -21,6 +21,9 @@ By default the build limits CPU and memory so the machine stays usable: `JOBS=2 
 (`CPUS` is capped at the number of CPUs of the machine).
 On an idle machine: `JOBS=8 CPUS=8 MEM=8g ./build.sh`.
 Single packages can also be built locally: `./build.sh appimage | deb | rpm | windows | android | release`.
+The scripts print coloured step headers, ✓/✗ results and a summary (what was built, the files in `dist/`, how long it took);
+Docker and compiler output is indented below the step it belongs to. Colours are off when the output is not a terminal, with
+`NO_COLOR` set or in CI (GitHub Actions also gets collapsible groups for the Docker output). Shared helpers: `scripts/lib.sh`.
 
 ## GitHub Actions
 - **CI** (`.github/workflows/ci.yml`): runs the unit tests and a native build on every push and pull request.
@@ -67,6 +70,7 @@ Single packages can also be built locally: `./build.sh appimage | deb | rpm | wi
 ## Layout
 ```
 Dockerfile, build.sh, start.sh, clean.sh    build (everything runs in Docker)
+scripts/lib.sh                              shared output helpers of the build scripts
 .github/workflows/                          CI tests, release packages
 src/core     types, utilities (UTF-8, files, SHA-256), log, threads
 src/net      HTTP client (libcurl, cookies, multipart, embedded CA bundle), HTML (gumbo)
