@@ -8,6 +8,7 @@
 #include "sync/SyncService.h"
 #include "sync/VideoParts.h"
 #include <algorithm>
+#include <filesystem>
 #include <atomic>
 #include <mutex>
 #include <ctime>
@@ -1605,8 +1606,73 @@ namespace cg
         return false;
     }
 
-    void App::dropFiles(const std::vector<std::string> &paths)
+    void App::importFolders(const std::vector<std::string> &dirs)
     {
+        for (std::string dir : dirs)
+        {
+            while (dir.size() > 1 && (dir.back() == '/' || dir.back() == '\\'))
+            {
+                dir.pop_back();
+            }
+            const std::string name = fileName(dir);
+            const std::vector<std::string> files = listMediaFiles(dir);
+            if (files.empty())
+            {
+                toast("“" + name + "” has no images or videos");
+                continue;
+            }
+            const auto existing = std::find_if(m_galleries.begin(), m_galleries.end(), [&](const GalleryRow &g) { return toLower(g.name) == toLower(name); });
+            if (existing == m_galleries.end())
+            {
+                const std::string gid = createGallery(name, m_settings.enabledInOrder());
+                addFiles(gid, files);
+                continue;
+            }
+            const std::string gid = existing->id;
+            std::set<std::string> have;
+            for (const ImageRow &img : m_db.images(gid))
+            {
+                have.insert(toLower(img.originalFilename));
+            }
+            std::vector<std::string> missing;
+            for (const std::string &f : files)
+            {
+                if (!have.count(toLower(fileName(f))))
+                {
+                    missing.push_back(f);
+                }
+            }
+            selectGallery(gid);
+            if (missing.empty())
+            {
+                toast("“" + name + "”: nothing new, all " + std::to_string(files.size()) + " files are already in the gallery");
+                continue;
+            }
+            addFiles(gid, missing);
+            toast("“" + name + "”: adding " + std::to_string(missing.size()) + " new, skipped " + std::to_string(files.size() - missing.size()) + " already there");
+        }
+    }
+
+    void App::chooseImportFolder()
+    {
+        auto *ctx = new DialogCtx{this, [](App &app, std::vector<std::string> dirs)
+        {
+            app.m_settings.lastDir = parentDir(dirs.front());
+            app.m_settings.save();
+            app.importFolders(dirs);
+        }};
+        SDL_ShowOpenFolderDialog(dialogCallback, ctx, m_window, m_settings.lastDir.empty() ? nullptr : m_settings.lastDir.c_str(), true);
+    }
+
+    void App::dropFiles(const std::vector<std::string> &dropped)
+    {
+        std::vector<std::string> dirs, paths;
+        for (const std::string &p : dropped)
+        {
+            std::error_code ec;
+            (std::filesystem::is_directory(p, ec) ? dirs : paths).push_back(p);
+        }
+        importFolders(dirs);
         if (paths.empty())
         {
             return;

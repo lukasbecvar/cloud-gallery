@@ -19,6 +19,7 @@ extern "C"
 #include <cmath>
 #include <cstring>
 #include <deque>
+#include <filesystem>
 #include <mutex>
 #include <thread>
 
@@ -49,6 +50,28 @@ namespace cg
         }
         const std::string suffix = toLower(fileSuffix(name));
         return std::find(exts.begin(), exts.end(), suffix) != exts.end();
+    }
+
+    bool isImageFile(const std::string &path)
+    {
+        static const std::vector<std::string> exts = {"jpg", "jpeg", "png", "gif", "bmp", "tga", "webp"};
+        return std::find(exts.begin(), exts.end(), toLower(fileSuffix(path))) != exts.end();
+    }
+
+    std::vector<std::string> listMediaFiles(const std::string &dir)
+    {
+        std::vector<std::string> out;
+        std::error_code ec;
+        for (const auto &e : std::filesystem::directory_iterator(dir, ec))
+        {
+            const std::string p = e.path().string();
+            if (e.is_regular_file(ec) && (isImageFile(p) || isVideoFile(p)))
+            {
+                out.push_back(p);
+            }
+        }
+        std::sort(out.begin(), out.end(), [](const std::string &a, const std::string &b) { return naturalCompare(fileName(a), fileName(b)) < 0; });
+        return out;
     }
 
     namespace

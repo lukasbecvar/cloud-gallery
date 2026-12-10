@@ -89,6 +89,8 @@ namespace cg
             bool requestQuit();
             bool quitConfirmed() const { return m_quit; }
             void dropFiles(const std::vector<std::string> &paths);
+            void importFolders(const std::vector<std::string> &dirs); // a gallery per folder; an existing one gets only the files it lacks (by name)
+            void chooseImportFolder();
             void onBack();
             void setDropHover(bool on) { m_dropHover = on; }
             void openDialogByName(const std::string &name);

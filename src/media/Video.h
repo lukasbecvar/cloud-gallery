@@ -26,6 +26,8 @@ namespace cg
 
     bool isVideoMime(const std::string &mime);
     bool isVideoFile(const std::string &path);
+    bool isImageFile(const std::string &path);
+    std::vector<std::string> listMediaFiles(const std::string &dir); // images and videos directly in dir, natural name order
     VideoInfo probeVideo(const std::string &path);
     bool videoFrameAt(const std::string &path, double seconds, int maxSide, Bitmap &out, std::string *error = nullptr);
 

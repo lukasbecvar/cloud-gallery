@@ -372,7 +372,18 @@ namespace cg
             {
                 openNewGallery();
             }
-            y += 40 + 12;
+            y += 40 + 8;
+#ifndef SDL_PLATFORM_ANDROID
+            if (ui.button(ui.id("import-folder"), {r.x + pad, y, r.w - 2 * pad, 36}, "Import folder…", "image-plus", ButtonStyle::Ghost))
+            {
+                app.chooseImportFolder();
+            }
+            if (ui.hovering({r.x + pad, y, r.w - 2 * pad, 36}))
+            {
+                ui.tooltip("A folder becomes a gallery with its name; into an existing gallery only files with new names are added. You can also drop folders on the window.");
+            }
+            y += 36 + 8;
+#endif
         }
         else
         {
@@ -1570,7 +1581,7 @@ namespace cg
         g.fillRect(r, t.bg.alpha(0.85f), 10);
         g.strokeRect(r, t.accent, 10, 3);
         g.icon("cloud-upload", {r.cx() - 28, r.cy() - 50, 56, 56}, t.accent);
-        g.textIn(FontWeight::SemiBold, 22, {r.x, r.cy() + 14, r.w, 32}, "Drop images to upload", t.text, 1);
+        g.textIn(FontWeight::SemiBold, 22, {r.x, r.cy() + 14, r.w, 32}, "Drop images or folders to upload", t.text, 1);
     }
 
     void Views::drawToast(App &app, Ui &ui)

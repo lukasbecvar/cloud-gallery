@@ -132,6 +132,23 @@ namespace
     };
 }
 
+TEST_CASE("folder import lists only images and videos of the folder itself")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-folder-" + newUuid());
+    REQUIRE(makeDirs(joinPath(dir, "sub")));
+    for (const char *n : {"img10.jpg", "img2.PNG", "clip.mp4", "notes.txt", "sub/inner.jpg"})
+    {
+        REQUIRE(writeFileAtomic(joinPath(dir, n), Bytes{1}));
+    }
+    const auto files = listMediaFiles(dir);
+    REQUIRE(files.size() == 3);
+    CHECK(fileName(files[0]) == "clip.mp4");
+    CHECK(fileName(files[1]) == "img2.PNG");
+    CHECK(fileName(files[2]) == "img10.jpg");
+    fs::remove_all(dir);
+}
+
 TEST_CASE("video probing")
 {
     const VideoInfo info = probeVideo(clip());
