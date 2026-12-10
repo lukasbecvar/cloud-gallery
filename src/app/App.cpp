@@ -9,10 +9,8 @@
 #include "sync/VideoParts.h"
 #include <algorithm>
 #include <atomic>
-#include <fstream>
 #include <mutex>
 #include <ctime>
-#include <thread>
 
 namespace cg
 {
@@ -1237,13 +1235,20 @@ namespace cg
                 return;
             }
             ImageLoader *loader = app.m_loader.get();
-            std::thread([loader, imageId, target, &app]
+            auto alive = app.m_alive;
+            app.m_preparePool->submit([loader, imageId, target, &app, alive] // the pool is joined before the loader goes away
             {
                 std::string err;
                 const Bytes b = loader->originalBytes(imageId, &err);
                 const bool ok = !b.empty() && writeFileAtomic(target, b);
-                MainQueue::post([&app, ok] { app.toast(ok ? "Saved" : "The original is not available right now"); });
-            }).detach();
+                MainQueue::post([&app, ok, alive]
+                {
+                    if (*alive)
+                    {
+                        app.toast(ok ? "Saved" : "The original is not available right now");
+                    }
+                });
+            });
         }};
         SDL_ShowSaveFileDialog(dialogCallback, ctx, m_window, kImageFilters, 1, name.c_str());
     }
@@ -1498,11 +1503,19 @@ namespace cg
         auto restore = std::make_shared<VideoRestore>();
         m_videoRestores[imageId] = restore;
         m_videoSourceWaiters[imageId].push_back(std::move(done));
+        VideoJob job; // the DB connection belongs to the UI thread: read everything here
+        if (auto img = m_db.image(imageId))
+        {
+            job.image = *img;
+            job.parts = m_db.mediaParts(imageId);
+            job.links = m_db.partHostsForImage(imageId);
+            job.cachedPath = m_loader->fullPath(img->sha256);
+        }
         auto alive = m_alive;
         m_preparePool->submit([=, this]
         {
             std::string error;
-            std::string source = videoSource(imageId, &error, *restore); // blocking work happens on a worker
+            std::string source = videoSource(job, &error, *restore); // blocking work happens on a worker
             MainQueue::post([=, this]() mutable
             {
                 if (!*alive)
@@ -1556,194 +1569,78 @@ namespace cg
         std::erase_if(m_videoRestores, [now](const auto &kv) { return kv.second->state == VideoRestore::State::Done && now - kv.second->finishedAt > 1.5; });
     }
 
-    std::string App::videoSource(const std::string &imageId, std::string *error, VideoRestore &progress)
+    std::string App::videoSource(const VideoJob &job, std::string *error, VideoRestore &progress)
     {
-        if (error)
-        {
-            error->clear();
-        }
         auto fail = [&](const std::string &message) -> std::string
         {
-            if (error)
-            {
-                *error = message;
-            }
+            *error = message;
             log::warn("video", message);
             return {};
         };
-        auto wasCancelled = [&]() -> bool
-        {
-            return progress.cancelled.load();
-        };
-        if (wasCancelled())
-        {
-            return {};
-        }
-        const auto img = m_db.image(imageId);
-        if (!img)
+        const ImageRow &img = job.image;
+        if (img.id.empty())
         {
             return fail("Video is no longer in the library");
         }
-        if (!img->stagedPath.empty() && fileExists(img->stagedPath))
+        if (!img.stagedPath.empty() && fileExists(img.stagedPath))
         {
-            return img->stagedPath;
+            return img.stagedPath;
         }
-        const std::string cached = m_loader->fullPath(img->sha256);
-        if (fileExists(cached))
+        if (fileExists(job.cachedPath))
         {
-            return cached;
+            return job.cachedPath;
         }
-
-        // remote-only video: retrieve and concatenate the raw catbox parts, verifying every part
-        const auto parts = m_db.mediaParts(imageId);
-        if (parts.empty())
+        if (job.parts.empty())
         {
             return fail("Video has no staged original, cached original or Catbox parts");
         }
-        const auto links = m_db.partHostsForImage(imageId);
-        makeDirs(parentDir(cached));
-        const std::string tmp = cached + ".tmp-" + newUuid().substr(0, 8);
-        std::string failure;
-        int64_t completed = 0;
-        progress.received = 0;
-        progress.total = img->sizeBytes;
-        progress.part = 0;
-        progress.parts = int(parts.size());
-        {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-            if (!out)
-            {
-                removeFile(tmp);
-                return fail("Cannot create a local video cache file in " + parentDir(cached));
-            }
-            HttpSession http;
-            for (const MediaPart &part : parts)
-            {
-                if (wasCancelled())
-                {
-                    break;
-                }
-                progress.part = part.partIndex + 1;
-                std::string url;
-                for (const PartHostRow &h : links)
-                {
-                    if (h.partId == part.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty())
-                    {
-                        url = h.url;
-                        break;
-                    }
-                }
-                if (url.empty())
-                {
-                    failure = "Catbox part " + std::to_string(part.partIndex + 1) + " has no working link";
-                    break;
-                }
-                const std::string pieceTmp = tmp + ".download-" + part.id;
-                removeFile(pieceTmp);
-                const HttpResponse r = http.getToFile(url, pieceTmp, {}, 600'000, [&progress]
-                {
-                    return progress.cancelled.load();
-                }, [&progress, completed, partSize = part.sizeBytes](int64_t sent, int64_t)
-                {
-                    progress.received = completed + std::clamp<int64_t>(sent, 0, partSize);
-                });
-                if (wasCancelled())
-                {
-                    removeFile(pieceTmp);
-                    break;
-                }
-                if (!r.ok())
-                {
-                    failure = "Downloading video part " + std::to_string(part.partIndex + 1) + " failed: HTTP " + std::to_string(r.status);
-                    failure += "; received " + std::to_string(r.receivedBytes) + " of " + std::to_string(part.sizeBytes) + " bytes";
-                    if (!r.error.empty())
-                    {
-                        failure += "; " + r.error;
-                    }
-                    const int64_t responseSize = fileSize(pieceTmp);
-                    if (responseSize > 0 && responseSize < 2048)
-                    {
-                        if (const auto responseBytes = readFile(pieceTmp); responseBytes.has_value())
-                        {
-                            const std::string response = trim(std::string(responseBytes->begin(), responseBytes->end()).substr(0, 300));
-                            if (!response.empty())
-                            {
-                                failure += "; response: " + response;
-                            }
-                        }
-                    }
-                    removeFile(pieceTmp);
-                    break;
-                }
-                const int64_t downloadedSize = fileSize(pieceTmp);
-                if (downloadedSize != part.sizeBytes)
-                {
-                    failure = "Video part " + std::to_string(part.partIndex + 1) + " size mismatch: expected " + std::to_string(part.sizeBytes) + ", received " + std::to_string(downloadedSize);
-                    removeFile(pieceTmp);
-                    break;
-                }
-                {
-                    std::ifstream piece(pieceTmp, std::ios::binary);
-                    std::vector<char> buf(1024 * 1024);
-                    while (piece)
-                    {
-                        piece.read(buf.data(), std::streamsize(buf.size()));
-                        const std::streamsize got = piece.gcount();
-                        if (got > 0)
-                        {
-                            out.write(buf.data(), got);
-                        }
-                    }
-                    if (piece.bad())
-                    {
-                        failure = "Cannot read downloaded video part " + std::to_string(part.partIndex + 1);
-                    }
-                }
-                if (failure.empty() && !out)
-                {
-                    failure = "Cannot write downloaded video part " + std::to_string(part.partIndex + 1);
-                }
-                removeFile(pieceTmp);
-                if (!failure.empty())
-                {
-                    break;
-                }
-                completed += part.sizeBytes;
-                progress.received = completed;
-            }
-            out.close();
-            if (failure.empty() && !out)
-            {
-                failure = "Cannot finish writing the cached video";
-            }
-        }
 
-        if (wasCancelled())
+        // remote-only video: download the Catbox parts in order; assembleParts verifies every part and the whole file
+        makeDirs(parentDir(job.cachedPath));
+        progress.received = 0;
+        progress.total = img.sizeBytes;
+        progress.part = 0;
+        progress.parts = int(job.parts.size());
+        HttpSession http;
+        int64_t completed = 0;
+        auto fetch = [&](const MediaPart &part, const std::string &piece) -> std::string
         {
-            removeFile(tmp);
-            return {};
-        }
-        if (failure.empty() && fileSize(tmp) != img->sizeBytes)
-        {
-            failure = "Downloaded video size mismatch: expected " + std::to_string(img->sizeBytes) + ", received " + std::to_string(fileSize(tmp));
-        }
-        if (failure.empty()) // verify raw byte ranges before making the cached original
-        {
-            for (const MediaPart &part : parts)
+            progress.part = part.partIndex + 1;
+            progress.received = completed;
+            const auto link = std::find_if(job.links.begin(), job.links.end(), [&](const PartHostRow &h) { return h.partId == part.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); });
+            if (link == job.links.end())
             {
-                if (sha256FileRange(tmp, part.offsetBytes, part.sizeBytes) != part.sha256)
-                {
-                    failure = "SHA-256 mismatch in video part " + std::to_string(part.partIndex + 1);
-                    break;
-                }
+                return "Catbox part " + std::to_string(part.partIndex + 1) + " has no working link";
             }
-        }
-        if (failure.empty() && !wasCancelled() && !copyFile(tmp, cached))
-        {
-            failure = "Cannot move verified video parts into cache";
-        }
-        removeFile(tmp);
-        if (wasCancelled())
+            const HttpResponse r = http.getToFile(link->url, piece, {}, 600'000, [&progress] { return progress.cancelled.load(); }, [&progress, completed, partSize = part.sizeBytes](int64_t got, int64_t)
+            {
+                progress.received = completed + std::clamp<int64_t>(got, 0, partSize);
+            });
+            if (!r.ok())
+            {
+                std::string failure = "Downloading video part " + std::to_string(part.partIndex + 1) + " failed: " + (r.networkFailed() ? r.error : "HTTP " + std::to_string(r.status));
+                failure += "; received " + std::to_string(r.receivedBytes) + " of " + std::to_string(part.sizeBytes) + " bytes";
+                const int64_t responseSize = fileSize(piece);
+                if (!r.networkFailed() && responseSize > 0 && responseSize < 2048)
+                {
+                    if (const auto body = readFile(piece))
+                    {
+                        std::string text = trim(std::string(body->begin(), body->end()).substr(0, 300));
+                        std::replace_if(text.begin(), text.end(), [](char c) { return c == '\n' || c == '\r' || c == '\t'; }, ' ');
+                        if (!text.empty())
+                        {
+                            failure += "; response: " + text;
+                        }
+                    }
+                }
+                return failure;
+            }
+            completed += part.sizeBytes;
+            progress.received = completed;
+            return {};
+        };
+        const std::string failure = assembleParts(job.parts, img.sizeBytes, img.sha256, job.cachedPath, fetch, [&progress] { return progress.cancelled.load(); });
+        if (progress.cancelled.load())
         {
             return {};
         }
@@ -1751,8 +1648,8 @@ namespace cg
         {
             return fail(failure);
         }
-        log::info("video", "Restored " + std::to_string(parts.size()) + " Catbox parts into local cache");
-        return cached;
+        log::info("video", "Restored " + std::to_string(job.parts.size()) + " Catbox parts into local cache");
+        return job.cachedPath;
     }
 
     void App::openViewer(int index, bool present)

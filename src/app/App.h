@@ -138,7 +138,14 @@ namespace cg
             TexEntry *texture(const std::string &imageId, int size);
             void retryTexture(const std::string &imageId, int size);
             void resetVideo(bool cancelDownloads = true);
-            std::string videoSource(const std::string &imageId, std::string *error, VideoRestore &progress); // worker-safe
+            struct VideoJob // what a worker needs to provide a video original, read from the DB on the UI thread
+            {
+                ImageRow image;
+                std::vector<MediaPart> parts;
+                std::vector<PartHostRow> links;
+                std::string cachedPath;
+            };
+            static std::string videoSource(const VideoJob &job, std::string *error, VideoRestore &progress); // runs on a worker; no DB access
             const VideoRestore *videoRestore(const std::string &imageId) const; // nullptr when no restore is running or recently finished
             bool videoRestoring(const std::string &imageId) const;
             void expireVideoRestores();

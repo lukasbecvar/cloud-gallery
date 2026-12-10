@@ -607,6 +607,85 @@ TEST_CASE("photos under the copy minimum are queued on the other photo hosts")
     fs::remove_all(dir);
 }
 
+TEST_CASE("video parts are joined only when every part and the whole file verify")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-assemble-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    const std::string source = joinPath(dir, "source.mp4");
+    Bytes bytes(2500);
+    for (size_t i = 0; i < bytes.size(); ++i)
+    {
+        bytes[i] = uint8_t((i * 7) % 253);
+    }
+    REQUIRE(writeFileAtomic(source, bytes));
+    const auto parts = splitFileParts("video", source, 1000);
+    REQUIRE(parts.size() == 3);
+    CHECK(validPartLayout(parts, 2500));
+    const std::string whole = sha256Hex(bytes);
+    const std::string out = joinPath(dir, whole);
+    auto fromSource = [&](const MediaPart &p, const std::string &piece) -> std::string
+    {
+        return extractFilePart(source, p.offsetBytes, p.sizeBytes, piece) ? std::string() : std::string("read failed");
+    };
+
+    SUBCASE("intact parts")
+    {
+        CHECK(assembleParts(parts, 2500, whole, out, fromSource, {}).empty());
+        CHECK(readFile(out) == bytes);
+    }
+    SUBCASE("a changed part is rejected before anything is written")
+    {
+        auto corrupt = [&](const MediaPart &p, const std::string &piece) -> std::string
+        {
+            const std::string err = fromSource(p, piece);
+            if (p.partIndex == 1)
+            {
+                Bytes b = *readFile(piece);
+                b[10] ^= 0xff;
+                writeFileAtomic(piece, b);
+            }
+            return err;
+        };
+        const std::string err = assembleParts(parts, 2500, whole, out, corrupt, {});
+        CHECK(err.find("SHA-256 mismatch in video part 2") != std::string::npos);
+        CHECK_FALSE(fileExists(out));
+    }
+    SUBCASE("parts that verify but do not make the recorded file are rejected")
+    {
+        CHECK(assembleParts(parts, 2500, sha256Hex(Bytes{1, 2, 3}), out, fromSource, {}).find("joined video") != std::string::npos);
+        CHECK_FALSE(fileExists(out));
+    }
+    SUBCASE("gaps, overlaps and a wrong total are refused")
+    {
+        auto gap = parts;
+        gap[2].offsetBytes += 1;
+        CHECK_FALSE(validPartLayout(gap, 2500));
+        CHECK_FALSE(validPartLayout(parts, 2499));
+        CHECK_FALSE(validPartLayout({}, 0));
+        CHECK_FALSE(assembleParts(gap, 2500, whole, out, fromSource, {}).empty());
+    }
+    SUBCASE("cancelling leaves nothing behind and reports no error")
+    {
+        int fetched = 0;
+        auto counting = [&](const MediaPart &p, const std::string &piece) -> std::string
+        {
+            ++fetched;
+            return fromSource(p, piece);
+        };
+        CHECK(assembleParts(parts, 2500, whole, out, counting, [&] { return fetched >= 1; }).empty());
+        CHECK(fetched == 1);
+        CHECK_FALSE(fileExists(out));
+    }
+    size_t leftovers = 0;
+    for (const auto &e : fs::directory_iterator(dir))
+    {
+        leftovers += e.path().filename().string().find(".tmp-") != std::string::npos;
+    }
+    CHECK(leftovers == 0);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("image loader reports host downloads only while they run")
 {
     namespace fs = std::filesystem;

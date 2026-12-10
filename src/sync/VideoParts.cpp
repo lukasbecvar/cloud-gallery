@@ -2,6 +2,7 @@
 #include "core/Util.h"
 #include <mbedtls/sha256.h>
 #include <algorithm>
+#include <filesystem>
 #include <fstream>
 #include <vector>
 
@@ -157,5 +158,109 @@ namespace cg
         }
         out.close();
         return bool(out);
+    }
+
+    bool validPartLayout(const std::vector<MediaPart> &parts, int64_t totalSize)
+    {
+        int64_t offset = 0;
+        for (size_t i = 0; i < parts.size(); ++i)
+        {
+            const MediaPart &p = parts[i];
+            if (p.partIndex != int(i) || p.offsetBytes != offset || p.sizeBytes <= 0 || p.sha256.empty())
+            {
+                return false;
+            }
+            offset += p.sizeBytes;
+        }
+        return !parts.empty() && offset == totalSize;
+    }
+
+    std::string assembleParts(const std::vector<MediaPart> &parts, int64_t totalSize, const std::string &sha256, const std::string &outPath, const FetchPart &fetch, const std::function<bool()> &cancelled)
+    {
+        auto stop = [&] { return cancelled && cancelled(); };
+        if (!validPartLayout(parts, totalSize))
+        {
+            return "the video parts do not cover the file in order (damaged library entry)";
+        }
+        const std::string tmp = outPath + ".tmp-" + newUuid().substr(0, 8);
+        std::string failure;
+        {
+            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            if (!out)
+            {
+                return "cannot create " + tmp;
+            }
+            std::vector<char> buf(kBufferSize);
+            for (const MediaPart &part : parts)
+            {
+                if (stop())
+                {
+                    break;
+                }
+                const std::string piece = tmp + ".part" + std::to_string(part.partIndex);
+                failure = fetch(part, piece);
+                const std::string label = "video part " + std::to_string(part.partIndex + 1);
+                if (failure.empty() && !stop())
+                {
+                    const int64_t size = fileSize(piece);
+                    if (size != part.sizeBytes)
+                    {
+                        failure = label + " size mismatch: expected " + std::to_string(part.sizeBytes) + ", received " + std::to_string(size);
+                    }
+                    else if (sha256FileRange(piece, 0, size) != part.sha256)
+                    {
+                        failure = "SHA-256 mismatch in " + label;
+                    }
+                }
+                if (failure.empty() && !stop())
+                {
+                    std::ifstream in(piece, std::ios::binary);
+                    while (in)
+                    {
+                        in.read(buf.data(), std::streamsize(buf.size()));
+                        if (in.gcount() > 0)
+                        {
+                            out.write(buf.data(), in.gcount());
+                        }
+                    }
+                    if (in.bad() || !out)
+                    {
+                        failure = "cannot append " + label;
+                    }
+                }
+                removeFile(piece);
+                if (!failure.empty())
+                {
+                    break;
+                }
+            }
+            out.close();
+            if (failure.empty() && !out)
+            {
+                failure = "cannot finish writing the video";
+            }
+        }
+        if (failure.empty() && !stop())
+        {
+            if (fileSize(tmp) != totalSize)
+            {
+                failure = "video size mismatch after joining the parts";
+            }
+            else if (sha256FileRange(tmp, 0, totalSize) != sha256)
+            {
+                failure = "SHA-256 mismatch of the joined video";
+            }
+        }
+        if (failure.empty() && !stop())
+        {
+            std::error_code ec;
+            std::filesystem::rename(tmp, outPath, ec);
+            if (ec && !copyFile(tmp, outPath))
+            {
+                failure = "cannot move the verified video into place";
+            }
+        }
+        removeFile(tmp);
+        return stop() ? std::string() : failure;
     }
 }
