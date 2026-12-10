@@ -119,7 +119,7 @@ Catbox is the **video host** only: it stores video parts and is not listed among
 - `GET /` gives the `csrf-token`. The cookies `sfw_inter=1` and `nsfw_inter=1` skip the interstitial page.
 - `POST /upload/session` (with `gallery`/`gallery_title` for a gallery) returns `data` (upload token) and `session`. HTTP 419 means the CSRF token expired: it is fetched again.
 - `POST /upload` (`_token`, `data`, `files[0]`) only answers `success`. The result is read from `GET /upload/complete?session=…`, whose media list is newest first. The newest entry must have the uploaded file name. This is why uploads into one gallery run one at a time.
-- The direct link comes from the `/view` page. The gallery link (`#gallery-name`) is found on the complete page and refreshed later if it is missing.
+- The direct link comes from the `/view` page. The gallery link (`#gallery-name`) is found on the complete page; if it is missing there, it is taken from the complete page of a later upload into the same gallery.
 
 ### Catbox
 - `POST https://catbox.moe/user/api.php` with the multipart fields `reqtype=fileupload` and `fileToUpload`. Without a `userhash` the upload is anonymous.

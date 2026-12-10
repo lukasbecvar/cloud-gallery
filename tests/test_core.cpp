@@ -169,7 +169,7 @@ TEST_CASE("gallery lifecycle")
     CHECK(a.position == 0);
     CHECK(b.position == 1);
     CHECK(db.gallery(g.id)->coverImageId == a.id);
-    CHECK(db.openJobs().size() == 4);
+    CHECK(db.queueJobs().size() == 4);
 
     auto jobs = db.imageHosts(a.id);
     jobs[0].status = HostStatus::Uploading;
@@ -227,7 +227,7 @@ TEST_CASE("gallery lifecycle")
 
     db.deleteGallery(g.id);
     CHECK(db.galleries().empty());
-    CHECK(db.openJobs().empty());
+    CHECK(db.queueJobs().empty());
 }
 
 TEST_CASE("split-part storage for videos")
@@ -316,7 +316,7 @@ TEST_CASE("insert a split video without photo host copies")
     CHECK(db.imageHosts(video.id).empty());
     CHECK(db.partHostsForImage(video.id).size() == 2);
     CHECK(db.openPartJobs().size() == 2);
-    CHECK(db.openJobs().empty());
+    CHECK(db.queueJobs().empty());
     CHECK(db.image(video.id)->mime == "video/mp4");
 }
 
@@ -449,7 +449,7 @@ TEST_CASE("export / import round trip")
     CHECK(st.linksAdded == 2);
     CHECK(b.galleries().front().name == "Trip");
     CHECK(b.galleryHost(g.id, "imgbox")->galleryUrl == "https://imgbox.com/g/x");
-    CHECK(b.openJobs().empty());
+    CHECK(b.queueJobs().empty());
 
     REQUIRE(b.importData(withSecrets, &st, &err)); // again: nothing duplicated
     CHECK(st.galleriesAdded == 0);

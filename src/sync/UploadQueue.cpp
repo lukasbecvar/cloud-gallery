@@ -24,11 +24,6 @@ namespace cg
             log::fail("upload", file + " → " + host + ": " + error);
         }
 
-        bool typeRejected(const std::string &error)
-        {
-            return containsI(error, "not accepted") || containsI(error, "type not accepted") || containsI(error, "file type not allowed") || containsI(error, "type not allowed") || containsI(error, "unsupported file type") || containsI(error, "file type not supported") || containsI(error, "unsupported type") || containsI(error, "invalid file type") || containsI(error, "format not supported");
-        }
-
         bool hasSuffix(const std::string &s, const std::string &suffix) { return endsWith(toLower(s), suffix); }
 
         std::string photoSuffix(const ImageRow &img)
@@ -826,7 +821,7 @@ namespace cg
                             log::info("queue", job.hostId + " rejects files of " + std::to_string(sent) + " bytes; learned limit lowered");
                         }
                     }
-                    const bool convertibleTypeRejected = err && err->kind() == HostError::Kind::Rejected && typeRejected(r.error) && job.hostId == "imagebam" && !isVideoMime(img.mime) && !hasSuffix(job.variantPath, ".format.jpg") && !m_compressing.count(k);
+                    const bool convertibleTypeRejected = err && err->kind() == HostError::Kind::Rejected && isTypeRejection(r.error) && job.hostId == "imagebam" && !isVideoMime(img.mime) && !hasSuffix(job.variantPath, ".format.jpg") && !m_compressing.count(k);
                     if (convertibleTypeRejected)
                     {
                         // ImageBam rejected the source format. Create a per-host JPEG variant; original bytes stay intact for other hosts.

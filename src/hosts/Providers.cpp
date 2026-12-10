@@ -73,6 +73,18 @@ namespace cg
         return HostError(host, HostError::Kind::Http, "HTTP " + std::to_string(r.status) + " from " + urlPath(r.url));
     }
 
+    bool isTypeRejection(const std::string &error)
+    {
+        for (const char *needle : {"not accepted", "type not allowed", "unsupported file type", "file type not supported", "unsupported type", "invalid file type", "format not supported"})
+        {
+            if (containsI(error, needle))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     void HostProvider::checkLocalFile(const std::string &path) const
     {
         const int64_t size = fileSize(path);
@@ -543,26 +555,6 @@ namespace cg
             throw HostError::formatChanged(id(), isInterstitial(vr.body) ? "interstitial not bypassed" : "no direct link on /view page");
         }
         return img;
-    }
-
-    RemoteGallery ImageBamProvider::refreshGallery(const RemoteGallery &gallery)
-    {
-        const std::string sessionId = str(gallery.extra, "session");
-        if (sessionId.empty())
-        {
-            return gallery;
-        }
-        const HttpResponse r = m_http.get(kBam + "/upload/complete?session=" + sessionId);
-        if (!r.ok())
-        {
-            throw errorFromHttp(id(), r);
-        }
-        RemoteGallery g = gallery;
-        if (const std::string link = parseGalleryLink(r.body); !link.empty())
-        {
-            g.galleryUrl = link;
-        }
-        return g;
     }
 
     namespace

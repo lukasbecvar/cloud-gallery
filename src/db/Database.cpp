@@ -638,16 +638,6 @@ namespace cg
         return out;
     }
 
-    std::vector<ImageHostRow> Database::openJobs() const
-    {
-        std::vector<ImageHostRow> out;
-        for (QueueJob &j : queueJobs())
-        {
-            out.push_back(std::move(j.row));
-        }
-        return out;
-    }
-
     std::vector<QueueJob> Database::queueJobs() const
     {
         Stmt s(m_db, std::string("SELECT ") + kHostCols + ", i.gallery_id FROM image_hosts ih JOIN images i ON i.id = ih.image_id " "WHERE ih.status IN ('pending','uploading') ORDER BY i.created_at, i.position");

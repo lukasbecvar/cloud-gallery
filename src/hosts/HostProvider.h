@@ -23,7 +23,6 @@ namespace cg
             bool adult() const { return m_adult; }
             virtual RemoteGallery createGallery(const std::string &title) = 0;
             virtual UploadedImage upload(const std::string &localPath, const RemoteGallery *gallery, ProgressFn progress) = 0;
-            virtual RemoteGallery refreshGallery(const RemoteGallery &g) { return g; }
 
         protected:
             void checkLocalFile(const std::string &path) const;

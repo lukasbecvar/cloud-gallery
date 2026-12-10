@@ -92,6 +92,15 @@ TEST_CASE("catbox parsers")
     CHECK(kindOf("https://files.catbox.moe/a.png\nhttps://files.catbox.moe/b.png") == HostError::Kind::Rejected);
 }
 
+TEST_CASE("type rejections are recognised for every provider")
+{
+    CHECK(isTypeRejection("pixhost: photo.webp: type .webp not accepted"));
+    CHECK(isTypeRejection("File type not allowed."));
+    CHECK(isTypeRejection("Unsupported file type"));
+    CHECK_FALSE(isTypeRejection("rate limited (HTTP 429); retry later"));
+    CHECK_FALSE(isTypeRejection("file too large for this host (HTTP 413)"));
+}
+
 TEST_CASE("HTTP client refuses non-web links")
 {
     HttpSession http;

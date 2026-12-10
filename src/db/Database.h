@@ -166,7 +166,6 @@ namespace cg
             void addPartHost(const std::string &partId, const std::string &hostId); // pending
             void savePartHost(const PartHostRow &row);
             std::vector<PartHostRow> openPartJobs() const;
-            std::vector<ImageHostRow> openJobs() const;
             std::vector<QueueJob> queueJobs() const;
             StatusCounts statusCounts() const;
             void resetInterrupted();

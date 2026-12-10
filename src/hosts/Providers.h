@@ -10,6 +10,7 @@
 namespace cg
 {
     HostError errorFromHttp(const std::string &host, const HttpResponse &r);
+    bool isTypeRejection(const std::string &error); // a host refused the file type (error text of any provider)
     class PixhostProvider final : public HostProvider
     {
         public:
@@ -69,7 +70,6 @@ namespace cg
             int maxParallelUploadsPerGallery() const override { return 1; }
             RemoteGallery createGallery(const std::string &title) override;
             UploadedImage upload(const std::string &path, const RemoteGallery *gallery, ProgressFn progress) override;
-            RemoteGallery refreshGallery(const RemoteGallery &g) override;
             static std::string parseCsrfToken(const std::string &html);
             static std::vector<MediaEntry> parseMediaList(const std::string &html);
             static std::string parseGalleryLink(const std::string &html);
