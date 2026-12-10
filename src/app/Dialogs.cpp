@@ -706,6 +706,18 @@ namespace cg
                     folderRow("set-open-cache", "Cache", app.m_cacheDir);
                     folderRow("set-open-logs", "Logs", parentDir(log::failedLogPath()));
                     endGroup();
+                    beginGroup("author", "AUTHOR");
+                    {
+                        const float bw = 110;
+                        const float h = rowText("Lukáš Bečvář", "becvar.xyz", bw);
+                        if (ui.button(ui.id("set-web"), {x + w - pad - bw, y + h / 2 - 17, bw, 34}, "Website", "external", ButtonStyle::Ghost))
+                        {
+                            app.openUrl("https://becvar.xyz");
+                        }
+                        y += h;
+                        ++rowNo;
+                    }
+                    endGroup();
                 }
                 measured[tab] = y - top + 8;
                 ui.endScroll();
