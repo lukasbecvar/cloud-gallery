@@ -79,6 +79,12 @@ namespace cg
     {
         // kicks are coalesced: with thousands of jobs a pass is not free, and every finished upload kicks
         const int64_t now = nowMs();
+        if (m_paused)
+        {
+            m_dirty = false; // nothing to schedule; also keeps busy() from asking for frames
+            m_nextWake = 0;
+            return;
+        }
         if ((m_dirty && now - m_lastSchedule >= kScheduleIntervalMs) || (m_nextWake && now >= m_nextWake))
         {
             m_dirty = false;

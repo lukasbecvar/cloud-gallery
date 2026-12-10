@@ -40,6 +40,8 @@ namespace cg
             ~UploadQueue();
             void start();
             void kick() { m_dirty = true; }
+            void setPaused(bool paused) { m_paused = paused; m_dirty = true; } // paused: running uploads finish, no new ones start
+            bool paused() const { return m_paused; }
             void tick();
             std::vector<Active> active() const;
             double progress(const std::string &imageId, const std::string &hostId) const;
@@ -90,6 +92,7 @@ namespace cg
             ProviderRegistry &m_registry;
             std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
             bool m_dirty = true;
+            bool m_paused = false;
             int64_t m_nextWake = 0;
             int64_t m_lastSchedule = 0;
             std::map<std::string, Active> m_active;

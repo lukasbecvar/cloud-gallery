@@ -445,6 +445,7 @@ namespace cg
         }
         const SDL_PropertiesID props = SDL_GetRendererProperties(m_renderer);
         m_maxTexture = int(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 8192));
+        m_queue->setPaused(m_settings.uploadsPaused);
         m_queue->start();
         if (m_db.upgradedFrom() > 0 && m_db.upgradedFrom() < 5)
         {
@@ -1223,6 +1224,14 @@ namespace cg
         m_galleriesDirty = true;
         m_queue->kick();
         toast(n ? "Retrying " + std::to_string(n) + " uploads" : "Nothing to retry");
+    }
+
+    void App::setUploadsPaused(bool paused)
+    {
+        m_settings.uploadsPaused = paused;
+        m_settings.save();
+        m_queue->setPaused(paused);
+        toast(paused ? "Uploads paused – running ones finish, new ones wait" : "Uploads resumed");
     }
 
     void App::clearFailedUploads()

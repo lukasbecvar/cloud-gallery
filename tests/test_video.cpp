@@ -966,6 +966,51 @@ TEST_CASE("video posters survive clearing the cache")
     fs::remove_all(dir);
 }
 
+TEST_CASE("paused uploads wait until resumed")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-pause-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Database db;
+    REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+    const auto gallery = db.createGallery("Pause", {"pixhost"});
+    const std::string staged = joinPath(dir, "a.jpg");
+    REQUIRE(writeFileAtomic(staged, Bytes{1, 2, 3}));
+    ImageRow img;
+    img.galleryId = gallery.id;
+    img.originalFilename = "a.jpg";
+    img.mime = "image/jpeg";
+    img.sha256 = sha256Hex(Bytes{1, 2, 3});
+    img.stagedPath = staged;
+    db.insertImage(img, {"pixhost"});
+    ProviderRegistry registry;
+    registry.replaceProvider(std::make_unique<FakeSyncProvider>("pixhost"));
+    UploadQueue queue(db, registry);
+    queue.workDir = dir;
+    queue.setPaused(true);
+    queue.start();
+    auto run = [&](int ms)
+    {
+        for (int i = 0; i < ms / 10; ++i)
+        {
+            MainQueue::drain();
+            queue.tick();
+            SDL_Delay(10);
+        }
+        return db.imageHosts(img.id).front().status;
+    };
+    CHECK(run(300) == HostStatus::Pending);
+    CHECK_FALSE(queue.busy()); // a paused queue does not keep the UI drawing
+    queue.setPaused(false);
+    std::string status;
+    for (int i = 0; i < 50 && status != HostStatus::Ok; ++i)
+    {
+        status = run(100);
+    }
+    CHECK(status == HostStatus::Ok);
+    fs::remove_all(dir);
+}
+
 TEST_CASE("sync actually uploads missing photo copies")
 {
     namespace fs = std::filesystem;

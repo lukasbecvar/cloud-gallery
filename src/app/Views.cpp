@@ -1467,7 +1467,7 @@ namespace cg
         }
         if (app.m_statPending > 0)
         {
-            return "Backing up · " + std::to_string(app.m_statPending) + " left";
+            return (app.m_queue->paused() ? "Uploads paused · " : "Backing up · ") + std::to_string(app.m_statPending) + " left";
         }
         if (app.m_statFailed > 0)
         {
@@ -1560,8 +1560,18 @@ namespace cg
 
         const std::string downText = downloads == 0 ? (compact ? "0" : "No downloads") : (compact ? std::to_string(downloads) : "Downloading " + std::to_string(downloads));
         segment("sb-down", "download", downText, downloads > 0 ? t.text : t.textDim, downloads > 0, downValue, photos > 0 || downValue <= 0.f, App::Transfers::Downloads, "Downloads: video parts from Catbox and images from the hosts");
-        const std::string upText = app.m_importing > 0 ? (compact ? "…" : "Preparing " + std::to_string(app.m_importing)) : uploadsLeft == 0 ? (compact ? "0" : "No uploads") : (compact ? std::to_string(uploadsLeft) : "Uploading · " + std::to_string(uploadsLeft) + " left");
-        segment("sb-up", "cloud-upload", upText, uploadsLeft > 0 ? t.text : t.textDim, uploadsLeft > 0, upValue, active.empty(), App::Transfers::Uploads, "Uploads to the hosts");
+        const bool paused = app.m_queue->paused();
+        const std::string upText = app.m_importing > 0 ? (compact ? "…" : "Preparing " + std::to_string(app.m_importing)) : paused ? (compact ? "II" : "Paused · " + std::to_string(uploadsLeft) + " waiting") : uploadsLeft == 0 ? (compact ? "0" : "No uploads") : (compact ? std::to_string(uploadsLeft) : "Uploading · " + std::to_string(uploadsLeft) + " left");
+        segment("sb-up", paused ? "pause" : "cloud-upload", upText, paused ? t.warning : uploadsLeft > 0 ? t.text : t.textDim, uploadsLeft > 0 && !paused, upValue, active.empty(), App::Transfers::Uploads, paused ? "Uploads are paused" : "Uploads to the hosts");
+        {
+            // quick pause / resume next to the upload indicator
+            const Rect pr{x - 30, r.y + 2, 28, r.h - 4};
+            x -= 30;
+            if (ui.iconButton(ui.id("sb-pause"), pr, paused ? "play" : "pause", paused ? "Resume uploads" : "Pause uploads", paused ? t.warning : t.textDim))
+            {
+                app.setUploadsPaused(!paused);
+            }
+        }
         if (app.m_statFailed > 0)
         {
             segment("sb-failed", "alert", compact ? std::to_string(app.m_statFailed) : std::to_string(app.m_statFailed) + " failed", t.danger, false, 0, false, App::Transfers::Uploads, "Failed uploads: Retry or Clear");
@@ -1618,6 +1628,14 @@ namespace cg
         g.strokeRect(r, t.border, 8);
         g.icon(uploads ? "cloud-upload" : "download", {r.x + 14, r.y + 14, 18, 18}, t.accent);
         g.textIn(FontWeight::SemiBold, 14, {r.x + 40, r.y + 8, r.w - 90, 30}, uploads ? "Uploads" : "Downloads", t.text);
+        if (uploads)
+        {
+            const bool paused = app.m_queue->paused();
+            if (ui.button(ui.id("tr-pause"), {r.right() - 150, r.y + 8, 104, 30}, paused ? "Resume" : "Pause", paused ? "play" : "pause", ButtonStyle::Ghost))
+            {
+                app.setUploadsPaused(!paused);
+            }
+        }
         if (ui.iconButton(ui.id("tr-close"), {r.right() - 40, r.y + 7, 32, 32}, "close", "Close"))
         {
             app.m_transfers = App::Transfers::None;
@@ -1642,7 +1660,7 @@ namespace cg
             }
             if (active.empty())
             {
-                empty(app.m_statPending > 0 ? "Waiting for a free slot or for originals to download…" : "Nothing is uploading");
+                empty(app.m_queue->paused() ? "Uploads are paused" : app.m_statPending > 0 ? "Waiting for a free slot or for originals to download…" : "Nothing is uploading");
             }
             if (app.m_statPending > int(active.size()))
             {
