@@ -26,6 +26,7 @@ namespace cg
     inline constexpr const char *kAppName = "Cloud Gallery";
     inline constexpr const char *kAppVersion = CG_VERSION;
     inline constexpr const char *kAllImagesId = "*all*";
+    inline constexpr const char *kSearchId = "*search*"; // results of the search field across every gallery
 
     struct TexEntry
     {
@@ -116,7 +117,10 @@ namespace cg
             void selectGallery(const std::string &id);
             const GalleryRow *currentGallery() const;
             bool allMode() const { return m_current == kAllImagesId; }
-            std::string &imageSort() { return allMode() ? m_settings.allImageSort : m_settings.imageSort; } // per-view sort mode
+            bool searchMode() const { return m_current == kSearchId; }
+            bool virtualView() const { return allMode() || searchMode(); } // images of several galleries: no adding, no own order
+            std::string &imageSort() { return virtualView() ? m_settings.allImageSort : m_settings.imageSort; } // per-view sort mode
+            void onSearchChanged();
             void reshuffle();
             void applySortToGalleries();
             void applySortToImages();
@@ -201,7 +205,8 @@ namespace cg
             std::map<std::string, TexEntry> m_textures;
             uint64_t m_frameNo = 0;
             int m_maxTexture = 8192;
-            std::string m_search;
+            std::string m_search, m_shownSearch; // m_shownSearch: what the results were made for
+            std::string m_beforeSearch; // the view to go back to when the search is cleared
             bool m_drawerOpen = false;
             enum class Transfers { None, Uploads, Downloads };
             Transfers m_transfers = Transfers::None; // popup above the status bar

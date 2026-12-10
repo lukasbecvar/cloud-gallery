@@ -417,7 +417,7 @@ namespace cg
         };
         m_queue->onImageChanged = [this](const std::string &galleryId, const std::string &imageId)
         {
-            if (galleryId == m_current || allMode())
+            if (galleryId == m_current || virtualView())
             {
                 refreshImage(imageId);
             }
@@ -521,11 +521,11 @@ namespace cg
     void App::reloadGalleries()
     {
         m_galleries = m_db.galleries();
-        m_currentHosts = allMode() || m_current.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(m_current);
+        m_currentHosts = virtualView() || m_current.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(m_current);
         applySortToGalleries();
         m_galleriesDirty = false;
         m_lastGalleriesReload = nowMs();
-        if (allMode())
+        if (virtualView())
         {
             m_imagesDirty = true; // follows the gallery order
         }
@@ -555,7 +555,37 @@ namespace cg
     void App::reloadImages()
     {
         m_images.clear();
-        if (allMode())
+        if (searchMode())
+        {
+            // every gallery, photos and videos, by file name
+            std::map<std::string, std::vector<ImageHostRow>> hosts;
+            for (ImageHostRow &h : m_db.allImageHosts())
+            {
+                hosts[h.imageId].push_back(std::move(h));
+            }
+            m_shownSearch = trim(m_search);
+            for (const GalleryRow &gal : m_galleries)
+            {
+                for (ImageRow &r : m_db.images(gal.id))
+                {
+                    if (m_shownSearch.empty() || !containsI(r.originalFilename, m_shownSearch))
+                    {
+                        continue;
+                    }
+                    ImageItem it;
+                    it.hosts = hosts[r.id];
+                    if (isVideoMime(r.mime))
+                    {
+                        it.parts = m_db.mediaParts(r.id);
+                        it.partHosts = m_db.partHostsForImage(r.id);
+                        it.hosts.clear();
+                    }
+                    it.row = std::move(r);
+                    m_images.push_back(std::move(it));
+                }
+            }
+        }
+        else if (allMode())
         {
             std::map<std::string, std::vector<ImageHostRow>> hosts;
             for (ImageHostRow &h : m_db.allImageHosts())
@@ -661,6 +691,34 @@ namespace cg
         }
     }
 
+    void App::onSearchChanged()
+    {
+        const std::string q = trim(m_search);
+        if (q.empty())
+        {
+            if (searchMode())
+            {
+                const std::string back = m_beforeSearch;
+                const bool exists = back == kAllImagesId || std::any_of(m_galleries.begin(), m_galleries.end(), [&](const GalleryRow &g) { return g.id == back; });
+                m_current.clear();
+                selectGallery(exists ? back : (m_galleries.empty() ? std::string() : m_galleries.front().id));
+            }
+            return;
+        }
+        if (!searchMode())
+        {
+            m_beforeSearch = m_current;
+            resetVideo(false);
+            m_viewer.open = false;
+            m_current = kSearchId;
+            m_currentHosts.clear();
+        }
+        if (q != m_shownSearch)
+        {
+            reloadImages(); // a scan of the names; quick enough to follow the typing
+        }
+    }
+
     void App::selectGallery(const std::string &id)
     {
         if (id == m_current && !m_imagesDirty)
@@ -669,7 +727,7 @@ namespace cg
         }
         resetVideo(false);
         m_current = id;
-        m_currentHosts = allMode() || id.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(id);
+        m_currentHosts = id == kAllImagesId || id == kSearchId || id.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(id);
         m_viewer.open = false;
         reloadImages();
         m_loader->cancelPending(); // thumbnails of the previous gallery are no longer needed
@@ -865,7 +923,7 @@ namespace cg
                 m_importing -= int(ready.size());
                 if (added > 0)
                 {
-                    if (b.galleryId == m_current || allMode())
+                    if (b.galleryId == m_current || virtualView())
                     {
                         m_imagesDirty = true;
                     }
@@ -1084,9 +1142,9 @@ namespace cg
 
     void App::commitImageOrder()
     {
-        if (allMode())
+        if (virtualView())
         {
-            return; // the "All images" view has no order of its own
+            return; // "All images" and search results have no order of their own
         }
         std::vector<std::string> ids;
         for (const auto &it : m_images)
@@ -1162,7 +1220,7 @@ namespace cg
     std::string App::galleryCode(const std::string &galleryId, const std::string &format)
     {
         std::vector<std::string> parts;
-        if (galleryId == kAllImagesId)
+        if (galleryId == kAllImagesId || galleryId == kSearchId)
         {
             for (const ImageItem &it : m_images)
             {

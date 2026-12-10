@@ -252,9 +252,9 @@ namespace cg
         {
             g.textIn(FontWeight::Regular, 13, {r.x + 48 + nameW, r.y, r.w - 360 - nameW, r.h}, "—  " + gal->name, t.textDim);
         }
-        else if (app.allMode())
+        else if (app.virtualView())
         {
-            g.textIn(FontWeight::Regular, 13, {r.x + 48 + nameW, r.y, r.w - 360 - nameW, r.h}, "—  All images", t.textDim);
+            g.textIn(FontWeight::Regular, 13, {r.x + 48 + nameW, r.y, r.w - 360 - nameW, r.h}, app.searchMode() ? "—  Search" : "—  All images", t.textDim);
         }
         const bool maximized = (SDL_GetWindowFlags(app.m_window) & SDL_WINDOW_MAXIMIZED) != 0;
         app.m_chrome.maximized = maximized;
@@ -445,9 +445,13 @@ namespace cg
         }
         y += 26;
 
-        if (app.m_galleries.size() > 3)
+        if (!app.m_galleries.empty())
         {
-            ui.textField(ui.id("search"), {r.x + pad, y, r.w - 2 * pad, 34}, app.m_search, "Search galleries…", "search");
+            ui.textField(ui.id("search"), {r.x + pad, y, r.w - 2 * pad, 34}, app.m_search, "Search all galleries…", "search");
+            if (trim(app.m_search) != app.m_shownSearch || (trim(app.m_search).empty() && app.searchMode()))
+            {
+                app.onSearchChanged();
+            }
             y += 34 + 10;
         }
 
@@ -455,9 +459,17 @@ namespace cg
         const float footerH = mobileMenu ? 108 : 52;
         const Rect listR{r.x, y, r.w, std::max(0.f, r.bottom() - footerH - y)};
         std::vector<int> visible;
+        std::set<std::string> withResults; // galleries that hold a found photo or video
+        if (app.searchMode())
+        {
+            for (const ImageItem &it : app.m_images)
+            {
+                withResults.insert(it.row.galleryId);
+            }
+        }
         for (int i = 0; i < int(app.m_galleries.size()); ++i)
         {
-            if (app.m_search.empty() || containsI(app.m_galleries[i].name, app.m_search))
+            if (app.m_search.empty() || containsI(app.m_galleries[i].name, app.m_search) || withResults.count(app.m_galleries[i].id))
             {
                 visible.push_back(i);
             }
@@ -659,7 +671,7 @@ namespace cg
         Gfx &g = ui.g;
         const Theme &t = ui.t;
         const GalleryRow *gal = app.currentGallery();
-        const bool all = app.allMode();
+        const bool all = app.virtualView();
         if (!gal && !all)
         {
             if (!app.m_galleries.empty())
@@ -673,8 +685,8 @@ namespace cg
             app.selectGallery(std::string());
             return;
         }
-        const std::string gid = all ? std::string(kAllImagesId) : gal->id;
-        const std::string title = all ? std::string("All images") : gal->name;
+        const std::string gid = all ? app.m_current : gal->id;
+        const std::string title = app.searchMode() ? "Search: “" + app.m_shownSearch + "”" : all ? std::string("All images") : gal->name;
         const float padX = narrow ? 10 : 24;
         float x = r.x + padX;
         const float hy = r.y + 14, hh = 42;
@@ -854,14 +866,24 @@ namespace cg
             }
             tr -= 40;
         }
-        const std::string summary = all ? images(int(app.m_images.size())) + "  ·  " + std::to_string(app.m_galleries.size()) + (app.m_galleries.size() == 1 ? " gallery" : " galleries") : images(int(app.m_images.size())) + "  ·  " + join(hostNames, ", ");
+        size_t galleryCount = app.m_galleries.size();
+        if (app.searchMode())
+        {
+            std::set<std::string> ids;
+            for (const ImageItem &it : app.m_images)
+            {
+                ids.insert(it.row.galleryId);
+            }
+            galleryCount = ids.size();
+        }
+        const std::string summary = all ? images(int(app.m_images.size())) + "  ·  " + (app.searchMode() ? "in " : "") + std::to_string(galleryCount) + (galleryCount == 1 ? " gallery" : " galleries") : images(int(app.m_images.size())) + "  ·  " + join(hostNames, ", ");
         g.textIn(FontWeight::Regular, 13, {r.x + padX, ty, tr - r.x - padX, tbh}, summary, t.textDim);
 
         // content
         const Rect content{r.x, ty + tbh + 8, r.w, r.bottom() - (ty + tbh + 8)};
         if (app.m_images.empty() && all)
         {
-            g.textIn(FontWeight::Regular, 15, {content.x, content.cy() - 40, content.w, 24}, "No images yet – add some to a gallery", t.textDim, 1);
+            g.textIn(FontWeight::Regular, 15, {content.x, content.cy() - 40, content.w, 24}, app.searchMode() ? "No photo or video name contains “" + app.m_shownSearch + "”" : "No images yet – add some to a gallery", t.textDim, 1);
             return;
         }
         if (app.m_images.empty())
@@ -1084,7 +1106,7 @@ namespace cg
         {
             openImageMenu(app, ui, index, ui.in.mx, ui.in.my);
         }
-        if (app.imageSort() == "custom" && !app.allMode() && ((h.longPressed && !ui.in.touch) || h.dragStarted))
+        if (app.imageSort() == "custom" && !app.virtualView() && ((h.longPressed && !ui.in.touch) || h.dragStarted))
         {
             app.m_drag = {};
             app.m_drag.active = true;
@@ -1298,7 +1320,7 @@ namespace cg
             {
                 openImageMenu(app, ui, i, ui.in.mx, ui.in.my);
             }
-            if (app.imageSort() == "custom" && !app.allMode() && ((h.longPressed && !ui.in.touch) || h.dragStarted))
+            if (app.imageSort() == "custom" && !app.virtualView() && ((h.longPressed && !ui.in.touch) || h.dragStarted))
             {
                 drag = {};
                 drag.active = true;
