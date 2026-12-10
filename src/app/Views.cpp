@@ -108,6 +108,18 @@ namespace cg
         ui.redraw();
     }
 
+    void Views::defaultThumb(Ui &ui, const Rect &r, bool video)
+    {
+        // same look for every item without a picture: the theme surface with a photo icon (videos get their play badge on top)
+        Gfx &g = ui.g;
+        const Theme &t = ui.t;
+        if (!video)
+        {
+            const float s = std::clamp(std::min(r.w, r.h) * 0.34f, 18.f, 68.f);
+            g.icon("image", {r.cx() - s / 2, r.cy() - s / 2, s, s}, t.textDim.alpha(0.55f));
+        }
+    }
+
     bool Views::restoreOverlay(App &app, Ui &ui, const ImageItem &it, const Rect &r, Ui::Id id, bool compact, bool onImage)
     {
         Gfx &g = ui.g;
@@ -927,16 +939,16 @@ namespace cg
         else if (isVideoMime(it.row.mime))
         {
             // a remote-only video has no frame until it is opened (downloaded); that is not an error
+            defaultThumb(ui, card, true);
             if (!app.videoRestore(it.row.id))
             {
-                g.textIn(FontWeight::Regular, 12, {card.x, card.cy() + 30, card.w, 18}, "Not downloaded · open to play", t.textDim, 1, true);
+                g.textIn(FontWeight::Regular, 12, {card.x + 8, card.cy() + 30, card.w - 16, 18}, "Not downloaded · open to play", t.textDim, 1, true);
             }
         }
         else
         {
-            g.icon("alert", {card.cx() - 13, card.cy() - 30, 26, 26}, t.textDim);
-            g.textIn(FontWeight::Regular, 13, {card.x, card.cy() + 2, card.w, 18}, "Unavailable", t.textDim, 1);
-            g.textIn(FontWeight::Regular, 11, {card.x, card.cy() + 20, card.w, 16}, "click to retry", t.textDim.alpha(0.7f), 1);
+            defaultThumb(ui, card, false);
+            g.textIn(FontWeight::Regular, 11, {card.x + 8, card.cy() + std::clamp(card.h * 0.17f, 18.f, 34.f) + 6, card.w - 16, 16}, "Unavailable · click to retry", t.textDim.alpha(0.8f), 1, true);
             if (h.hovered)
             {
                 ui.tooltip(tex->error);
@@ -1195,7 +1207,11 @@ namespace cg
             }
             else if (!app.videoRestore(it.row.id))
             {
-                g.icon("alert", th.inset(16), t.textDim);
+                defaultThumb(ui, th, isVideoMime(it.row.mime));
+                if (!isVideoMime(it.row.mime) && ui.hovering(th))
+                {
+                    ui.tooltip(tex->error);
+                }
             }
             const bool restoring = isVideoMime(it.row.mime) && restoreOverlay(app, ui, it, th, id, true, tex->tex != nullptr);
             if (isVideoMime(it.row.mime) && !restoring)

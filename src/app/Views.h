@@ -10,6 +10,7 @@ namespace cg
         static void drawToast(App &app, Ui &ui);
         static void spinner(Ui &ui, float cx, float cy, float r, Color c);
         static void shimmer(Ui &ui, const Rect &r, float radius, bool downloading); // placeholder while an image loads
+        static void defaultThumb(Ui &ui, const Rect &r, bool video); // item without a picture (not downloaded or unavailable)
         static bool restoreOverlay(App &app, Ui &ui, const ImageItem &it, const Rect &r, Ui::Id id, bool compact, bool onImage); // remote video download progress; true while visible
         static std::string images(int n);
         static void openImageMenu(App &app, Ui &ui, int index, float x, float y);
