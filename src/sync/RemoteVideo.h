@@ -30,13 +30,15 @@ namespace cg
         public:
             static constexpr int64_t kBlock = 2 * 1024 * 1024;
             static constexpr size_t kMaxBlocks = 48; // ~96 MiB of memory at most
-            static constexpr int kReadAhead = 3;
+            static constexpr int kReadAhead = 8; // ~16 MiB ahead of the player
+            static constexpr int kFetchThreads = 2; // read-ahead blocks are fetched in parallel
             using Fetch = std::function<bool(const std::string &url, int64_t first, int64_t last, std::vector<uint8_t> &out, const std::function<bool()> &cancelled)>;
             RemotePartsSource(std::vector<RemotePart> parts, int64_t total, Fetch fetch = {}); // default fetch: HTTP Range
             ~RemotePartsSource() override;
             int64_t size() const override { return m_total; }
             int read(int64_t offset, uint8_t *buf, int size) override;
             void cancel() override;
+            bool prebuffer(int blocks, int timeoutMs) override;
             int64_t bytesFetched() const { return m_fetched.load(); }
 
         private:
@@ -57,6 +59,6 @@ namespace cg
             int64_t m_wanted = -1; // the block the player read last; the read-ahead follows it
             std::atomic<bool> m_cancelled{false};
             std::atomic<int64_t> m_fetched{0};
-            std::thread m_prefetch;
+            std::vector<std::thread> m_prefetch;
     };
 }

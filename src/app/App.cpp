@@ -2155,6 +2155,10 @@ namespace cg
             auto player = std::make_shared<std::unique_ptr<VideoPlayer>>(std::make_unique<VideoPlayer>());
             std::string error;
             const bool ok = (*player)->openSource(source, &error); // reads the headers over the network
+            if (ok)
+            {
+                source->prebuffer(3, 8000); // a few blocks ahead before it starts, so playback does not stall right away
+            }
             MainQueue::post([this, alive, imageId, player, ok, error, play]
             {
                 if (!*alive || m_videoImageId != imageId || !m_viewer.open)

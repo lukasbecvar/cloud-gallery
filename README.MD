@@ -161,7 +161,8 @@ the percentage and `Part N/M`, list rows a small ring and the details; it fades 
 on failure (click to try again). Photos that are being downloaded from a host show an animated placeholder. Remote-only videos are not downloaded for startup prefetch or list thumbnails;
 the first frame is kept as a poster in `video-posters/` in the data folder (not in the cache, so clearing the cache keeps
 it), otherwise the list shows a "Not downloaded" placeholder. A video that is only on Catbox **streams** when it is opened: the player reads the parts with HTTP Range requests
-(Catbox answers them with 206) in 2 MiB blocks, reads a few blocks ahead, keeps ~96 MiB for seeking back and saves the
+(Catbox answers them with 206) in 2 MiB blocks, buffers 3 blocks before playback starts, reads 8 blocks (~16 MiB) ahead with 2 parallel downloads,
+keeps ~96 MiB for seeking back and saves the
 first frame as the poster – nothing is downloaded completely. Full restoration (download, check every part and the
 whole file) runs for **Save original…**. Restoration keeps running when you switch to another image; returning
 rejoins it without restarting, and matching pending requests share the same download. **Closing or leaving a video does

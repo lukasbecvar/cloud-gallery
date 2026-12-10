@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "net/Http.h"
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 
 namespace cg
@@ -24,15 +25,18 @@ namespace cg
                 return true;
             };
         }
-        m_prefetch = std::thread([this] { prefetchLoop(); });
+        for (int i = 0; i < kFetchThreads; ++i)
+        {
+            m_prefetch.emplace_back([this] { prefetchLoop(); });
+        }
     }
 
     RemotePartsSource::~RemotePartsSource()
     {
         cancel();
-        if (m_prefetch.joinable())
+        for (std::thread &t : m_prefetch)
         {
-            m_prefetch.join();
+            t.join();
         }
     }
 
@@ -40,6 +44,35 @@ namespace cg
     {
         m_cancelled = true;
         m_cv.notify_all();
+    }
+
+    bool RemotePartsSource::prebuffer(int blocks, int timeoutMs)
+    {
+        const int64_t last = (m_total + kBlock - 1) / kBlock - 1;
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+        std::unique_lock l(m_mutex);
+        for (;;)
+        {
+            if (m_cancelled)
+            {
+                return false;
+            }
+            // the blocks right after the one the player reads now (it moves while the headers and first frames are read)
+            const int64_t from = std::max<int64_t>(m_wanted, 0);
+            bool ready = true;
+            for (int64_t i = from; i <= std::min(last, from + blocks); ++i)
+            {
+                ready = ready && m_blocks.count(i) > 0;
+            }
+            if (ready)
+            {
+                return true;
+            }
+            if (m_cv.wait_until(l, deadline) == std::cv_status::timeout)
+            {
+                return false; // play anyway; the read-ahead keeps going
+            }
+        }
     }
 
     bool RemotePartsSource::fetchBlock(int64_t index, std::vector<uint8_t> &out)

@@ -39,6 +39,7 @@ namespace cg
             virtual int64_t size() const = 0;
             virtual int read(int64_t offset, uint8_t *buf, int size) = 0; // bytes read, 0 at the end, -1 on error
             virtual void cancel() {} // unblock a read in progress: the player is closing
+            virtual bool prebuffer(int blocks, int timeoutMs) { (void)blocks; (void)timeoutMs; return true; } // wait until data ahead of the read position is ready
     };
 
     class VideoPlayer
