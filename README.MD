@@ -65,37 +65,6 @@ Docker and compiler output is indented below the step it belongs to. Colours are
 - **Window:** custom title bar, dark and light theme, HiDPI, touch support (long press = menu).
 - **Command line:** `--data-dir DIR` (portable mode), `--new-gallery "Name" files…`, `--export/--import file`, `--size WxH`, `--screenshot file.png`, `CG_DEBUG=1`.
 
-## Data
-| | Linux | Windows | Android |
-|---|---|---|---|
-| database, settings, log | `~/.local/share/Cloud Gallery/` | `%APPDATA%\Cloud Gallery\` | app internal storage |
-| image cache | `~/.cache/cloud-gallery/` | `%USERPROFILE%\.cache\cloud-gallery\` | `$HOME/.cache/cloud-gallery/` (app-private fallback) |
-
-`--data-dir DIR` uses portable mode and keeps cache in `DIR/cache`. Failed-upload details are in `logs/failed-uploads.log` under the app data directory (`DIR` in portable mode).
-
-## Layout
-```
-Dockerfile, build.sh, start.sh, clean.sh    build (everything runs in Docker)
-scripts/lib.sh                              shared output helpers of the build scripts
-.github/workflows/                          CI tests, release packages
-src/core     types, utilities (UTF-8, files, SHA-256), log, threads
-src/net      HTTP client (libcurl, cookies, multipart, embedded CA bundle), HTML (gumbo)
-src/hosts    Pixhost / Imgbox / ImageBam / Catbox + registry
-src/db       SQLite + migrations, export/import
-src/media    image and video decoding/encoding, EXIF, resizing, compression, FFmpeg player
-src/sync     upload queue, image loading and cache
-src/ui       custom UI toolkit: drawing, fonts, icons, widgets, scrolling, menus
-src/app      app state, screens, viewer, dialogs, main
-assets/      fonts, icons, CA bundle (embedded in the binary)
-packaging/   .desktop, Debian control, Fedora spec, Android manifest
-tests/       doctest + recorded host responses (fixtures)
-```
-
-## Adding a host
-1. Implement `cg::HostProvider` (`src/hosts/Providers.*`). A video-only host returns `false` from `storesPhotos()`. Calls are blocking and run on worker threads, so they must be thread-safe. Write parsing as static functions with tests on fixtures. Report format changes with `HostError::formatChanged` and size limits with `HostError::Kind::TooLarge`. Never log secrets and never change the image bytes (the SHA-256 check would fail).
-2. Register it in `ProviderRegistry`.
-3. Document it in the [Hosts](#hosts) section below (upload flow, limits, risks).
-
 ## Hosts
 All hosts are used anonymously, with no account. The app stores the links (page, direct, thumbnail, edit/delete) in its database. It never changes the file bytes, because loading checks the SHA-256.
 Pixhost, Imgbox and ImageBam are the **photo hosts** (Settings → Hosts: which of them get new photos, and the download order).
@@ -143,35 +112,6 @@ Catbox is the **video host** only: it stores video parts and is not listed among
 - Some hosts return a placeholder image instead of an error. The SHA-256 check rejects it and the next host is tried.
 - HTTP 429 is handled as rate limiting, with growing back-off.
 - Catbox deletes anonymous files after 2 years without access and has no galleries, thumbnails or delete links. Its rules forbid commercial use and full TV/anime episodes.
-
-## Videos
-Video files can be added alongside images. FFmpeg probes supported videos, creates a first-frame thumbnail, and drives
-in-app playback with **play/pause, seeking, volume, full screen, info, per-part links and save-original**. The
-picture always fits the screen (scaled up or down, aspect ratio kept) or, with **Z**, fills it and crops the edges; the
-controls float over it and hide during playback. Click plays/pauses, double click toggles full screen; the seek bar shows
-the time under the pointer. Keys: Space/K play, ←/→ 5 s, J/L 10 s, 0–9 jump to 0–90 %, ↑/↓ volume, M mute, F full
-screen, I info, Esc close. Videos always
-go to Catbox, independent of the photo hosts chosen for a gallery.
-The original video is copied to local staging. Its raw byte stream is split into ordered ~190 MiB `.part` chunks. Each
-part has its own SHA-256 checksum and receives **one Catbox copy**, retrying transient failures per part. A local or
-remote original is reconstructed in part order and every part is checked again before playback or saving. Concatenating
-the retrieved `.part` chunks in `part_index` order also restores the original video byte-for-byte. Remote restoration runs off the UI thread and shows current part `N/M`, percentage,
-downloaded/total bytes and a progress bar, in the viewer and directly in the gallery: grid tiles show a progress ring with
-the percentage and `Part N/M`, list rows a small ring and the details; it fades out when done and turns red with the reason
-on failure (click to try again). Photos that are being downloaded from a host show an animated placeholder. Remote-only videos are not downloaded for startup prefetch or list thumbnails;
-the first frame is kept as a poster in `video-posters/` in the data folder (not in the cache, so clearing the cache keeps
-it), otherwise the list shows a "Not downloaded" placeholder. A video that is only on Catbox **streams** when it is opened: the player reads the parts with HTTP Range requests
-(Catbox answers them with 206) in 2 MiB blocks, buffers 3 blocks before playback starts, reads 8 blocks (~16 MiB) ahead with 2 parallel downloads,
-keeps ~96 MiB for seeking back and saves the
-first frame as the poster – nothing is downloaded completely. Full restoration (download, check every part and the
-whole file) runs for **Save original…**. Restoration keeps running when you switch to another image; returning
-rejoins it without restarting, and matching pending requests share the same download. **Closing or leaving a video does
-not cancel it**; the current `.part`, remaining parts, verification and result delivery continue in the background. Cached
-or staged videos are untouched. Explicit **Retry**, removing the video or shutting down the app cancels in-flight work;
-temporary files are cleaned up.
-Catbox applies its rules to every part: anonymous files are deleted after **2 years without access**, there is no early
-delete or recovery, and Catbox **forbids commercial use and full TV/anime episodes**. Keep backups. See *Catbox* above
-for blocked file types and service restrictions; app-generated video thumbnails stay local.
 
 ## Third-party components
 Cloud Gallery is a single static binary; these components are compiled into it.
