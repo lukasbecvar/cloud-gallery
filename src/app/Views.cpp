@@ -597,13 +597,25 @@ namespace cg
             app.openDialog(App::Dialog::Settings);
             app.m_drawerOpen = false;
         };
-        if (mobileMenu)
+        auto settingsRow = [&](const Rect &row) // icon and label: the whole row opens Settings
         {
-            if (ui.iconButton(ui.id("settings"), {footer.x + pad - 4, footer.y + 4, 36, 36}, "settings", "Settings"))
+            const Ui::Hit h = ui.interact(ui.id("settings"), row);
+            const float hv = ui.anim(ui.id("settings") ^ 1, h.hovered ? 1.f : 0.f, 20.f);
+            g.fillRect(row, t.hover.alpha(hv), t.radius);
+            g.icon("settings", {row.x + 10, row.cy() - 10, 20, 20}, t.textDim.mix(t.text, hv));
+            g.textIn(FontWeight::Regular, 13, {row.x + 40, row.y, row.w - 48, row.h}, "Settings", t.textDim.mix(t.text, hv));
+            if (h.hovered)
+            {
+                ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
+            }
+            if (h.clicked)
             {
                 openSettings();
             }
-            g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, 44}, "Settings", t.textDim);
+        };
+        if (mobileMenu)
+        {
+            settingsRow({footer.x + pad - 6, footer.y + 4, footer.w - 2 * pad + 12, 40});
             if (ui.button(ui.id("new-gallery-bottom"), {footer.x + pad, footer.y + 52, footer.w - 2 * pad, 44}, "New gallery", "plus", ButtonStyle::Primary))
             {
                 openNewGallery();
@@ -611,11 +623,7 @@ namespace cg
         }
         else
         {
-            if (ui.iconButton(ui.id("settings"), {footer.x + pad - 4, footer.cy() - 18, 36, 36}, "settings", "Settings"))
-            {
-                openSettings();
-            }
-            g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, footer.h}, "Settings", t.textDim);
+            settingsRow({footer.x + pad - 6, footer.cy() - 20, footer.w - 2 * pad + 12, 40});
         }
     }
 
