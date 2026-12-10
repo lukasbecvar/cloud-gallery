@@ -33,7 +33,8 @@ namespace cg
         int position = 0;
         int imageCount = 0;
         int pendingCount = 0;
-        int failedCount = 0;
+        int failedCount = 0;  // failed copies of items below their minimum copies (red)
+        int warningCount = 0; // failed copies of items that still have them (a photo on 2 of 3 hosts: yellow)
     };
 
     struct GalleryHostRow
@@ -132,6 +133,7 @@ namespace cg
     {
         public:
             static constexpr int kSchemaVersion = 7;
+            static constexpr int kMinPhotoCopies = 2; // same as UploadQueue::kMinCopies (galleries() splits failures with it)
             static constexpr int kExportVersion = 2;
             Database() = default;
             ~Database();

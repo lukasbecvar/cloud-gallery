@@ -20,7 +20,7 @@ namespace cg
         public:
             static constexpr int kMaxPerHost = 2;
             static constexpr int kMaxAttempts = 6;
-            static constexpr int kMinCopies = 2;
+            static constexpr int kMinCopies = Database::kMinPhotoCopies;
             static constexpr int kMaxCompressions = 6;
             static constexpr int64_t kScheduleIntervalMs = 150;
             static constexpr int kMaxRestores = 2; // originals downloaded at the same time (Sync would otherwise fetch the whole library at once)

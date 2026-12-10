@@ -291,11 +291,15 @@ TEST_CASE("a failed extra host is a warning, fewer than 2 copies a failure")
     StatusCounts c = db.statusCounts(2);
     CHECK(c.failed == 0);
     CHECK(c.warning == 1);
+    CHECK(db.gallery(g.id)->failedCount == 0); // the gallery's dot: yellow
+    CHECK(db.gallery(g.id)->warningCount == 1);
     add("one.jpg", 1); // 1 of 3 stored: both failed copies are a problem
     c = db.statusCounts(2);
     CHECK(c.failed == 2);
     CHECK(c.warning == 1);
     CHECK(c.pending == 0);
+    CHECK(db.gallery(g.id)->failedCount == 2); // red now
+    CHECK(db.gallery(g.id)->warningCount == 1);
 
     // still in the queue: a failure is not a problem while the item can still reach 2 copies
     ImageRow img;

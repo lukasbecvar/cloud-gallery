@@ -531,10 +531,15 @@ namespace cg
                 spinner(ui, row.right() - 26, row.cy(), 7, t.accent);
                 rightPad = 40;
             }
-            else if (gal.failedCount > 0)
+            else if (gal.failedCount > 0 || gal.warningCount > 0)
             {
-                g.fillRect({row.right() - 30, row.cy() - 4, 8, 8}, t.danger, 4);
+                // red: something has fewer than 2 copies; yellow: only an extra host failed (e.g. 2 of 3)
+                g.fillRect({row.right() - 30, row.cy() - 4, 8, 8}, gal.failedCount > 0 ? t.danger : t.warning, 4);
                 rightPad = 40;
+                if (ui.hovering({row.right() - 36, row.cy() - 10, 20, 20}))
+                {
+                    ui.tooltip(gal.failedCount > 0 ? std::to_string(gal.failedCount) + " failed uploads – some items have fewer than 2 copies" : std::to_string(gal.warningCount) + (gal.warningCount == 1 ? " extra copy" : " extra copies") + " failed – every item still has 2 copies");
+                }
             }
             g.textIn(selected ? FontWeight::SemiBold : FontWeight::Regular, 14, {tx, row.y + 11, row.right() - tx - rightPad, 20}, gal.name, t.text);
             g.textIn(FontWeight::Regular, 12, {tx, row.y + 32, row.right() - tx - rightPad, 18}, images(gal.imageCount), t.textDim);

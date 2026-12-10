@@ -294,11 +294,7 @@ namespace cg
             " (SELECT COUNT(*) FROM image_hosts ih JOIN images i ON i.id = ih.image_id"
             "   WHERE i.gallery_id = g.id AND ih.status IN ('pending','uploading')) +"
             " (SELECT COUNT(*) FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id JOIN images i ON i.id = p.image_id"
-            "   WHERE i.gallery_id = g.id AND ph.status IN ('pending','uploading')),"
-            " (SELECT COUNT(*) FROM image_hosts ih JOIN images i ON i.id = ih.image_id"
-            "   WHERE i.gallery_id = g.id AND ih.status = 'failed') +"
-            " (SELECT COUNT(*) FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id JOIN images i ON i.id = p.image_id"
-            "   WHERE i.gallery_id = g.id AND ph.status = 'failed')"
+            "   WHERE i.gallery_id = g.id AND ph.status IN ('pending','uploading'))"
             " FROM galleries g ORDER BY g.position, g.created_at"
         );
         std::vector<GalleryRow> out;
@@ -313,8 +309,37 @@ namespace cg
             r.position = s.int32(5);
             r.imageCount = s.int32(6);
             r.pendingCount = s.int32(7);
-            r.failedCount = s.int32(8);
             out.push_back(std::move(r));
+        }
+        // failed copies per gallery, split like statusCounts(): a problem only when an item can no longer reach its
+        // minimum (photos 2 copies, video parts 1), otherwise a warning
+        std::map<std::string, std::pair<int, int>> failed; // gallery -> (failed, warning)
+        auto count = [&](const char *sql, int64_t minCopies)
+        {
+            Stmt f(m_db, sql);
+            f.bind(minCopies, minCopies);
+            while (f.step())
+            {
+                auto &c = failed[f.text(0)];
+                c.first += f.int32(1);
+                c.second += f.int32(2);
+            }
+        };
+        count("SELECT gallery_id, SUM(CASE WHEN o + a < MIN(?, n) THEN f ELSE 0 END), SUM(CASE WHEN o + a >= MIN(?, n) THEN f ELSE 0 END) FROM "
+              "(SELECT i.gallery_id AS gallery_id, SUM(ih.status = 'failed') AS f, SUM(ih.status = 'ok') AS o, SUM(ih.status IN ('pending','uploading')) AS a, COUNT(*) AS n "
+              "FROM image_hosts ih JOIN images i ON i.id = ih.image_id GROUP BY ih.image_id HAVING SUM(ih.status = 'failed') > 0) GROUP BY gallery_id",
+            kMinPhotoCopies);
+        count("SELECT gallery_id, SUM(CASE WHEN o + a < MIN(?, n) THEN f ELSE 0 END), SUM(CASE WHEN o + a >= MIN(?, n) THEN f ELSE 0 END) FROM "
+              "(SELECT i.gallery_id AS gallery_id, SUM(ph.status = 'failed') AS f, SUM(ph.status = 'ok') AS o, SUM(ph.status IN ('pending','uploading')) AS a, COUNT(*) AS n "
+              "FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id JOIN images i ON i.id = p.image_id GROUP BY ph.part_id HAVING SUM(ph.status = 'failed') > 0) GROUP BY gallery_id",
+            1);
+        for (GalleryRow &r : out)
+        {
+            if (auto it = failed.find(r.id); it != failed.end())
+            {
+                r.failedCount = it->second.first;
+                r.warningCount = it->second.second;
+            }
         }
         return out;
     }
