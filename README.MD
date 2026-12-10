@@ -78,24 +78,20 @@ Catbox is the **video host** only: it stores video parts and is not listed among
 | galleries on the host | no (local only) | yes | yes | no (local only) |
 | parallel uploads | 2 | 2 | 1 per gallery | 1 (Catbox is sensitive to bursts) |
 | adult content flag | `content_type=1` | `content_type=2` | `nsfw` session | not needed (adult content is allowed) |
-
 ### Pixhost
 - `POST https://api.pixhost.to/images` (multipart `img`, `content_type`, `max_th_size=350`, `include_manage_url=1`) returns JSON with the page URL, the thumbnail and `manage_url` (the delete link).
 - The direct image link comes from the show page (`GET` page URL).
 - Pixhost galleries accept uploads for only ~24 h and stay private until they are finalized. Images are therefore uploaded on their own, and the gallery exists only in the local DB.
 - Never send `optimize_for_web`: it re-encodes the image and the SHA-256 check would fail.
-
 ### Imgbox
 - `GET /` gives the `csrf-token` meta tag (cached per session and fetched again after an error).
 - `POST /ajax/token/generate` (`gallery`, `gallery_title`, `comments_enabled=0`) returns `token_id`/`token_secret` and, for a gallery, `gallery_id`/`gallery_secret`. Gallery link: `/g/<gallery_id>`. Edit link: `/upload/edit/<token_id>/<token_secret>`.
 - `POST /upload/process` (multipart with the tokens, `content_type` and the file) returns JSON with the page link and the thumbnail. The direct link comes from the image page.
-
 ### ImageBam
 - `GET /` gives the `csrf-token`. The cookies `sfw_inter=1` and `nsfw_inter=1` skip the interstitial page.
 - `POST /upload/session` (with `gallery`/`gallery_title` for a gallery) returns `data` (upload token) and `session`. HTTP 419 means the CSRF token expired: it is fetched again.
 - `POST /upload` (`_token`, `data`, `files[0]`) only answers `success`. The result is read from `GET /upload/complete?session=…`, whose media list is newest first. The newest entry must have the uploaded file name. This is why uploads into one gallery run one at a time.
 - The direct link comes from the `/view` page. The gallery link (`#gallery-name`) is found on the complete page; if it is missing there, it is taken from the complete page of a later upload into the same gallery.
-
 ### Catbox
 - `POST https://catbox.moe/user/api.php` with the multipart fields `reqtype=fileupload` and `fileToUpload`. Without a `userhash` the upload is anonymous.
 - The response is plain text: the `https://files.catbox.moe/…` URL on success, an error message otherwise. The app accepts only a URL as success and treats everything else as an error.
@@ -105,7 +101,6 @@ Catbox is the **video host** only: it stores video parts and is not listed among
 - Catbox sometimes answers an upload with HTTP 200 and an empty body instead of a link (a known Catbox server problem, usually under load). The app treats this as temporary, retries with back-off and uploads only one file at a time. The file may have been stored without a link; retrying can leave an orphan on Catbox.
 - File bytes are stored unchanged, so the SHA-256 check works. Video and adult content are allowed. Blocked file types are `.exe`, `.scr`, `.cpl`, `.doc*` and `.jar`.
 - Rules and risks: no commercial use and no full TV/anime episodes. Anonymous files that are not accessed for 2 years are deleted automatically. There is no way to delete a file early, and a lost link cannot be recovered.
-
 ### Risks
 - Imgbox and ImageBam have no public API. A change in their HTML or JSON is reported as `formatChanged`. The fixtures in `tests/` show which parser broke.
 - Hosts can delete images or go offline. This is why every image is kept on at least 2 hosts and the original stays in the local cache.
