@@ -40,6 +40,8 @@ namespace cg
             void setLimit(int64_t bytes);
             void setPosterDir(const std::string &dir); // video thumbnails live here, outside the cache: clearing the cache keeps them
             void removePosters(const std::string &sha256);
+            bool hasPoster(const std::string &sha256) const;
+            void savePoster(const std::string &sha256, const Bitmap &frame); // e.g. the first frame of a streamed video
             int64_t usage() const;
             int64_t usageOf(const std::set<std::string> &sha256s) const; // cached originals/copies with these checksums
             // removes cached files: with `only` empty every file, otherwise the files of those checksums; files of `keep` stay. Returns the files removed. Thread-safe.

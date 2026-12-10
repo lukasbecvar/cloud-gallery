@@ -160,8 +160,10 @@ downloaded/total bytes and a progress bar, in the viewer and directly in the gal
 the percentage and `Part N/M`, list rows a small ring and the details; it fades out when done and turns red with the reason
 on failure (click to try again). Photos that are being downloaded from a host show an animated placeholder. Remote-only videos are not downloaded for startup prefetch or list thumbnails;
 the first frame is kept as a poster in `video-posters/` in the data folder (not in the cache, so clearing the cache keeps
-it), otherwise the list shows a "Not downloaded" placeholder. Full restoration starts
-when a video is opened/clicked or explicitly requested. Restoration keeps running when you switch to another image; returning
+it), otherwise the list shows a "Not downloaded" placeholder. A video that is only on Catbox **streams** when it is opened: the player reads the parts with HTTP Range requests
+(Catbox answers them with 206) in 2 MiB blocks, reads a few blocks ahead, keeps ~96 MiB for seeking back and saves the
+first frame as the poster – nothing is downloaded completely. Full restoration (download, check every part and the
+whole file) runs for **Save original…**. Restoration keeps running when you switch to another image; returning
 rejoins it without restarting, and matching pending requests share the same download. **Closing or leaving a video does
 not cancel it**; the current `.part`, remaining parts, verification and result delivery continue in the background. Cached
 or staged videos are untouched. Explicit **Retry**, removing the video or shutting down the app cancels in-flight work;

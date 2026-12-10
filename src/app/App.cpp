@@ -6,6 +6,7 @@
 #include "media/Video.h"
 #include "net/Http.h"
 #include "sync/SyncService.h"
+#include "sync/RemoteVideo.h"
 #include "sync/VideoParts.h"
 #include <algorithm>
 #include <filesystem>
@@ -2085,6 +2086,68 @@ namespace cg
                 {
                     fn(source, error);
                 }
+            });
+        });
+    }
+
+    std::shared_ptr<MediaSource> App::streamSource(const std::string &imageId)
+    {
+        const auto img = m_db.image(imageId);
+        if (!img || (!img->stagedPath.empty() && fileExists(img->stagedPath)) || fileExists(m_loader->fullPath(img->sha256)))
+        {
+            return nullptr; // local: played from the file
+        }
+        const auto parts = m_db.mediaParts(imageId);
+        const auto links = m_db.partHostsForImage(imageId);
+        if (parts.empty() || !validPartLayout(parts, img->sizeBytes))
+        {
+            return nullptr;
+        }
+        std::vector<RemotePart> remote;
+        for (const MediaPart &p : parts)
+        {
+            const auto link = std::find_if(links.begin(), links.end(), [&](const PartHostRow &h) { return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); });
+            if (link == links.end())
+            {
+                return nullptr; // a part is missing: the normal path reports why
+            }
+            remote.push_back({p.offsetBytes, p.sizeBytes, link->url});
+        }
+        if (!m_loader->hasPoster(img->sha256))
+        {
+            m_posterWanted = img->sha256;
+        }
+        return std::make_shared<RemotePartsSource>(std::move(remote), img->sizeBytes);
+    }
+
+    void App::startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play)
+    {
+        auto alive = m_alive;
+        m_preparePool->submit([this, alive, imageId, source, play]
+        {
+            auto player = std::make_shared<std::unique_ptr<VideoPlayer>>(std::make_unique<VideoPlayer>());
+            std::string error;
+            const bool ok = (*player)->openSource(source, &error); // reads the headers over the network
+            MainQueue::post([this, alive, imageId, player, ok, error, play]
+            {
+                if (!*alive || m_videoImageId != imageId || !m_viewer.open)
+                {
+                    return; // the user moved on; the player closes here
+                }
+                if (!ok)
+                {
+                    m_videoError = "Cannot stream the video from Catbox: " + (error.empty() ? std::string("unknown error") : error);
+                    log::warn("video", m_videoError);
+                    return;
+                }
+                m_videoSource = "stream";
+                m_videoPlayer = std::move(*player);
+                if (play)
+                {
+                    m_videoPlayer->play();
+                    m_viewer.playing = true;
+                }
+                log::info("video", "streaming " + imageId + " from Catbox");
             });
         });
     }

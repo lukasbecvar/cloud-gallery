@@ -47,6 +47,7 @@ namespace cg
             static void globalInit();
             HttpResponse get(const std::string &url, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs);
             HttpResponse getToFile(const std::string &url, const std::string &path, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs, std::function<bool()> cancel = {}, ProgressFn progress = {});
+            HttpResponse getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel = {}); // bytes first..last (inclusive) into memory; expects 206
             HttpResponse postForm(const std::string &url, const Form &form, const Headers &headers = {});
             HttpResponse postMultipart(const std::string &url, const std::vector<MultipartField> &fields, const Headers &headers = {}, ProgressFn progress = {});
             void setCookie(const std::string &domain, const std::string &name, const std::string &value);

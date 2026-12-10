@@ -5,6 +5,7 @@
 #include "sync/ImageLoader.h"
 #include "sync/SyncService.h"
 #include "sync/UploadQueue.h"
+#include "sync/RemoteVideo.h"
 #include "sync/VideoParts.h"
 #include <doctest.h>
 #include <SDL3/SDL.h>
@@ -146,6 +147,105 @@ TEST_CASE("folder import lists only images and videos of the folder itself")
     CHECK(fileName(files[0]) == "clip.mp4");
     CHECK(fileName(files[1]) == "img2.PNG");
     CHECK(fileName(files[2]) == "img10.jpg");
+    fs::remove_all(dir);
+}
+
+namespace
+{
+    // RemotePartsSource fetch that serves byte ranges of local part files ("url" = path)
+    RemotePartsSource::Fetch fileFetch(std::atomic<int> *calls = nullptr)
+    {
+        return [calls](const std::string &url, int64_t first, int64_t last, std::vector<uint8_t> &out, const std::function<bool()> &)
+        {
+            if (calls)
+            {
+                ++*calls;
+            }
+            const auto bytes = readFile(url);
+            if (!bytes || last >= int64_t(bytes->size()))
+            {
+                return false;
+            }
+            out.assign(bytes->begin() + first, bytes->begin() + last + 1);
+            return true;
+        };
+    }
+
+    std::vector<RemotePart> splitToFiles(const Bytes &data, const std::string &dir, int64_t partSize)
+    {
+        std::vector<RemotePart> parts;
+        for (int64_t off = 0; off < int64_t(data.size()); off += partSize)
+        {
+            const int64_t n = std::min<int64_t>(partSize, int64_t(data.size()) - off);
+            const std::string path = joinPath(dir, "p" + std::to_string(parts.size()));
+            writeFileAtomic(path, Bytes(data.begin() + off, data.begin() + off + n));
+            parts.push_back({off, n, path});
+        }
+        return parts;
+    }
+}
+
+TEST_CASE("a remote video reads the right bytes across parts and blocks")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-stream-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    Bytes data(RemotePartsSource::kBlock * 3 + 12345);
+    for (size_t i = 0; i < data.size(); ++i)
+    {
+        data[i] = uint8_t((i * 131) ^ (i >> 9));
+    }
+    const auto parts = splitToFiles(data, dir, 3'000'001); // part ends fall inside blocks
+    std::atomic<int> calls{0};
+    RemotePartsSource src(parts, int64_t(data.size()), fileFetch(&calls));
+    CHECK(src.size() == int64_t(data.size()));
+    std::vector<uint8_t> buf(70000);
+    for (int64_t off : {int64_t(0), int64_t(2'999'990), RemotePartsSource::kBlock - 5, int64_t(data.size()) - 100, int64_t(4'000'000)})
+    {
+        int got = 0;
+        while (got < int(buf.size()) && off + got < int64_t(data.size()))
+        {
+            const int n = src.read(off + got, buf.data() + got, int(buf.size()) - got);
+            REQUIRE(n > 0);
+            got += n;
+        }
+        CHECK(std::equal(buf.begin(), buf.begin() + got, data.begin() + off));
+    }
+    CHECK(src.read(int64_t(data.size()), buf.data(), 10) == 0);
+    src.cancel();
+    CHECK(src.read(0, buf.data(), 10) == -1); // after cancel() a read returns at once (the player is closing)
+    fs::remove_all(dir);
+}
+
+TEST_CASE("the player streams a video from its parts")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-stream-play-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    const auto bytes = readFile(clip());
+    REQUIRE(bytes);
+    const auto parts = splitToFiles(*bytes, dir, int64_t(bytes->size() / 3 + 1));
+    auto source = std::make_shared<RemotePartsSource>(parts, int64_t(bytes->size()), fileFetch());
+    VideoPlayer player;
+    std::string error;
+    REQUIRE_MESSAGE(player.openSource(source, &error), error);
+    CHECK(player.duration() > 0);
+    CHECK(player.info().width > 0);
+    std::vector<uint8_t> rgba;
+    int w = 0, h = 0;
+    uint64_t serial = 0;
+    bool frame = false;
+    for (int i = 0; i < 300 && !frame; ++i)
+    {
+        frame = player.frame(rgba, w, h, serial);
+        if (!frame)
+        {
+            SDL_Delay(10);
+        }
+    }
+    CHECK(frame);
+    CHECK(w > 0);
+    player.close();
     fs::remove_all(dir);
 }
 

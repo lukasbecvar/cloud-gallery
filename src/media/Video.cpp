@@ -514,6 +514,40 @@ namespace cg
         double clockBase = 0;
         uint64_t clockStartNs = 0;
         bool audioSubsystem = false; // SDL audio was initialised by this player and is released in close()
+        std::shared_ptr<MediaSource> source; // streaming instead of a local file
+        AVIOContext *avio = nullptr;
+        int64_t ioPos = 0;
+
+        static int ioRead(void *opaque, uint8_t *buf, int size)
+        {
+            auto *self = static_cast<Impl *>(opaque);
+            const int n = self->source->read(self->ioPos, buf, size);
+            if (n <= 0)
+            {
+                return n == 0 ? AVERROR_EOF : AVERROR(EIO);
+            }
+            self->ioPos += n;
+            return n;
+        }
+
+        static int64_t ioSeek(void *opaque, int64_t offset, int whence)
+        {
+            auto *self = static_cast<Impl *>(opaque);
+            const int64_t size = self->source->size();
+            if (whence & AVSEEK_SIZE)
+            {
+                return size;
+            }
+            switch (whence & ~AVSEEK_FORCE)
+            {
+                case SEEK_SET: self->ioPos = offset; break;
+                case SEEK_CUR: self->ioPos += offset; break;
+                case SEEK_END: self->ioPos = size + offset; break;
+                default: return -1;
+            }
+            self->ioPos = std::clamp<int64_t>(self->ioPos, 0, size);
+            return self->ioPos;
+        }
 
         void setClock(double base)
         {
@@ -545,6 +579,10 @@ namespace cg
         void close()
         {
             stop = true;
+            if (source)
+            {
+                source->cancel(); // a network read must not hold up the join
+            }
             if (worker.joinable())
             {
                 worker.join();
@@ -570,6 +608,13 @@ namespace cg
             {
                 avformat_close_input(&fmt);
             }
+            if (avio) // custom I/O is not closed with the format context
+            {
+                av_freep(&avio->buffer);
+                avio_context_free(&avio);
+            }
+            source.reset();
+            ioPos = 0;
             vstream = astream = nullptr;
             std::lock_guard<std::mutex> l(frameMu);
             queue.clear();
@@ -588,7 +633,33 @@ namespace cg
             nextSerial = 1;
             info = VideoInfo{};
             av_log_set_level(AV_LOG_ERROR);
-            int ret = avformat_open_input(&fmt, path.c_str(), nullptr, nullptr);
+            int ret = 0;
+            if (source)
+            {
+                constexpr int kIoBuffer = 256 * 1024;
+                auto *buffer = static_cast<uint8_t *>(av_malloc(kIoBuffer));
+                avio = buffer ? avio_alloc_context(buffer, kIoBuffer, 0, this, &Impl::ioRead, nullptr, &Impl::ioSeek) : nullptr;
+                fmt = avio ? avformat_alloc_context() : nullptr;
+                if (!avio || !fmt)
+                {
+                    if (!avio)
+                    {
+                        av_free(buffer);
+                    }
+                    if (error)
+                    {
+                        *error = "out of memory";
+                    }
+                    return false;
+                }
+                fmt->pb = avio;
+                fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+                ret = avformat_open_input(&fmt, nullptr, nullptr, nullptr);
+            }
+            else
+            {
+                ret = avformat_open_input(&fmt, path.c_str(), nullptr, nullptr);
+            }
             if (ret < 0)
             {
                 if (error)
@@ -626,7 +697,7 @@ namespace cg
             info.height = turned ? video->width : video->height;
             info.rotationDegrees = rotation;
             info.videoCodec = avcodec_get_name(video->codec_id);
-            info.sizeBytes = fileSize(path);
+            info.sizeBytes = source ? source->size() : fileSize(path);
             info.frameRate = av_q2d(av_guess_frame_rate(fmt, vstream, nullptr));
             if (fmt->duration != AV_NOPTS_VALUE && fmt->duration > 0)
             {
@@ -994,6 +1065,18 @@ namespace cg
     {
         m->close();
         if (!m->open(path, error))
+        {
+            close();
+            return false;
+        }
+        return true;
+    }
+
+    bool VideoPlayer::openSource(std::shared_ptr<MediaSource> source, std::string *error)
+    {
+        m->close();
+        m->source = std::move(source);
+        if (!m->open({}, error))
         {
             close();
             return false;

@@ -54,7 +54,11 @@ namespace cg
             app.resetVideo(false);
             v.playing = false;
             app.m_videoImageId = it.row.id;
-            if (!app.videoRestoring(it.row.id)) // a download already in progress will deliver its result; do not restart it
+            if (auto stream = app.videoRestoring(it.row.id) ? nullptr : app.streamSource(it.row.id))
+            {
+                app.startStream(it.row.id, stream, wantPlaying); // remote-only: play while reading the parts, no full download
+            }
+            else if (!app.videoRestoring(it.row.id)) // a download already in progress will deliver its result; do not restart it
             {
                 app.requestVideoSource(it.row.id, [&app, id = it.row.id, wantPlaying](std::string source, std::string sourceError)
                 {
@@ -125,6 +129,30 @@ namespace cg
                 {
                     SDL_UpdateTexture(app.m_videoTex, nullptr, rgba.data(), w * 4);
                     app.m_videoSerial = serial;
+                }
+                if (!app.m_posterWanted.empty() && app.m_posterWanted == it.row.sha256)
+                {
+                    // the first frame of a streamed video becomes its poster (the list never downloads videos for that)
+                    Bitmap frame;
+                    frame.w = w;
+                    frame.h = h;
+                    frame.rgba = rgba;
+                    app.m_posterWanted.clear();
+                    ImageLoader *loader = app.m_loader.get();
+                    auto alive = app.m_alive;
+                    const std::string sha = it.row.sha256, id = it.row.id;
+                    app.m_preparePool->submit([loader, alive, sha, id, &app, frame = std::move(frame)]
+                    {
+                        loader->savePoster(sha, frame);
+                        MainQueue::post([alive, id, &app]
+                        {
+                            if (*alive)
+                            {
+                                app.retryTexture(id, 256);
+                                app.retryTexture(id, 512);
+                            }
+                        });
+                    });
                 }
             }
         }

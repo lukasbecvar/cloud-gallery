@@ -166,6 +166,8 @@ namespace cg
             std::vector<const VideoRestore *> runningDownloads() const; // video restores that download parts right now
             bool videoRestoring(const std::string &imageId) const;
             void expireVideoRestores();
+            std::shared_ptr<MediaSource> streamSource(const std::string &imageId); // a remote-only video with every part on Catbox: play it without downloading it first
+            void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play); // opens on a worker, never blocks the UI thread
             void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done); // never blocks the UI thread
             void evictTextures();
             enum class CacheKind { All, Photos, Videos };
@@ -189,6 +191,7 @@ namespace cg
             std::unique_ptr<VideoPlayer> m_videoPlayer;
             SDL_Texture *m_videoTex = nullptr;
             std::string m_videoImageId, m_videoSource, m_videoError;
+            std::string m_posterWanted; // sha of a streamed video that has no poster yet: its first frame becomes one
             int m_videoW = 0, m_videoH = 0;
             uint64_t m_videoSerial = 0;
             std::map<std::string, std::shared_ptr<VideoRestore>> m_videoRestores;

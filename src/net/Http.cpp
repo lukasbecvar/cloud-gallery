@@ -238,6 +238,24 @@ namespace cg
         return r;
     }
 
+    HttpResponse HttpSession::getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel)
+    {
+        std::string body;
+        curl_slist *hdrs = nullptr;
+        CURL *c = d->newHandle(url, 120'000, &body, &hdrs, {});
+        curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
+        const std::string range = std::to_string(first) + "-" + std::to_string(last);
+        curl_easy_setopt(c, CURLOPT_RANGE, range.c_str());
+        Transfer transfer{cancel, {}};
+        if (cancel)
+        {
+            curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &transferCb);
+            curl_easy_setopt(c, CURLOPT_XFERINFODATA, &transfer);
+            curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+        }
+        return d->perform(c, body, hdrs);
+    }
+
     HttpResponse HttpSession::postForm(const std::string &url, const Form &form, const Headers &headers)
     {
         std::string payload;

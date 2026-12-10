@@ -79,6 +79,23 @@ namespace cg
         }
     }
 
+    bool ImageLoader::hasPoster(const std::string &sha256) const
+    {
+        return fileExists(posterPath(sha256, 256));
+    }
+
+    void ImageLoader::savePoster(const std::string &sha256, const Bitmap &frame)
+    {
+        if (!frame.valid())
+        {
+            return;
+        }
+        for (int side : {256, 512})
+        {
+            writeFileAtomic(posterPath(sha256, side), encodeJpeg(fitInside(frame, side), 85));
+        }
+    }
+
     std::string ImageLoader::posterPath(const std::string &sha, int side) const
     {
         std::lock_guard l(m_mutex);

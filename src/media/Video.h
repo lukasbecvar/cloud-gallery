@@ -31,6 +31,16 @@ namespace cg
     VideoInfo probeVideo(const std::string &path);
     bool videoFrameAt(const std::string &path, double seconds, int maxSide, Bitmap &out, std::string *error = nullptr);
 
+    // random-access bytes of a video that is not a local file (e.g. its parts on Catbox); read() is called from the player's thread
+    class MediaSource
+    {
+        public:
+            virtual ~MediaSource() = default;
+            virtual int64_t size() const = 0;
+            virtual int read(int64_t offset, uint8_t *buf, int size) = 0; // bytes read, 0 at the end, -1 on error
+            virtual void cancel() {} // unblock a read in progress: the player is closing
+    };
+
     class VideoPlayer
     {
         public:
@@ -39,6 +49,7 @@ namespace cg
             VideoPlayer(const VideoPlayer &) = delete;
             VideoPlayer &operator=(const VideoPlayer &) = delete;
             bool open(const std::string &path, std::string *error);
+            bool openSource(std::shared_ptr<MediaSource> source, std::string *error); // streams instead of reading a file
             void close();
             bool isOpen() const;
             const VideoInfo &info() const;
