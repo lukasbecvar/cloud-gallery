@@ -173,6 +173,7 @@ namespace cg
             Chrome m_chrome;
             std::vector<GalleryRow> m_galleries;
             std::string m_current;
+            std::vector<std::string> m_currentHosts; // photo hosts of m_current, for the header (no query per frame)
             std::vector<ImageItem> m_images;
             uint64_t m_shuffleSeed = 0;
             bool m_galleriesDirty = true, m_imagesDirty = true;

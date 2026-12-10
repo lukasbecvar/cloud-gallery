@@ -459,6 +459,7 @@ namespace cg
     void App::reloadGalleries()
     {
         m_galleries = m_db.galleries();
+        m_currentHosts = allMode() || m_current.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(m_current);
         applySortToGalleries();
         m_galleriesDirty = false;
         m_lastGalleriesReload = nowMs();
@@ -606,6 +607,7 @@ namespace cg
         }
         resetVideo(false);
         m_current = id;
+        m_currentHosts = allMode() || id.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(id);
         m_viewer.open = false;
         reloadImages();
         m_loader->cancelPending(); // thumbnails of the previous gallery are no longer needed

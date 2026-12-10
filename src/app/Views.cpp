@@ -754,7 +754,7 @@ namespace cg
         std::vector<std::string> hostNames;
         if (!all)
         {
-            for (const auto &h : app.m_db.galleryHostIds(gid))
+            for (const auto &h : app.m_currentHosts)
             {
                 hostNames.push_back(app.hostName(h));
             }
