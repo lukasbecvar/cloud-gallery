@@ -338,6 +338,7 @@ namespace cg
             return false;
         }
         m_loader = std::make_unique<ImageLoader>(m_cacheDir, int64_t(m_settings.cacheLimitMb) * 1024 * 1024);
+        m_loader->setPosterDir(joinPath(m_dataDir, "video-posters"));
         m_queue = std::make_unique<UploadQueue>(m_db, *m_registry);
         m_loader->onModifiedCopy = [this, alive = m_alive](const std::string &imageId, const std::string &hostId, const std::string &sha)
         {
@@ -976,6 +977,10 @@ namespace cg
                 }
             }
             m_loader->removeSource(img.id);
+            if (isVideoMime(img.mime))
+            {
+                m_loader->removePosters(img.sha256);
+            }
         }
         m_db.deleteGallery(id);
         reloadGalleries();
@@ -1008,6 +1013,10 @@ namespace cg
         }
         m_db.removeImage(imageId);
         m_loader->removeSource(imageId);
+        if (isVideoMime(img->mime))
+        {
+            m_loader->removePosters(img->sha256);
+        }
         reloadImages();
         m_galleriesDirty = true;
         if (m_viewer.open && m_viewer.index >= int(m_images.size()))

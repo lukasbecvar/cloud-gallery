@@ -64,6 +64,27 @@ namespace cg
         return joinPath(joinPath(m_dir, "full"), sha);
     }
 
+    void ImageLoader::setPosterDir(const std::string &dir)
+    {
+        makeDirs(dir);
+        std::lock_guard l(m_mutex);
+        m_posterDir = dir;
+    }
+
+    void ImageLoader::removePosters(const std::string &sha256)
+    {
+        for (int side : {256, 512})
+        {
+            removeFile(posterPath(sha256, side));
+        }
+    }
+
+    std::string ImageLoader::posterPath(const std::string &sha, int side) const
+    {
+        std::lock_guard l(m_mutex);
+        return m_posterDir.empty() ? thumbPath(sha, side) : joinPath(m_posterDir, sha + "_" + std::to_string(side) + ".jpg");
+    }
+
     std::string ImageLoader::thumbPath(const std::string &sha, int side) const
     {
         return joinPath(joinPath(m_dir, "thumbs"), sha + "_" + std::to_string(side) + ".jpg");
@@ -408,10 +429,20 @@ namespace cg
             }
             else if (src.isVideo)
             {
-                const std::string tp = thumb ? thumbPath(sha, maxSide) : std::string();
+                const std::string tp = thumb ? posterPath(sha, maxSide) : std::string();
                 if (thumb)
                 {
-                    if (auto cached = readFile(tp))
+                    auto cached = readFile(tp);
+                    if (!cached)
+                    {
+                        // a frame made before posters had their own folder: move it there
+                        cached = readFile(thumbPath(sha, maxSide));
+                        if (cached)
+                        {
+                            writeFileAtomic(tp, *cached);
+                        }
+                    }
+                    if (cached)
                     {
                         bmp = decodeImage(*cached);
                     }

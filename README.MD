@@ -156,7 +156,8 @@ the retrieved `.part` chunks in `part_index` order also restores the original vi
 downloaded/total bytes and a progress bar, in the viewer and directly in the gallery: grid tiles show a progress ring with
 the percentage and `Part N/M`, list rows a small ring and the details; it fades out when done and turns red with the reason
 on failure (click to try again). Photos that are being downloaded from a host show an animated placeholder. Remote-only videos are not downloaded for startup prefetch or list thumbnails;
-a cached thumbnail is shown when available, otherwise the list uses its unavailable placeholder. Full restoration starts
+the first frame is kept as a poster in `video-posters/` in the data folder (not in the cache, so clearing the cache keeps
+it), otherwise the list shows a "Not downloaded" placeholder. Full restoration starts
 when a video is opened/clicked or explicitly requested. Restoration keeps running when you switch to another image; returning
 rejoins it without restarting, and matching pending requests share the same download. **Closing or leaving a video does
 not cancel it**; the current `.part`, remaining parts, verification and result delivery continue in the background. Cached

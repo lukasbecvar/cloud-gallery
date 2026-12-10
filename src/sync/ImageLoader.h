@@ -38,6 +38,8 @@ namespace cg
             void setSource(const std::string &imageId, ImageSource src);
             void removeSource(const std::string &imageId);
             void setLimit(int64_t bytes);
+            void setPosterDir(const std::string &dir); // video thumbnails live here, outside the cache: clearing the cache keeps them
+            void removePosters(const std::string &sha256);
             int64_t usage() const;
             int64_t usageOf(const std::set<std::string> &sha256s) const; // cached originals/copies with these checksums
             // removes cached files: with `only` empty every file, otherwise the files of those checksums; files of `keep` stay. Returns the files removed. Thread-safe.
@@ -72,6 +74,8 @@ namespace cg
 
         private:
             std::string thumbPath(const std::string &sha, int side) const;
+            std::string posterPath(const std::string &sha, int side) const;
+            std::string m_posterDir;
             std::shared_ptr<std::mutex> lockFor(const std::string &sha);
             std::string m_dir;
             std::atomic<int64_t> m_limit;

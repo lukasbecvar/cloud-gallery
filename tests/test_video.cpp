@@ -921,6 +921,51 @@ TEST_CASE("an upload uses the best copy when the original is gone")
     fs::remove_all(dir);
 }
 
+TEST_CASE("video posters survive clearing the cache")
+{
+    namespace fs = std::filesystem;
+    const std::string dir = joinPath(std::string("/tmp"), "cg-poster-" + newUuid());
+    REQUIRE(makeDirs(dir));
+    const std::string staged = joinPath(dir, "clip.mp4");
+    REQUIRE(copyFile(clip(), staged));
+    ImageLoader loader(joinPath(dir, "cache"), 64 * 1024 * 1024);
+    loader.setPosterDir(joinPath(dir, "posters"));
+    ImageSource src;
+    src.sha256 = "video-sha";
+    src.isVideo = true;
+    src.stagedPath = staged;
+    loader.setSource("v", src);
+    auto loadThumb = [&]
+    {
+        bool done = false;
+        Bitmap out;
+        loader.load("v", 256, true, [&](Bitmap b, std::string)
+        {
+            out = std::move(b);
+            done = true;
+        });
+        for (int i = 0; i < 500 && !done; ++i)
+        {
+            MainQueue::drain();
+            if (!done)
+            {
+                SDL_Delay(10);
+            }
+        }
+        return out;
+    };
+    CHECK(loadThumb().valid());
+    CHECK(fileExists(joinPath(dir, "posters/video-sha_256.jpg")));
+    loader.clearCache();
+    removeFile(staged); // remote-only now
+    src.stagedPath.clear();
+    loader.setSource("v", src);
+    CHECK(loadThumb().valid()); // still shown, nothing downloaded
+    loader.removePosters("video-sha");
+    CHECK_FALSE(fileExists(joinPath(dir, "posters/video-sha_256.jpg")));
+    fs::remove_all(dir);
+}
+
 TEST_CASE("sync actually uploads missing photo copies")
 {
     namespace fs = std::filesystem;
