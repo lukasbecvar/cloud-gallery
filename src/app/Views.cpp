@@ -1104,7 +1104,7 @@ namespace cg
                 delta = ui.in.wheelY > 0 ? 1 : -1;
             }
             app.m_settings.thumbSize = std::clamp(app.m_settings.thumbSize + delta, 120, 360);
-            app.m_settings.save();
+            app.m_settingsSaveAt = nowMs() + 700;
             ui.in.wheelY = 0; // Ctrl+scroll resizes thumbnails instead of scrolling
         }
         const float padX = narrow ? 6 : 19;

@@ -1,6 +1,7 @@
 #include "net/Http.h"
 #include "core/Assets.h"
 #include "core/Log.h"
+#include "core/Util.h"
 #include <curl/curl.h>
 #include <mutex>
 #include <cstdio>
@@ -178,7 +179,7 @@ namespace cg
     HttpResponse HttpSession::getToFile(const std::string &url, const std::string &path, const Headers &headers, long timeoutMs, std::function<bool()> cancel, ProgressFn progress)
     {
         HttpResponse r;
-        FILE *file = std::fopen(path.c_str(), "wb");
+        FILE *file = openFile(path, "wb");
         if (!file)
         {
             r.error = "cannot create download file";

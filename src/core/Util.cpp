@@ -1,4 +1,5 @@
 #include "core/Util.h"
+#include <cstring>
 #include <SDL3/SDL.h>
 #include <mbedtls/sha256.h>
 #include <algorithm>
@@ -494,9 +495,9 @@ namespace cg
         std::error_code ec;
         if (ownerOnly)
         {
-            fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
+            fs::permissions(u8path(tmp), fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);
         }
-        fs::rename(tmp, path, ec);
+        fs::rename(u8path(tmp), u8path(path), ec);
         if (ec)
         {
             removeFile(tmp);
@@ -517,34 +518,34 @@ namespace cg
             return io != nullptr;
         }
         std::error_code ec;
-        return fs::is_regular_file(path, ec);
+        return fs::is_regular_file(u8path(path), ec);
     }
 
     int64_t fileSize(const std::string &path)
     {
         std::error_code ec;
-        const auto s = fs::file_size(path, ec);
+        const auto s = fs::file_size(u8path(path), ec);
         return ec ? -1 : int64_t(s);
     }
 
     bool removeFile(const std::string &path)
     {
         std::error_code ec;
-        return fs::remove(path, ec);
+        return fs::remove(u8path(path), ec);
     }
 
     bool copyFile(const std::string &from, const std::string &to)
     {
         std::error_code ec;
-        fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec);
+        fs::copy_file(u8path(from), u8path(to), fs::copy_options::overwrite_existing, ec);
         return !ec;
     }
 
     bool makeDirs(const std::string &path)
     {
         std::error_code ec;
-        fs::create_directories(path, ec);
-        return fs::is_directory(path, ec);
+        fs::create_directories(u8path(path), ec);
+        return fs::is_directory(u8path(path), ec);
     }
 
     std::string fileName(std::string_view path)
@@ -586,5 +587,26 @@ namespace cg
     {
         const size_t p = path.find_last_of("/\\");
         return p == std::string_view::npos ? std::string() : std::string(path.substr(0, p));
+    }
+
+    std::filesystem::path u8path(std::string_view utf8)
+    {
+        return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(utf8.data()), utf8.size()));
+    }
+
+    std::string pathToUtf8(const std::filesystem::path &p)
+    {
+        const std::u8string s = p.u8string();
+        return std::string(reinterpret_cast<const char *>(s.data()), s.size());
+    }
+
+    std::FILE *openFile(const std::string &utf8Path, const char *mode)
+    {
+#ifdef _WIN32
+        const std::wstring wideMode(mode, mode + std::strlen(mode));
+        return _wfopen(u8path(utf8Path).c_str(), wideMode.c_str());
+#else
+        return std::fopen(utf8Path.c_str(), mode);
+#endif
     }
 }

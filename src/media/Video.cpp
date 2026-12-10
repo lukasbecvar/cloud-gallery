@@ -62,9 +62,9 @@ namespace cg
     {
         std::vector<std::string> out;
         std::error_code ec;
-        for (const auto &e : std::filesystem::directory_iterator(dir, ec))
+        for (const auto &e : std::filesystem::directory_iterator(u8path(dir), ec))
         {
-            const std::string p = e.path().string();
+            const std::string p = pathToUtf8(e.path());
             if (e.is_regular_file(ec) && (isImageFile(p) || isVideoFile(p)))
             {
                 out.push_back(p);
@@ -509,8 +509,24 @@ namespace cg
         std::atomic<bool> stop{false};
         std::atomic<bool> playing{false};
         std::atomic<int64_t> seekUs{-1};
-        std::atomic<double> clockBase{0};
-        std::atomic<uint64_t> clockStartNs{0};
+        // playback clock: base position and the moment it was taken, always read and written together
+        mutable std::mutex clockMu;
+        double clockBase = 0;
+        uint64_t clockStartNs = 0;
+        bool audioSubsystem = false; // SDL audio was initialised by this player and is released in close()
+
+        void setClock(double base)
+        {
+            std::lock_guard<std::mutex> l(clockMu);
+            clockBase = base;
+            clockStartNs = SDL_GetTicksNS();
+        }
+
+        std::pair<double, uint64_t> clock() const
+        {
+            std::lock_guard<std::mutex> l(clockMu);
+            return {clockBase, clockStartNs};
+        }
         std::atomic<float> volume{1.f};
         std::atomic<bool> eof{false};
         std::mutex frameMu;
@@ -539,6 +555,11 @@ namespace cg
                 SDL_DestroyAudioStream(device);
                 device = nullptr;
             }
+            if (audioSubsystem)
+            {
+                SDL_QuitSubSystem(SDL_INIT_AUDIO); // balances the init of this player
+                audioSubsystem = false;
+            }
             swr_free(&swr);
             av_frame_free(&vframe);
             av_frame_free(&aframe);
@@ -562,8 +583,7 @@ namespace cg
             eof = false;
             playing = false;
             seekUs = -1;
-            clockBase = 0;
-            clockStartNs = SDL_GetTicksNS();
+            setClock(0);
             lastSerial = 0;
             nextSerial = 1;
             info = VideoInfo{};
@@ -696,10 +716,14 @@ namespace cg
 
         void openAudio()
         {
-            if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+            if (!audioSubsystem)
             {
-                log::warn("video", std::string("cannot start SDL audio: ") + SDL_GetError());
-                return;
+                if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+                {
+                    log::warn("video", std::string("cannot start SDL audio: ") + SDL_GetError());
+                    return;
+                }
+                audioSubsystem = true;
             }
             SDL_AudioSpec spec{};
             spec.format = SDL_AUDIO_S16;
@@ -959,8 +983,7 @@ namespace cg
                 SDL_ClearAudioStream(device);
             }
             eof = false;
-            clockBase = seconds;
-            clockStartNs = SDL_GetTicksNS();
+            setClock(seconds);
         }
     };
 
@@ -1004,8 +1027,7 @@ namespace cg
         {
             seek(0);
         }
-        m->clockBase = position();
-        m->clockStartNs = SDL_GetTicksNS();
+        m->setClock(position());
         m->playing = true;
         if (m->device)
         {
@@ -1019,7 +1041,7 @@ namespace cg
         {
             return;
         }
-        m->clockBase = position();
+        m->setClock(position());
         m->playing = false;
         if (m->device)
         {
@@ -1055,19 +1077,18 @@ namespace cg
         {
             seconds = std::min(seconds, m->info.durationSeconds);
         }
-        m->clockBase = seconds;
-        m->clockStartNs = SDL_GetTicksNS();
+        m->setClock(seconds);
         m->seekUs = int64_t(seconds * 1e6);
     }
 
     double VideoPlayer::position() const
     {
-        const double base = m->clockBase.load();
+        const auto [base, startNs] = m->clock();
         if (!m->playing.load())
         {
             return base;
         }
-        double p = base + double(SDL_GetTicksNS() - m->clockStartNs.load()) / 1e9;
+        double p = base + double(SDL_GetTicksNS() - startNs) / 1e9;
         if (m->info.durationSeconds > 0)
         {
             p = std::min(p, m->info.durationSeconds);

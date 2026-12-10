@@ -13,7 +13,22 @@ namespace cg::log
         std::FILE *g_file = nullptr;
         std::FILE *g_failedFile = nullptr;
         std::string g_failedPath;
+        std::string g_path;
         bool g_debug = false;
+        constexpr long kMaxLogBytes = 2 * 1024 * 1024;
+
+        // keeps one previous file (".1"); called under g_mutex after every write, so a long session cannot grow a log without limit
+        void rotateIfLarge(std::FILE *&file, const std::string &path)
+        {
+            if (!file || path.empty() || std::ftell(file) <= kMaxLogBytes)
+            {
+                return;
+            }
+            std::fclose(file);
+            std::error_code ec;
+            std::filesystem::rename(u8path(path), u8path(path + ".1"), ec);
+            file = openFile(path, "a");
+        }
     }
 
     void init(const std::string &dir)
@@ -23,17 +38,18 @@ namespace cg::log
         makeDirs(logDir);
         const std::string path = joinPath(logDir, "cloud-gallery.log");
         std::error_code ec;
-        if (std::filesystem::file_size(path, ec) > 2 * 1024 * 1024 && !ec)
+        if (std::filesystem::file_size(u8path(path), ec) > 2 * 1024 * 1024 && !ec)
         {
-            std::filesystem::rename(path, path + ".1", ec);
+            std::filesystem::rename(u8path(path), u8path(path + ".1"), ec);
         }
-        g_file = std::fopen(path.c_str(), "a");
+        g_path = path;
+        g_file = openFile(path, "a");
         g_failedPath = joinPath(logDir, "failed-uploads.log");
-        if (std::filesystem::file_size(g_failedPath, ec) > 2 * 1024 * 1024 && !ec)
+        if (std::filesystem::file_size(u8path(g_failedPath), ec) > 2 * 1024 * 1024 && !ec)
         {
-            std::filesystem::rename(g_failedPath, g_failedPath + ".1", ec);
+            std::filesystem::rename(u8path(g_failedPath), u8path(g_failedPath + ".1"), ec);
         }
-        g_failedFile = std::fopen(g_failedPath.c_str(), "a");
+        g_failedFile = openFile(g_failedPath, "a");
     }
 
     void setDebug(bool on)
@@ -64,6 +80,7 @@ namespace cg::log
         {
             std::fprintf(g_file, "%s.%03d [%s] %s: %s\n", ts, int(ms % 1000), names[int(level)], category, message.c_str());
             std::fflush(g_file);
+            rotateIfLarge(g_file, g_path);
         }
     }
 
@@ -85,6 +102,7 @@ namespace cg::log
         {
             std::fprintf(g_failedFile, "%s.%03d [%s] %s\n", ts, int(ms % 1000), category, message.c_str());
             std::fflush(g_failedFile);
+            rotateIfLarge(g_failedFile, g_failedPath);
         }
     }
 

@@ -9,38 +9,54 @@ namespace cg
 
     namespace
     {
-        void collectText(const GumboNode *n, std::string &out)
+        // both walks are iterative: a host page nested thousands of levels deep must not overflow a worker's stack
+        void collectText(const GumboNode *root, std::string &out)
         {
-            switch (n->type)
+            std::vector<const GumboNode *> stack{root};
+            while (!stack.empty())
             {
-                case GUMBO_NODE_TEXT:
-                case GUMBO_NODE_WHITESPACE:
-                case GUMBO_NODE_CDATA:
-                    out += n->v.text.text;
-                    out += ' ';
-                    break;
-                case GUMBO_NODE_ELEMENT:
-                case GUMBO_NODE_TEMPLATE:
+                const GumboNode *n = stack.back();
+                stack.pop_back();
+                switch (n->type)
                 {
-                    const GumboVector &ch = n->v.element.children;
-                    for (unsigned i = 0; i < ch.length; ++i)
-                        collectText(static_cast<const GumboNode *>(ch.data[i]), out);
-                    break;
+                    case GUMBO_NODE_TEXT:
+                    case GUMBO_NODE_WHITESPACE:
+                    case GUMBO_NODE_CDATA:
+                        out += n->v.text.text;
+                        out += ' ';
+                        break;
+                    case GUMBO_NODE_ELEMENT:
+                    case GUMBO_NODE_TEMPLATE:
+                    {
+                        const GumboVector &ch = n->v.element.children;
+                        for (unsigned i = ch.length; i > 0; --i) // reversed: the first child is taken next
+                            stack.push_back(static_cast<const GumboNode *>(ch.data[i - 1]));
+                        break;
+                    }
+                    default:
+                        break;
                 }
-                default:
-                    break;
             }
         }
 
-        bool walk(const GumboNode *n, const std::function<bool(const Node &)> &pred, std::vector<Node> &out, bool firstOnly)
+        // elements below root in document order (pre-order), like a recursive walk
+        bool walk(const GumboNode *root, const std::function<bool(const Node &)> &pred, std::vector<Node> &out, bool firstOnly)
         {
-            if (n->type != GUMBO_NODE_ELEMENT && n->type != GUMBO_NODE_TEMPLATE)
+            if (root->type != GUMBO_NODE_ELEMENT && root->type != GUMBO_NODE_TEMPLATE)
             {
                 return false;
             }
-            const GumboVector &ch = n->v.element.children;
-            for (unsigned i = 0; i < ch.length; ++i)
+            std::vector<std::pair<const GumboNode *, unsigned>> stack{{root, 0u}};
+            while (!stack.empty())
             {
+                const GumboNode *parent = stack.back().first;
+                const unsigned i = stack.back().second++;
+                const GumboVector &ch = parent->v.element.children;
+                if (i >= ch.length)
+                {
+                    stack.pop_back();
+                    continue;
+                }
                 auto *c = static_cast<const GumboNode *>(ch.data[i]);
                 if (c->type != GUMBO_NODE_ELEMENT && c->type != GUMBO_NODE_TEMPLATE)
                 {
@@ -55,10 +71,7 @@ namespace cg
                         return true;
                     }
                 }
-                if (walk(c, pred, out, firstOnly) && firstOnly)
-                {
-                    return true;
-                }
+                stack.emplace_back(c, 0u);
             }
             return false;
         }

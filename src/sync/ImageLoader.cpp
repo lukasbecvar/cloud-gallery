@@ -145,7 +145,7 @@ namespace cg
                 return {};
             }
             std::error_code ec;
-            fs::last_write_time(p, fs::file_time_type::clock::now(), ec); // LRU touch
+            fs::last_write_time(u8path(p), fs::file_time_type::clock::now(), ec); // LRU touch
             return std::move(*b);
         };
         std::vector<std::string> problems;
@@ -459,7 +459,7 @@ namespace cg
     {
         int64_t total = 0;
         std::error_code ec;
-        for (const auto &e : fs::recursive_directory_iterator(m_dir, ec))
+        for (const auto &e : fs::recursive_directory_iterator(u8path(m_dir), ec))
         {
             if (e.is_regular_file(ec))
             {
@@ -481,7 +481,7 @@ namespace cg
         std::vector<F> files;
         int64_t total = 0;
         std::error_code ec;
-        for (const auto &e : fs::directory_iterator(joinPath(m_dir, "full"), ec))
+        for (const auto &e : fs::directory_iterator(u8path(joinPath(m_dir, "full")), ec))
         {
             if (!e.is_regular_file(ec))
             {
@@ -524,9 +524,9 @@ namespace cg
         std::error_code ec;
         for (const char *sub : {"full", "thumbs"})
         {
-            for (const auto &e : fs::directory_iterator(joinPath(m_dir, sub), ec))
+            for (const auto &e : fs::directory_iterator(u8path(joinPath(m_dir, sub)), ec))
             {
-                const std::string name = e.path().filename().string();
+                const std::string name = pathToUtf8(e.path().filename());
                 const std::string sha = name.substr(0, name.find_first_of("_."));
                 if ((!only.empty() && !only.count(sha)) || keep.count(sha))
                 {

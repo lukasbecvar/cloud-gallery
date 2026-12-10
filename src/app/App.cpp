@@ -308,6 +308,10 @@ namespace cg
     App::~App()
     {
         *m_alive = false;
+        if (m_settingsSaveAt)
+        {
+            m_settings.save();
+        }
         resetVideo();
         for (auto &[k, t] : m_textures)
         {
@@ -1690,7 +1694,7 @@ namespace cg
         for (const std::string &p : dropped)
         {
             std::error_code ec;
-            (std::filesystem::is_directory(p, ec) ? dirs : paths).push_back(p);
+            (std::filesystem::is_directory(u8path(p), ec) ? dirs : paths).push_back(p);
         }
         importFolders(dirs);
         if (paths.empty())
@@ -2035,6 +2039,11 @@ namespace cg
             ui.redraw();
         }
         expireVideoRestores();
+        if (m_settingsSaveAt && now >= m_settingsSaveAt)
+        {
+            m_settingsSaveAt = 0;
+            m_settings.save();
+        }
         if (m_frameNo % 120 == 0)
         {
             evictTextures();

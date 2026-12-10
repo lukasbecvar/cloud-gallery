@@ -1,6 +1,7 @@
 // host parsers against recorded responses (tests/fixtures)
 #include "core/Util.h"
 #include "hosts/Providers.h"
+#include "net/Html.h"
 #include <doctest.h>
 #include <algorithm>
 #include <filesystem>
@@ -90,6 +91,20 @@ TEST_CASE("catbox parsers")
     CHECK(kindOf("Invalid uploader") == HostError::Kind::Transient);
     CHECK(kindOf("No files given.") == HostError::Kind::FormatChanged);
     CHECK(kindOf("https://files.catbox.moe/a.png\nhttps://files.catbox.moe/b.png") == HostError::Kind::Rejected);
+}
+
+TEST_CASE("HTML walk keeps document order and copes with deep nesting")
+{
+    std::string html = "<html><body><a id=1><a id=2></a></a><p><a id=3></a></p>";
+    for (int i = 0; i < 300; ++i)
+        html += "<div>";
+    html += "<a id=4>deep</a>";
+    HtmlDocument doc(html);
+    std::vector<std::string> ids;
+    for (const auto &n : doc.root().findAll([](const HtmlDocument::Node &n) { return n.tag() == "a"; }))
+        ids.push_back(n.attr("id"));
+    CHECK(ids == std::vector<std::string>{"1", "2", "3", "4"});
+    CHECK(doc.root().findFirst([](const HtmlDocument::Node &n) { return n.attr("id") == "4"; }).text().find("deep") != std::string::npos);
 }
 
 TEST_CASE("type rejections are recognised for every provider")

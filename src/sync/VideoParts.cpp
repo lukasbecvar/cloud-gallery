@@ -24,7 +24,7 @@ namespace cg
         {
             return {};
         }
-        std::ifstream in(path, std::ios::binary);
+        std::ifstream in(u8path(path), std::ios::binary);
         if (!in)
         {
             return {};
@@ -124,7 +124,7 @@ namespace cg
         {
             return false;
         }
-        std::ifstream in(source, std::ios::binary);
+        std::ifstream in(u8path(source), std::ios::binary);
         if (!in)
         {
             return false;
@@ -134,7 +134,7 @@ namespace cg
         {
             return false;
         }
-        std::ofstream out(destination, std::ios::binary | std::ios::trunc);
+        std::ofstream out(u8path(destination), std::ios::binary | std::ios::trunc);
         if (!out)
         {
             return false;
@@ -185,7 +185,7 @@ namespace cg
         const std::string tmp = outPath + ".tmp-" + newUuid().substr(0, 8);
         std::string failure;
         {
-            std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+            std::ofstream out(u8path(tmp), std::ios::binary | std::ios::trunc);
             if (!out)
             {
                 return "cannot create " + tmp;
@@ -214,7 +214,7 @@ namespace cg
                 }
                 if (failure.empty() && !stop())
                 {
-                    std::ifstream in(piece, std::ios::binary);
+                    std::ifstream in(u8path(piece), std::ios::binary);
                     while (in)
                     {
                         in.read(buf.data(), std::streamsize(buf.size()));
@@ -254,7 +254,7 @@ namespace cg
         if (failure.empty() && !stop())
         {
             std::error_code ec;
-            std::filesystem::rename(tmp, outPath, ec);
+            std::filesystem::rename(u8path(tmp), u8path(outPath), ec);
             if (ec && !copyFile(tmp, outPath))
             {
                 failure = "cannot move the verified video into place";

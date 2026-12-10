@@ -2,6 +2,8 @@
 
 #include "core/Types.h"
 #include <cstdint>
+#include <cstdio>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -41,6 +43,10 @@ namespace cg
     std::string joinPath(std::string_view a, std::string_view b);
     std::string parentDir(std::string_view path);
     int64_t nowMs();
+    // paths are UTF-8 strings everywhere in the app; std::filesystem would read a narrow string as the ANSI code page on Windows
+    std::filesystem::path u8path(std::string_view utf8);
+    std::string pathToUtf8(const std::filesystem::path &p);
+    std::FILE *openFile(const std::string &utf8Path, const char *mode);
     std::optional<Bytes> readFile(const std::string &path);
     bool writeFileAtomic(const std::string &path, const void *data, size_t size, bool ownerOnly = false);
 

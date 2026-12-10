@@ -947,6 +947,24 @@ TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
     CHECK_FALSE(s.setHostEnabled("pixhost", false)); // at least 2 photo hosts stay enabled
 }
 
+TEST_CASE("file helpers take UTF-8 paths")
+{
+    TempDir dir;
+    const std::string folder = dir.file("Lukáš – fotky");
+    REQUIRE(makeDirs(folder));
+    const std::string file = joinPath(folder, "léto.jpg");
+    REQUIRE(writeFileAtomic(file, Bytes{1, 2, 3}));
+    CHECK(fileExists(file));
+    CHECK(fileSize(file) == 3);
+    CHECK(copyFile(file, joinPath(folder, "kopie.jpg")));
+    CHECK(pathToUtf8(u8path(file)) == file);
+    std::FILE *f = openFile(file, "rb");
+    REQUIRE(f);
+    std::fclose(f);
+    CHECK(removeFile(file));
+    CHECK_FALSE(fileExists(file));
+}
+
 TEST_CASE("utilities")
 {
     CHECK(naturalCompare("img2.jpg", "img10.jpg") < 0);
