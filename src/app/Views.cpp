@@ -10,6 +10,7 @@ namespace cg
         constexpr float kTitleH = 40;
         constexpr float kSidebarW = 284;
         constexpr float kNarrow = 760;
+        constexpr float kStatusH = 28;
 
         std::string sortLabel(const std::string &m)
         {
@@ -200,9 +201,10 @@ namespace cg
             top = kTitleH;
         }
         const bool narrow = ui.W < kNarrow;
-        const Rect body{0, top, ui.W, ui.H - top};
-        const Rect panelR = uploadPanelRect(app, ui);
-        ui.setPointerBlocked(!panelR.empty() && panelR.contains(ui.in.mx, ui.in.my)); // upload panel is rendered on top
+        const Rect body{0, top, ui.W, ui.H - top - kStatusH};
+        const Rect statusR{0, ui.H - kStatusH, ui.W, kStatusH};
+        const Rect popupR = transfersRect(app, ui);
+        ui.setPointerBlocked(!popupR.empty() && popupR.contains(ui.in.mx, ui.in.my)); // the transfers popup is rendered on top
         if (!narrow)
         {
             sidebar(app, ui, {0, top, kSidebarW, body.h});
@@ -229,7 +231,8 @@ namespace cg
             sidebar(app, ui, {-w * (1 - a), top, w, body.h});
         }
         ui.setPointerBlocked(false); // render on-top panels with pointer access restored
-        uploadPanel(app, ui);
+        statusBar(app, ui, statusR);
+        transfersPopup(app, ui);
         if (app.m_dropHover)
         {
             dropOverlay(app, ui);
@@ -578,9 +581,6 @@ namespace cg
 
         const Rect footer{r.x, r.bottom() - footerH, r.w, footerH};
         g.fillRect({footer.x + pad, footer.y, footer.w - 2 * pad, 1}, t.border);
-        const bool showFailed = app.m_statFailed > 0 && app.m_statPending == 0;
-        const int downloads = int(app.runningDownloads().size()) + app.m_loader->downloadingCount();
-        std::string status = app.m_statPending > 0 ? "Uploading… " + std::to_string(app.m_statPending) + " left" : downloads > 0 ? "Downloading… " + std::to_string(downloads) + (downloads == 1 ? " item" : " items") : app.m_statFailed > 0 ? std::to_string(app.m_statFailed) + " uploads failed" : "Everything backed up";
         auto openSettings = [&app]
         {
             app.openDialog(App::Dialog::Settings);
@@ -592,7 +592,7 @@ namespace cg
             {
                 openSettings();
             }
-            g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, 44}, status, showFailed ? t.danger : t.textDim);
+            g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, 44}, "Settings", t.textDim);
             if (ui.button(ui.id("new-gallery-bottom"), {footer.x + pad, footer.y + 52, footer.w - 2 * pad, 44}, "New gallery", "plus", ButtonStyle::Primary))
             {
                 openNewGallery();
@@ -604,7 +604,7 @@ namespace cg
             {
                 openSettings();
             }
-            g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, footer.h}, status, showFailed ? t.danger : t.textDim);
+            g.textIn(FontWeight::Regular, 12, {footer.x + pad + 40, footer.y, footer.w - pad * 2 - 40, footer.h}, "Settings", t.textDim);
         }
     }
 
@@ -1321,106 +1321,243 @@ namespace cg
         }
     }
 
-    Rect Views::uploadPanelRect(App &app, Ui &ui)
+    std::string Views::statusText(App &app, bool *problem)
     {
-        const size_t videoDownloads = app.runningDownloads().size();
-        const int photoDownloads = app.m_loader->downloadingCount();
-        if (app.m_statPending == 0 && app.m_statFailed == 0 && app.m_importing == 0 && videoDownloads == 0 && photoDownloads == 0)
+        *problem = app.m_statFailed > 0;
+        if (app.m_importing > 0)
         {
-            return {};
+            return "Preparing " + std::to_string(app.m_importing) + (app.m_importing == 1 ? " file…" : " files…");
         }
-        const bool open = app.m_uploadPanelOpen;
-        const float w = std::min(340.f, ui.W - 36);
-        float h = 52;
-        if (open)
+        if (app.m_statPending > 0)
         {
-            h += float(std::min<size_t>(app.m_queue->active().size(), 6)) * 44;
-            h += float(std::min<size_t>(videoDownloads, 4)) * 44 + (photoDownloads > 0 ? 44 : 0);
+            return "Backing up · " + std::to_string(app.m_statPending) + " left";
         }
         if (app.m_statFailed > 0)
         {
-            h += 40;
+            return std::to_string(app.m_statFailed) + (app.m_statFailed == 1 ? " upload failed" : " uploads failed");
         }
-        return {ui.W - w - 18, ui.H - h - 18, w, h};
+        return "Everything backed up";
     }
 
-    void Views::uploadPanel(App &app, Ui &ui)
+    namespace
+    {
+        void miniBar(Ui &ui, const Rect &bar, float value, bool indeterminate)
+        {
+            Gfx &g = ui.g;
+            const Theme &t = ui.t;
+            g.fillRect(bar, t.border, bar.h / 2);
+            if (indeterminate) // IntelliJ-style running segment when the total is unknown
+            {
+                const float seg = bar.w * 0.35f, pos = float(std::fmod(ui.time * 0.9, 1.0)) * (bar.w + seg) - seg;
+                g.pushClip(bar);
+                g.fillRect({bar.x + pos, bar.y, seg, bar.h}, t.accent, bar.h / 2);
+                g.popClip();
+                ui.redraw();
+            }
+            else
+            {
+                g.fillRect({bar.x, bar.y, bar.w * std::clamp(value, 0.f, 1.f), bar.h}, t.accent, bar.h / 2);
+            }
+        }
+    }
+
+    void Views::statusBar(App &app, Ui &ui, const Rect &r)
     {
         Gfx &g = ui.g;
         const Theme &t = ui.t;
-        const Rect r = uploadPanelRect(app, ui);
+        g.fillRect(r, t.sidebar);
+        g.fillRect({r.x, r.y, r.w, 1}, t.border);
+        const bool compact = r.w < 640;
+
+        // uploads: active transfers give a real percentage, a queue waiting for a slot runs indeterminate
+        const auto active = app.m_queue->active();
+        const int uploadsLeft = app.m_statPending + app.m_importing;
+        double sum = 0;
+        for (const auto &a : active)
+        {
+            sum += a.progress();
+        }
+        const float upValue = active.empty() ? 0.f : float(sum / double(active.size()));
+        // downloads: video parts have a percentage, images fetched from the hosts do not
+        const auto videos = app.runningDownloads();
+        const int photos = app.m_loader->downloadingCount();
+        const int downloads = int(videos.size()) + photos;
+        float downValue = 0;
+        for (const VideoRestore *v : videos)
+        {
+            downValue += v->progress() / float(videos.size());
+        }
+
+        float x = r.right() - 6;
+        auto segment = [&](const char *idName, const char *icon, const std::string &text, Color color, bool showBar, float value, bool indeterminate, App::Transfers popup, const std::string &tip)
+        {
+            const float barW = showBar ? (compact ? 44.f : 90.f) : 0.f;
+            const float textW = g.textWidth(FontWeight::Regular, 12, text);
+            const float w = 10 + 16 + 6 + textW + (showBar ? 10 + barW : 0) + 10;
+            const Rect seg{x - w, r.y + 1, w, r.h - 1};
+            x -= w;
+            const Ui::Id id = ui.id(idName);
+            const Ui::Hit h = ui.interact(id, seg);
+            const bool openNow = app.m_transfers == popup && popup != App::Transfers::None;
+            if (h.hovered || openNow)
+            {
+                g.fillRect(seg, t.hover);
+                ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
+            }
+            if (h.hovered && !tip.empty())
+            {
+                ui.tooltip(tip);
+            }
+            g.icon(icon, {seg.x + 10, seg.cy() - 8, 16, 16}, color);
+            g.textIn(FontWeight::Regular, 12, {seg.x + 32, seg.y, textW + 2, seg.h}, text, color);
+            if (showBar)
+            {
+                miniBar(ui, {seg.right() - 10 - barW, seg.cy() - 2, barW, 4}, value, indeterminate);
+            }
+            if (h.clicked && popup != App::Transfers::None)
+            {
+                app.m_transfers = openNow ? App::Transfers::None : popup;
+            }
+            g.fillRect({seg.x, r.y + 6, 1, r.h - 12}, t.border); // separator
+        };
+
+        const std::string downText = downloads == 0 ? (compact ? "0" : "No downloads") : (compact ? std::to_string(downloads) : "Downloading " + std::to_string(downloads));
+        segment("sb-down", "download", downText, downloads > 0 ? t.text : t.textDim, downloads > 0, downValue, photos > 0 || downValue <= 0.f, App::Transfers::Downloads, "Downloads: video parts from Catbox and images from the hosts");
+        const std::string upText = app.m_importing > 0 ? (compact ? "…" : "Preparing " + std::to_string(app.m_importing)) : uploadsLeft == 0 ? (compact ? "0" : "No uploads") : (compact ? std::to_string(uploadsLeft) : "Uploading · " + std::to_string(uploadsLeft) + " left");
+        segment("sb-up", "cloud-upload", upText, uploadsLeft > 0 ? t.text : t.textDim, uploadsLeft > 0, upValue, active.empty(), App::Transfers::Uploads, "Uploads to the hosts");
+        if (app.m_statFailed > 0)
+        {
+            segment("sb-failed", "alert", compact ? std::to_string(app.m_statFailed) : std::to_string(app.m_statFailed) + " failed", t.danger, false, 0, false, App::Transfers::Uploads, "Failed uploads: Retry or Clear");
+        }
+        if (!compact)
+        {
+            bool problem = false;
+            const std::string status = statusText(app, &problem);
+            g.textIn(FontWeight::Regular, 12, {r.x + 14, r.y, std::max(0.f, x - r.x - 24), r.h}, status, problem && app.m_statPending == 0 ? t.danger : t.textDim, 0, true);
+        }
+    }
+
+    Rect Views::transfersRect(App &app, Ui &ui)
+    {
+        if (app.m_transfers == App::Transfers::None)
+        {
+            return {};
+        }
+        const float w = std::min(380.f, ui.W - 24);
+        float h = 48;
+        if (app.m_transfers == App::Transfers::Uploads)
+        {
+            const size_t rows = std::min<size_t>(app.m_queue->active().size(), 6);
+            h += rows == 0 ? 36 : float(rows) * 44;
+            h += app.m_statPending > int(app.m_queue->active().size()) ? 26 : 0;
+            h += app.m_statFailed > 0 ? 44 : 0;
+        }
+        else
+        {
+            const size_t rows = std::min<size_t>(app.runningDownloads().size(), 6) + (app.m_loader->downloadingCount() > 0 ? 1 : 0);
+            h += rows == 0 ? 36 : float(rows) * 44;
+        }
+        return {ui.W - w - 8, ui.H - kStatusH - h - 6, w, h + 8};
+    }
+
+    void Views::transfersPopup(App &app, Ui &ui)
+    {
+        Gfx &g = ui.g;
+        const Theme &t = ui.t;
+        const Rect r = transfersRect(app, ui);
         if (r.empty())
         {
             return;
         }
-        const auto active = app.m_queue->active();
-        const bool open = app.m_uploadPanelOpen;
+        // a click anywhere else closes it (the status bar segments toggle it themselves)
+        if (ui.in.pressed[0] && !r.contains(ui.in.mx, ui.in.my) && ui.in.my < ui.H - kStatusH)
+        {
+            app.m_transfers = App::Transfers::None;
+            return;
+        }
+        const bool uploads = app.m_transfers == App::Transfers::Uploads;
         g.shadow(r, 8, 16, Color::rgb(0x000000, 0x50));
         g.fillRect(r, t.surface, 8);
         g.strokeRect(r, t.border, 8);
-        const auto downloads = app.runningDownloads();
-        const int photoDownloads = app.m_loader->downloadingCount();
-        const int downloadCount = int(downloads.size()) + photoDownloads;
-        const bool uploading = app.m_statPending > 0 || app.m_importing > 0;
-        const bool working = uploading || downloadCount > 0;
-        g.icon(working ? (uploading ? "cloud-upload" : "download") : "alert", {r.x + 14, r.y + 16, 20, 20}, working ? t.accent : t.danger);
-        std::string title = app.m_importing > 0 ? "Preparing " + std::to_string(app.m_importing) + " files…" : app.m_statPending > 0 ? "Uploading · " + std::to_string(app.m_statPending) + " remaining" : downloadCount > 0 ? "Downloading · " + std::to_string(downloadCount) + (downloadCount == 1 ? " item" : " items") : std::to_string(app.m_statFailed) + " uploads failed";
-        if (uploading && downloadCount > 0)
+        g.icon(uploads ? "cloud-upload" : "download", {r.x + 14, r.y + 14, 18, 18}, t.accent);
+        g.textIn(FontWeight::SemiBold, 14, {r.x + 40, r.y + 8, r.w - 90, 30}, uploads ? "Uploads" : "Downloads", t.text);
+        if (ui.iconButton(ui.id("tr-close"), {r.right() - 40, r.y + 7, 32, 32}, "close", "Close"))
         {
-            title += " · ↓ " + std::to_string(downloadCount);
+            app.m_transfers = App::Transfers::None;
+            return;
         }
-        g.textIn(FontWeight::SemiBold, 14, {r.x + 44, r.y + 12, r.w - 90, 28}, title, t.text);
-        if (ui.iconButton(ui.id("upanel"), {r.right() - 42, r.y + 10, 32, 32}, open ? "arrow-down" : "arrow-up"))
+        float y = r.y + 48;
+        auto empty = [&](const char *text)
         {
-            app.m_uploadPanelOpen = !open;
-        }
-        float y = r.y + 52;
-        if (open)
+            g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 30}, text, t.textDim);
+            y += 36;
+        };
+        if (uploads)
         {
+            const auto active = app.m_queue->active();
             for (size_t i = 0; i < active.size() && i < 6; ++i)
             {
                 const auto &a = active[i];
-                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 18}, a.filename + "  →  " + app.hostName(a.hostId), t.textDim, 0, true);
-                ui.progressBar({r.x + 14, y + 24, r.w - 28, 4}, float(a.progress()), t.accent);
+                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 70, 18}, a.filename + "  →  " + app.hostName(a.hostId), t.textDim, 0, true);
+                g.textIn(FontWeight::Regular, 12, {r.right() - 56, y, 42, 18}, std::to_string(int(std::lround(a.progress() * 100))) + "%", t.textDim, 2);
+                miniBar(ui, {r.x + 14, y + 24, r.w - 28, 4}, float(a.progress()), false);
                 y += 44;
             }
-            for (size_t i = 0; i < downloads.size() && i < 4; ++i)
+            if (active.empty())
             {
-                const VideoRestore &d = *downloads[i];
-                const int parts = d.parts.load();
-                const std::string label = "↓ " + d.name + "  ·  part " + std::to_string(std::clamp(d.part.load(), 1, std::max(1, parts))) + "/" + std::to_string(parts) + "  ·  " + std::to_string(int(std::lround(d.progress() * 100))) + "%";
-                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 18}, label, t.textDim, 0, true);
-                ui.progressBar({r.x + 14, y + 24, r.w - 28, 4}, d.progress(), t.accent);
-                y += 44;
+                empty(app.m_statPending > 0 ? "Waiting for a free slot or for originals to download…" : "Nothing is uploading");
             }
-            if (photoDownloads > 0)
+            if (app.m_statPending > int(active.size()))
             {
-                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 18}, "↓ " + std::to_string(photoDownloads) + (photoDownloads == 1 ? " image" : " images") + " from the hosts" + (app.m_queue->restoringCount() > 0 ? "  ·  " + std::to_string(app.m_queue->restoringCount()) + " needed for uploads" : std::string()), t.textDim, 0, true);
-                const Rect bar{r.x + 14, y + 24, r.w - 28, 4};
-                g.fillRect(bar, t.surface2, 2);
-                const float seg = bar.w * 0.3f, pos = float(std::fmod(ui.time * 0.8, 1.0)) * (bar.w + seg) - seg; // indeterminate
-                g.pushClip(bar);
-                g.fillRect({bar.x + pos, bar.y, seg, bar.h}, t.accent, 2);
-                g.popClip();
-                ui.redraw();
-                y += 44;
+                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 20}, std::to_string(app.m_statPending - int(active.size())) + " more waiting in the queue", t.textDim);
+                y += 26;
+            }
+            if (app.m_statFailed > 0)
+            {
+                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 214, 34}, "Failed: " + std::to_string(app.m_statFailed), t.danger, 0, true);
+                if (ui.button(ui.id("clear-failed"), {r.right() - 192, y + 2, 82, 30}, "Clear", "close", ButtonStyle::Ghost))
+                {
+                    app.clearFailedUploads();
+                }
+                if (ui.hovering({r.right() - 192, y + 2, 82, 30}))
+                {
+                    ui.tooltip("Remove the failed uploads from the queue (asks first)");
+                }
+                if (ui.button(ui.id("retry-all"), {r.right() - 104, y + 2, 92, 30}, "Retry", "refresh", ButtonStyle::Ghost))
+                {
+                    app.retryFailed("");
+                }
             }
         }
-        if (app.m_statFailed > 0)
+        else
         {
-            g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 214, 34}, "Failed: " + std::to_string(app.m_statFailed), t.danger, 0, true);
-            if (ui.button(ui.id("clear-failed"), {r.right() - 192, y + 2, 82, 30}, "Clear", "close", ButtonStyle::Ghost))
+            const auto videos = app.runningDownloads();
+            const int photos = app.m_loader->downloadingCount();
+            for (size_t i = 0; i < videos.size() && i < 6; ++i)
             {
-                app.clearFailedUploads();
+                const VideoRestore &d = *videos[i];
+                const int parts = d.parts.load();
+                const std::string label = d.name + "  ·  part " + std::to_string(std::clamp(d.part.load(), 1, std::max(1, parts))) + "/" + std::to_string(parts) + "  ·  " + formatSize(d.received.load()) + " / " + formatSize(d.total.load());
+                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 70, 18}, label, t.textDim, 0, true);
+                g.textIn(FontWeight::Regular, 12, {r.right() - 56, y, 42, 18}, std::to_string(int(std::lround(d.progress() * 100))) + "%", t.textDim, 2);
+                miniBar(ui, {r.x + 14, y + 24, r.w - 28, 4}, d.progress(), false);
+                y += 44;
             }
-            if (ui.hovering({r.right() - 192, y + 2, 82, 30}))
+            if (photos > 0)
             {
-                ui.tooltip("Remove the failed uploads from the queue (asks first)");
+                const int restoring = app.m_queue->restoringCount();
+                g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 28, 18}, std::to_string(photos) + (photos == 1 ? " image" : " images") + " from the hosts" + (restoring > 0 ? "  ·  " + std::to_string(restoring) + " needed for uploads" : std::string()), t.textDim, 0, true);
+                miniBar(ui, {r.x + 14, y + 24, r.w - 28, 4}, 0, true);
+                y += 44;
             }
-            if (ui.button(ui.id("retry-all"), {r.right() - 104, y + 2, 92, 30}, "Retry", "refresh", ButtonStyle::Ghost))
+            if (videos.empty() && photos == 0)
             {
-                app.retryFailed("");
+                empty("Nothing is downloading");
             }
+        }
+        if (app.m_queue->busy() || !app.runningDownloads().empty())
+        {
+            ui.redraw();
         }
     }
 
@@ -1454,7 +1591,7 @@ namespace cg
             w = std::max(w, g.textWidth(FontWeight::Regular, 14, l));
         }
         const float h = lines.size() * g.lineHeight(14) + 22;
-        const Rect r{ui.W / 2 - (w + 36) / 2, ui.H - 28 - h + (1 - a) * 12, w + 36, h};
+        const Rect r{ui.W / 2 - (w + 36) / 2, ui.H - kStatusH - 20 - h + (1 - a) * 12, w + 36, h};
         g.shadow(r, 8, 12, Color::rgb(0x000000, uint8_t(0x50 * a)));
         g.fillRect(r, (ui.t.dark ? Color::rgb(0x2a3040) : Color::rgb(0x1e2230)).alpha(a), 8);
         g.textBlock(FontWeight::Regular, 14, {r.x + 18, r.y + 11, w, h}, app.m_toast.text, Color::rgb(0xffffff).alpha(a), 1);

@@ -24,8 +24,10 @@ namespace cg
             static void grid(App &app, Ui &ui, const Rect &r, bool narrow);
             static void list(App &app, Ui &ui, const Rect &r, bool narrow);
             static void tile(App &app, Ui &ui, int index, const Rect &r, bool dragging);
-            static Rect uploadPanelRect(App &app, Ui &ui);
-            static void uploadPanel(App &app, Ui &ui);
+            static std::string statusText(App &app, bool *problem);
+            static void statusBar(App &app, Ui &ui, const Rect &r);
+            static Rect transfersRect(App &app, Ui &ui);
+            static void transfersPopup(App &app, Ui &ui);
             static void dropOverlay(App &app, Ui &ui);
     };
 

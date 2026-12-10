@@ -191,7 +191,8 @@ namespace cg
             int m_maxTexture = 8192;
             std::string m_search;
             bool m_drawerOpen = false;
-            bool m_uploadPanelOpen = true;
+            enum class Transfers { None, Uploads, Downloads };
+            Transfers m_transfers = Transfers::None; // popup above the status bar
             
             struct Toast
             {
