@@ -158,6 +158,7 @@ namespace cg
         std::string galleryId;
         std::vector<std::string> hosts;
         int total = 0, done = 0, added = 0, converted = 0; // done/added: inserted on the main thread
+        int alreadyThere = 0; // folder import: files skipped because the gallery has their names
         std::vector<std::string> errors;
         std::mutex mutex;
         std::vector<ImportResult> ready; // prepared by workers, waiting for flushImports()
@@ -811,6 +812,10 @@ namespace cg
             if (b.converted)
             {
                 msg += " (" + std::to_string(b.converted) + " converted)";
+            }
+            if (b.alreadyThere)
+            {
+                msg += "\nSkipped " + std::to_string(b.alreadyThere) + " already in the gallery";
             }
             if (!b.errors.empty())
             {
@@ -1649,7 +1654,10 @@ namespace cg
                 continue;
             }
             addFiles(gid, missing);
-            toast("“" + name + "”: adding " + std::to_string(missing.size()) + " new, skipped " + std::to_string(files.size() - missing.size()) + " already there");
+            if (!m_imports.empty())
+            {
+                m_imports.back()->alreadyThere = int(files.size() - missing.size()); // reported with the import result
+            }
         }
     }
 
