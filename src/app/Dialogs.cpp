@@ -315,7 +315,7 @@ namespace cg
                 const bool mobile = ui.W < 600;
                 const Rect c = frame(ui, "Settings", mobile ? ui.W - 16 : std::min(860.f, ui.W - 48), mobile ? ui.H - 16 : 900, d.openedAt, uint64_t(d.kind), closeReq);
                 const Ui::Id sid = ui.id("settings-scroll");
-                const float contentH = mobile ? 1500 : 1000;
+                const float contentH = mobile ? 1620 : 1100;
                 const float off = ui.beginScroll(sid, {c.x - 8, c.y, c.w + 16, c.h}, contentH);
                 const float x = c.x;
                 float y = c.y - off;

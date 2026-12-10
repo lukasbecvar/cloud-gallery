@@ -469,11 +469,11 @@ namespace cg
             float py = 22;
             const float px = p.x + 20, pw = infoW - 40;
             py += g.textBlock(FontWeight::SemiBold, 17, {px, py, pw, 80}, it.row.originalFilename, white) + 6;
-            g.text(FontWeight::Regular, 13, px, py, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + "  ·  " + formatSize(it.row.sizeBytes), Color::rgb(0x9aa3b5));
+            g.text(FontWeight::Regular, 13, px, py, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + "  ·  " + formatSize(it.row.sizeBytes), Color::rgb(0xb7becc));
             py += 22;
-            g.text(FontWeight::Regular, 12, px, py, "Video  ·  " + formatVideoTime(duration) + "  ·  " + std::to_string(it.parts.size()) + (it.parts.size() == 1 ? " part" : " parts"), Color::rgb(0x9aa3b5));
+            g.text(FontWeight::Regular, 12, px, py, "Video  ·  " + formatVideoTime(duration) + "  ·  " + std::to_string(it.parts.size()) + (it.parts.size() == 1 ? " part" : " parts"), Color::rgb(0xb7becc));
             py += 32;
-            g.text(FontWeight::SemiBold, 11, px, py, "CATBOX PARTS", Color::rgb(0x7c8598));
+            g.text(FontWeight::SemiBold, 11, px, py, "CATBOX PARTS", Color::rgb(0xa3abbb));
             py += 24;
             const std::string allLinks = app.imageCode(it, "links");
             if (ui.button(ui.id("video-copy-parts"), {px, py, pw, 32}, "Copy all part links", "copy", ButtonStyle::Ghost))
@@ -499,7 +499,7 @@ namespace cg
                 const float cardH = 48;
                 g.fillRect({px, py, pw, cardH}, Color::rgb(0x1f2430), t.radius);
                 g.textIn(FontWeight::SemiBold, 12, {px + 10, py + 5, pw - 20, 18}, "Part " + std::to_string(index + 1) + "  ·  " + status, white);
-                g.textIn(FontWeight::Regular, 11, {px + 10, py + 25, pw - 20, 16}, url.empty() ? formatSize(part.sizeBytes) : url, Color::rgb(0x9aa3b5), 0, true);
+                g.textIn(FontWeight::Regular, 11, {px + 10, py + 25, pw - 20, 16}, url.empty() ? formatSize(part.sizeBytes) : url, Color::rgb(0xb7becc), 0, true);
                 if (!url.empty() && ui.iconButton(ui.id("video-part-copy", uint64_t(index)), {px + pw - 34, py + 8, 30, 30}, "copy", "Copy part link", white))
                 {
                     app.copy(url, "video part link");
@@ -511,7 +511,7 @@ namespace cg
                     break;
                 }
             }
-            g.textBlock(FontWeight::Regular, 11, {px, p.bottom() - 44, pw, 36}, "Space/K play · ←/→ 5 s · J/L 10 s · 0–9 jump · ↑/↓ volume · M mute · Z fill · F full screen · I info", Color::rgb(0x6b7385));
+            g.textBlock(FontWeight::Regular, 11, {px, p.bottom() - 44, pw, 36}, "Space/K play · ←/→ 5 s · J/L 10 s · 0–9 jump · ↑/↓ volume · M mute · Z fill · F full screen · I info", Color::rgb(0x98a0b1));
         }
         ui.redraw();
     }
@@ -953,11 +953,11 @@ namespace cg
             float y = 22;
             const float px = p.x + 20, pw = infoW - 40;
             y += g.textBlock(FontWeight::SemiBold, 17, {px, y, pw, 200}, it.row.originalFilename, white) + 6;
-            g.text(FontWeight::Regular, 13, px, y, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + " px  ·  " + formatSize(it.row.sizeBytes), Color::rgb(0x9aa3b5));
+            g.text(FontWeight::Regular, 13, px, y, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + " px  ·  " + formatSize(it.row.sizeBytes), Color::rgb(0xb7becc));
             y += 22;
-            g.text(FontWeight::Regular, 12, px, y, "Added " + formatDateTime(it.row.createdAt), Color::rgb(0x9aa3b5));
+            g.text(FontWeight::Regular, 12, px, y, "Added " + formatDateTime(it.row.createdAt), Color::rgb(0xb7becc));
             y += 36;
-            g.text(FontWeight::SemiBold, 11, px, y, "BACKUPS ON HOSTS", Color::rgb(0x7c8598));
+            g.text(FontWeight::SemiBold, 11, px, y, "BACKUPS ON HOSTS", Color::rgb(0xa3abbb));
             y += 26;
             for (const auto &hostId : app.m_settings.hostOrder)
             {
@@ -974,7 +974,7 @@ namespace cg
                     g.fillRect(card, Color::rgb(0x1f2430), t.radius);
                     g.text(FontWeight::SemiBold, 14, px + 12, y + 12, app.hostName(h.hostId), white);
                     const std::string chip = ok ? (h.variantSha.empty() ? "stored" : "stored · compressed copy") : h.status == HostStatus::Skipped ? "skipped – too large" : h.status == HostStatus::Failed ? "failed" : h.status == HostStatus::Uploading ? "uploading" : "queued";
-                    const Color cc = ok ? t.success : h.status == HostStatus::Failed ? t.danger : h.status == HostStatus::Skipped ? Color::rgb(0x9aa3b5) : Color::rgb(0xc4b5fd);
+                    const Color cc = ok ? t.success : h.status == HostStatus::Failed ? t.danger : h.status == HostStatus::Skipped ? Color::rgb(0xb7becc) : Color::rgb(0xc4b5fd);
                     const float cw = g.textWidth(FontWeight::Regular, 11, chip) + 14;
                     g.fillRect({card.right() - cw - 10, y + 13, cw, 18}, cc.alpha(0.18f), 9);
                     g.textIn(FontWeight::Regular, 11, {card.right() - cw - 10, y + 13, cw, 18}, chip, cc, 1);
@@ -1005,7 +1005,7 @@ namespace cg
                 }
             }
             y += 10;
-            g.textBlock(FontWeight::Regular, 11, {px, y, pw, 80}, "←/→ browse · Ctrl + wheel zoom · Space slideshow · F full screen · I info · Esc close", Color::rgb(0x6b7385));
+            g.textBlock(FontWeight::Regular, 11, {px, y, pw, 80}, "←/→ browse · Ctrl + wheel zoom · Space slideshow · F full screen · I info · Esc close", Color::rgb(0x98a0b1));
         }
     }
 }

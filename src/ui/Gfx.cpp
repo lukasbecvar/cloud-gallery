@@ -335,14 +335,14 @@ namespace cg
 
     float Gfx::textWidth(FontWeight w, float size, std::string_view s)
     {
-        const int px = std::max(1, int(std::lround(size * m_scale)));
+        const int px = std::max(1, int(std::lround(readable(size) * m_scale)));
         return font(w)->width(s, px) / m_scale;
     }
 
     void Gfx::text(FontWeight w, float size, float x, float y, std::string_view s, Color c)
     {
         Font *f = font(w);
-        const int px = std::max(1, int(std::lround(size * m_scale)));
+        const int px = std::max(1, int(std::lround(readable(size) * m_scale)));
         float penX = std::round(x * m_scale);
         const float baseY = std::round(y * m_scale + (lineHeight(size) * m_scale - px) / 2 + f->ascent(px));
         uint32_t prev = 0;

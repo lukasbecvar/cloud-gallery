@@ -18,7 +18,7 @@ namespace cg
             t.hover = Color::rgb(0xffffff, 0x12);
             t.border = Color::rgb(0x2a303c);
             t.text = Color::rgb(0xe9ebf1);
-            t.textDim = Color::rgb(0x8a92a4);
+            t.textDim = Color::rgb(0xa9b0bf); // secondary text: still readable at small sizes on every surface
             t.accentSoft = Color::rgb(0x8b5cf6, 0x33);
             t.scrim = Color::rgb(0x000000, 0xc8);
         }
@@ -31,7 +31,7 @@ namespace cg
             t.hover = Color::rgb(0x000000, 0x0d);
             t.border = Color::rgb(0xe1e4ea);
             t.text = Color::rgb(0x161920);
-            t.textDim = Color::rgb(0x667085);
+            t.textDim = Color::rgb(0x4e5768);
             t.accentSoft = Color::rgb(0x8b5cf6, 0x22);
             t.scrim = Color::rgb(0x000000, 0xa0);
         }

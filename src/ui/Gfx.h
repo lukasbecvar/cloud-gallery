@@ -62,7 +62,8 @@ namespace cg
             void shadow(const Rect &r, float radius, float spread, Color c);
             void line(float x1, float y1, float x2, float y2, Color c, float width = 1);
             float textWidth(FontWeight w, float size, std::string_view s);
-            float lineHeight(float size) const { return size * 1.3f; }
+            static float readable(float size) { return size < 13.f ? size + 1.f : size; } // small UI text is drawn a pixel larger so it stays legible
+            float lineHeight(float size) const { return readable(size) * 1.3f; }
             void text(FontWeight w, float size, float x, float y, std::string_view s, Color c);
             void textIn(FontWeight w, float size, const Rect &r, std::string_view s, Color c, int align = 0, bool middleEllipsis = false);
             std::string ellipsize(FontWeight w, float size, std::string_view s, float maxW, bool middle = false);
