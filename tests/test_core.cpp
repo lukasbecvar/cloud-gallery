@@ -272,6 +272,12 @@ TEST_CASE("gallery lifecycle")
     CHECK(b.position == 1);
     CHECK(db.gallery(g.id)->coverImageId == a.id);
     CHECK(db.queueJobs().size() == 4);
+    for (const QueueJob &j : db.queueJobs())
+    {
+        CHECK(j.image.id == j.row.imageId); // the image row comes with the job
+        CHECK(j.image.galleryId == j.galleryId);
+        CHECK_FALSE(j.image.originalFilename.empty());
+    }
 
     auto jobs = db.imageHosts(a.id);
     jobs[0].status = HostStatus::Uploading;

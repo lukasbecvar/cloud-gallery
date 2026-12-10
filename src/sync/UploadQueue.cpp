@@ -240,11 +240,7 @@ namespace cg
                     continue;
                 }
             }
-            const auto img = m_db.image(job.imageId);
-            if (!img)
-            {
-                continue;
-            }
+            const ImageRow *img = &qj.image;
             const std::string path = uploadPath(job, *img);
             if (path.empty() || !fileExists(path))
             {

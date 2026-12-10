@@ -24,20 +24,20 @@ namespace cg
         const char *kPartCols = "id, image_id, part_index, offset_bytes, size_bytes, sha256";
         const char *kPartHostCols = "part_id, host_id, url, page_url, extra_json, status, error, attempts, next_attempt_at";
 
-        ImageRow readImage(Stmt &s)
+        ImageRow readImage(Stmt &s, int c = 0) // kImageCols starting at column c
         {
             ImageRow r;
-            r.id = s.text(0);
-            r.galleryId = s.text(1);
-            r.position = s.int32(2);
-            r.originalFilename = s.text(3);
-            r.sha256 = s.text(4);
-            r.mime = s.text(5);
-            r.width = s.int32(6);
-            r.height = s.int32(7);
-            r.sizeBytes = s.int64(8);
-            r.createdAt = s.int64(9);
-            r.stagedPath = s.text(10);
+            r.id = s.text(c);
+            r.galleryId = s.text(c + 1);
+            r.position = s.int32(c + 2);
+            r.originalFilename = s.text(c + 3);
+            r.sha256 = s.text(c + 4);
+            r.mime = s.text(c + 5);
+            r.width = s.int32(c + 6);
+            r.height = s.int32(c + 7);
+            r.sizeBytes = s.int64(c + 8);
+            r.createdAt = s.int64(c + 9);
+            r.stagedPath = s.text(c + 10);
             return r;
         }
 
@@ -651,13 +651,14 @@ namespace cg
 
     std::vector<QueueJob> Database::queueJobs() const
     {
-        Stmt s(m_db, std::string("SELECT ") + kHostCols + ", i.gallery_id FROM image_hosts ih JOIN images i ON i.id = ih.image_id " "WHERE ih.status IN ('pending','uploading') ORDER BY i.created_at, i.position");
+        Stmt s(m_db, std::string("SELECT ") + kHostCols + ", i.id, i.gallery_id, i.position, i.original_filename, i.sha256, i.mime, i.width, i.height, i.size_bytes, i.created_at, i.staged_path FROM image_hosts ih JOIN images i ON i.id = ih.image_id " "WHERE ih.status IN ('pending','uploading') ORDER BY i.created_at, i.position");
         std::vector<QueueJob> out;
         while (s.step())
         {
             QueueJob j;
             j.row = readHost(s);
-            j.galleryId = s.text(14);
+            j.image = readImage(s, 14);
+            j.galleryId = j.image.galleryId;
             out.push_back(std::move(j));
         }
         return out;

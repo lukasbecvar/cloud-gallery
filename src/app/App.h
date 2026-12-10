@@ -111,6 +111,8 @@ namespace cg
             void reloadImages();
             void refreshImage(const std::string &imageId);
             void refreshSource(const ImageRow &img);
+            void refreshSource(const ImageRow &img, const std::vector<ImageHostRow> &hosts);
+            void refreshAllSources(); // two queries for the whole library instead of one per image
             void selectGallery(const std::string &id);
             const GalleryRow *currentGallery() const;
             bool allMode() const { return m_current == kAllImagesId; }

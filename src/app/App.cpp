@@ -427,10 +427,7 @@ namespace cg
         };
 
         reshuffle();
-        for (const ImageRow &img : m_db.allImages())
-        {
-            refreshSource(img);
-        }
+        refreshAllSources();
         reloadGalleries();
         if (!m_galleries.empty())
         {
@@ -459,7 +456,25 @@ namespace cg
         return restoring || m_queue->busy() || m_importing > 0 || m_viewer.playing || m_viewer.slideshow || std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
     }
 
+    void App::refreshAllSources()
+    {
+        std::map<std::string, std::vector<ImageHostRow>> hosts;
+        for (ImageHostRow &h : m_db.allImageHosts())
+        {
+            hosts[h.imageId].push_back(std::move(h));
+        }
+        for (const ImageRow &img : m_db.allImages())
+        {
+            refreshSource(img, hosts[img.id]);
+        }
+    }
+
     void App::refreshSource(const ImageRow &img)
+    {
+        refreshSource(img, m_db.imageHosts(img.id));
+    }
+
+    void App::refreshSource(const ImageRow &img, const std::vector<ImageHostRow> &hosts)
     {
         ImageSource src;
         src.sha256 = img.sha256;
@@ -467,7 +482,6 @@ namespace cg
         src.isVideo = isVideoMime(img.mime);
         src.width = img.width;
         src.height = img.height;
-        const auto hosts = m_db.imageHosts(img.id);
 
         // priority order (incl. disabled hosts); hosts with the original before compressed copies
         for (bool originals : {true, false})
@@ -1221,10 +1235,7 @@ namespace cg
             *message = "Import failed: " + err;
             return false;
         }
-        for (const ImageRow &img : m_db.allImages())
-        {
-            refreshSource(img);
-        }
+        refreshAllSources();
         reloadGalleries();
         if (m_current.empty() && !m_galleries.empty())
         {
@@ -1447,10 +1458,7 @@ namespace cg
         {
             it = (!it->second.tex && !it->second.loading) ? m_textures.erase(it) : std::next(it);
         }
-        for (const ImageRow &img : m_db.allImages())
-        {
-            refreshSource(img);
-        }
+        refreshAllSources();
         reloadGalleries();
         reloadImages();
         m_queue->kick();

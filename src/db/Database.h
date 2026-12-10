@@ -106,6 +106,7 @@ namespace cg
     {
         ImageHostRow row;
         std::string galleryId;
+        ImageRow image; // read in the same query: the scheduler runs often and needs it for every job
     };
 
     struct StatusCounts
