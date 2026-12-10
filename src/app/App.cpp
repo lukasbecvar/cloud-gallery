@@ -883,6 +883,12 @@ namespace cg
         toast(n ? "Retrying " + std::to_string(n) + " uploads" : "Nothing to retry");
     }
 
+    void App::clearFailedNotice()
+    {
+        m_settings.dismissedFailed = m_statFailed;
+        m_settings.save();
+    }
+
     void App::syncAll()
     {
         if (!m_registry || !m_loader || !m_queue)
@@ -1699,6 +1705,11 @@ namespace cg
             const StatusCounts c = m_db.statusCounts();
             m_statPending = c.pending;
             m_statFailed = c.failed;
+            if (m_statFailed < m_settings.dismissedFailed) // some were retried or removed: a new failure must show again
+            {
+                m_settings.dismissedFailed = m_statFailed;
+                m_settings.save();
+            }
         }
         ui.t = Theme::make(m_settings.darkTheme);
 

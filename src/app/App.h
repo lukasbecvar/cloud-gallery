@@ -181,6 +181,8 @@ namespace cg
             std::vector<std::shared_ptr<ImportBatch>> m_imports;
             int64_t m_lastStats = 0, m_lastImportFlush = 0, m_lastGalleriesReload = 0, m_lastImagesReload = 0;
             int m_statPending = 0, m_statFailed = 0;
+            int visibleFailed() const { return m_statFailed > m_settings.dismissedFailed ? m_statFailed : 0; } // 0 while the user has cleared them
+            void clearFailedNotice();
             std::map<std::string, TexEntry> m_textures;
             uint64_t m_frameNo = 0;
             int m_maxTexture = 8192;

@@ -817,6 +817,11 @@ TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
     const auto saved = readFile(path);
     REQUIRE(saved);
     CHECK(std::string(saved->begin(), saved->end()).find("catbox") == std::string::npos);
+    s.dismissedFailed = 3;
+    REQUIRE(s.save());
+    Settings reloaded;
+    reloaded.load(path, photoHosts);
+    CHECK(reloaded.dismissedFailed == 3); // a cleared failure notice stays hidden after a restart
     CHECK(s.setHostEnabled("imgbox", false));
     CHECK_FALSE(s.setHostEnabled("pixhost", false)); // at least 2 photo hosts stay enabled
 }

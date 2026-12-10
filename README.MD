@@ -43,7 +43,7 @@ Docker and compiler output is indented below the step it belongs to. Colours are
 
 ## Features
 - **Galleries:** create, rename, delete from the app (nothing is deleted on the hosts), cover image, sorting (custom order by dragging, by date, name, size or random), grid or list view, search. The **All images** view shows photos only; videos stay in their galleries and have play badges.
-- **Upload:** photos to every enabled photo host (at least 2), videos as parts to Catbox. The queue is stored in the DB, so it survives a crash or closing the app (closing during an upload asks first). At most 2 parallel uploads per host, with growing back-off after errors.
+- **Upload:** photos to every enabled photo host (at least 2), videos as parts to Catbox. The queue is stored in the DB, so it survives a crash or closing the app (closing during an upload asks first). At most 2 parallel uploads per host, with growing back-off after errors. The upload panel offers **Retry** for failed uploads, or **Clear** to hide the notice (the items stay marked as failed and can be retried later; a new failure shows it again).
 - **Privacy:** EXIF/GPS data is removed before uploading (lossless for JPEG).
 - **Large files:** the original stays wherever it fits. If a host refuses it and the image would be on fewer than 2 hosts, that host gets a minimally compressed copy. If the image is already on 2 other hosts, the host is marked *skipped* (not an error). Host limits are learned from HTTP 413.
 - **Loading:** disk LRU cache (100 MB – 50 GB), then the hosts by priority. Originals are preferred over compressed copies. The SHA-256 check also catches placeholder images that some hosts return. An unreachable CDN is skipped for 5 minutes.

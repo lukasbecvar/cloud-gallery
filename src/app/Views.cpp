@@ -566,7 +566,7 @@ namespace cg
 
         const Rect footer{r.x, r.bottom() - footerH, r.w, footerH};
         g.fillRect({footer.x + pad, footer.y, footer.w - 2 * pad, 1}, t.border);
-        const bool showFailed = app.m_statFailed > 0 && app.m_statPending == 0;
+        const bool showFailed = app.visibleFailed() > 0 && app.m_statPending == 0;
         std::string status = app.m_statPending > 0 ? "Uploading… " + std::to_string(app.m_statPending) + " left" : app.m_statFailed > 0 ? std::to_string(app.m_statFailed) + " uploads failed" : "Everything backed up";
         auto openSettings = [&app]
         {
@@ -1297,7 +1297,7 @@ namespace cg
 
     Rect Views::uploadPanelRect(App &app, Ui &ui)
     {
-        if (app.m_statPending == 0 && app.m_statFailed == 0 && app.m_importing == 0)
+        if (app.m_statPending == 0 && app.visibleFailed() == 0 && app.m_importing == 0)
         {
             return {};
         }
@@ -1308,7 +1308,7 @@ namespace cg
         {
             h += float(std::min<size_t>(app.m_queue->active().size(), 6)) * 44;
         }
-        if (app.m_statFailed > 0)
+        if (app.visibleFailed() > 0)
         {
             h += 40;
         }
@@ -1331,7 +1331,7 @@ namespace cg
         g.strokeRect(r, t.border, 8);
         const bool working = app.m_statPending > 0 || app.m_importing > 0;
         g.icon(working ? "cloud-upload" : "alert", {r.x + 14, r.y + 16, 20, 20}, working ? t.accent : t.danger);
-        const std::string title = app.m_importing > 0 ? "Preparing " + std::to_string(app.m_importing) + " files…" : app.m_statPending > 0 ? "Uploading · " + std::to_string(app.m_statPending) + " remaining" : std::to_string(app.m_statFailed) + " uploads failed";
+        const std::string title = app.m_importing > 0 ? "Preparing " + std::to_string(app.m_importing) + " files…" : app.m_statPending > 0 ? "Uploading · " + std::to_string(app.m_statPending) + " remaining" : std::to_string(app.visibleFailed()) + " uploads failed";
         g.textIn(FontWeight::SemiBold, 14, {r.x + 44, r.y + 12, r.w - 90, 28}, title, t.text);
         if (ui.iconButton(ui.id("upanel"), {r.right() - 42, r.y + 10, 32, 32}, open ? "arrow-down" : "arrow-up"))
         {
@@ -1348,9 +1348,17 @@ namespace cg
                 y += 44;
             }
         }
-        if (app.m_statFailed > 0)
+        if (app.visibleFailed() > 0)
         {
-            g.textIn(FontWeight::Regular, 12, {r.x + 14, y, 160, 34}, "Failed: " + std::to_string(app.m_statFailed), t.danger);
+            g.textIn(FontWeight::Regular, 12, {r.x + 14, y, r.w - 214, 34}, "Failed: " + std::to_string(app.visibleFailed()), t.danger, 0, true);
+            if (ui.button(ui.id("clear-failed"), {r.right() - 192, y + 2, 82, 30}, "Clear", "close", ButtonStyle::Ghost))
+            {
+                app.clearFailedNotice();
+            }
+            if (ui.hovering({r.right() - 192, y + 2, 82, 30}))
+            {
+                ui.tooltip("Hide this notice. The items stay marked as failed and can still be retried; new failures show it again.");
+            }
             if (ui.button(ui.id("retry-all"), {r.right() - 104, y + 2, 92, 30}, "Retry", "refresh", ButtonStyle::Ghost))
             {
                 app.retryFailed("");
