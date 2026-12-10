@@ -276,6 +276,7 @@ namespace cg
                 bool useExisting = true;
                 int existingIndex = 0;
                 bool exportSecrets = true;
+                int settingsTab = 0; // Hosts, Uploads, Appearance, Storage, Backup, About
                 bool danger = true;
                 std::function<void()> onConfirm;
                 double openedAt = 0;

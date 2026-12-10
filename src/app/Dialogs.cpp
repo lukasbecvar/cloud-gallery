@@ -1,9 +1,11 @@
 #include "app/Views.h"
+#include "core/Log.h"
 #include "core/Util.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <iterator>
+#include <map>
 
 namespace cg
 {
@@ -91,12 +93,6 @@ namespace cg
             return res;
         }
 
-        void section(Ui &ui, float x, float &y, const char *title)
-        {
-            y += 14;
-            ui.g.text(FontWeight::SemiBold, 11, x, y, title, ui.t.textDim);
-            y += 24;
-        }
     }
 
     void DialogViews::draw(App &app, Ui &ui)
@@ -313,252 +309,405 @@ namespace cg
             {
                 auto &s = app.m_settings;
                 const bool mobile = ui.W < 600;
-                const Rect c = frame(ui, "Settings", mobile ? ui.W - 16 : std::min(860.f, ui.W - 48), mobile ? ui.H - 16 : 900, d.openedAt, uint64_t(d.kind), closeReq);
-                const Ui::Id sid = ui.id("settings-scroll");
-                const float contentH = mobile ? 1620 : 1100;
-                const float off = ui.beginScroll(sid, {c.x - 8, c.y, c.w + 16, c.h}, contentH);
-                const float x = c.x;
-                float y = c.y - off;
-                const float w = c.w;
-
-                section(ui, x, y, "HOSTS");
-                y += g.textBlock(FontWeight::Regular, 12, {x, y, w, 40}, "New images are uploaded to every enabled host (at least 2). The order decides where images are downloaded from first. Videos are always stored as parts on Catbox.", t.textDim) + 8;
-                for (size_t i = 0; i < s.hostOrder.size(); ++i)
+                const Rect c = frame(ui, "Settings", mobile ? ui.W - 16 : std::min(960.f, ui.W - 48), mobile ? ui.H - 16 : std::min(740.f, ui.H - 48), d.openedAt, uint64_t(d.kind), closeReq);
+                struct Tab
                 {
-                    const std::string id = s.hostOrder[i];
-                    const auto *p = app.m_registry->get(id);
-                    bool on = std::find(s.enabledHosts.begin(), s.enabledHosts.end(), id) != s.enabledHosts.end();
-                    const Ui::Id hid = ui.id("set-host", std::hash<std::string>{}(id));
-                    if (ui.toggle(hid, {x, y, 48, 44}, on) && !s.setHostEnabled(id, on))
+                    const char *icon, *label;
+                };
+                static const Tab tabs[] = {{"cloud-upload", "Hosts"}, {"image-plus", "Uploads"}, {"sun", "Appearance"}, {"download", "Storage"}, {"share", "Backup"}, {"info", "About"}};
+                constexpr int nTabs = int(std::size(tabs));
+                int &tab = d.settingsTab;
+                tab = std::clamp(tab, 0, nTabs - 1);
+
+                // navigation: a list on the left (desktop) or a row of icons (phone)
+                Rect panel = c;
+                if (mobile)
+                {
+                    const float bw = c.w / nTabs;
+                    for (int i = 0; i < nTabs; ++i)
                     {
-                        app.toast("At least 2 hosts must stay enabled");
+                        const Rect b{c.x + i * bw, c.y, bw, 44};
+                        const Ui::Hit hh = ui.interact(ui.id("set-tab", uint64_t(i)), b);
+                        g.fillRect(b.inset(2), i == tab ? t.accentSoft : t.hover.alpha(hh.hovered ? 1.f : 0.f), t.radius);
+                        g.icon(tabs[i].icon, {b.cx() - 10, b.cy() - 10, 20, 20}, i == tab ? t.accent : t.textDim);
+                        if (hh.clicked)
+                        {
+                            tab = i;
+                        }
                     }
-                    char mb[32];
-                    std::snprintf(mb, sizeof mb, "%.0f MB", p ? p->maxFileSize() / 1e6 : 0.0);
-                    const std::string title = std::to_string(i + 1) + ". " + app.hostName(id);
-                    const std::string meta = std::string(p && p->supportsGalleries() ? "gallery with link" : "images only") + " · max " + mb;
+                    panel = {c.x, c.y + 54, c.w, std::max(0.f, c.h - 54)};
+                }
+                else
+                {
+                    const float navW = 200;
+                    for (int i = 0; i < nTabs; ++i)
+                    {
+                        const Rect b{c.x, c.y + i * 44, navW - 20, 40};
+                        const Ui::Hit hh = ui.interact(ui.id("set-tab", uint64_t(i)), b);
+                        const float hv = ui.anim(ui.id("set-tab-hover", uint64_t(i)), hh.hovered ? 1.f : 0.f, 20.f);
+                        g.fillRect(b, i == tab ? t.accentSoft : t.hover.alpha(hv), t.radius);
+                        g.icon(tabs[i].icon, {b.x + 12, b.cy() - 9, 18, 18}, i == tab ? t.accent : t.textDim);
+                        g.textIn(i == tab ? FontWeight::SemiBold : FontWeight::Regular, 14, {b.x + 42, b.y, b.w - 48, b.h}, tabs[i].label, i == tab ? t.text : t.textDim.mix(t.text, hv));
+                        if (hh.hovered)
+                        {
+                            ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
+                        }
+                        if (hh.clicked)
+                        {
+                            tab = i;
+                        }
+                    }
+                    g.fillRect({c.x + navW - 1, c.y, 1, c.h}, t.border);
+                    panel = {c.x + navW + 24, c.y, c.w - navW - 24, c.h};
+                }
+
+                // the selected page scrolls; its height is measured while drawing and used on the next frame
+                static float measured[nTabs] = {};
+                const Ui::Id sid = ui.id("settings-scroll", uint64_t(tab));
+                const float off = ui.beginScroll(sid, {panel.x - 8, panel.y, panel.w + 16, panel.h}, std::max(panel.h, measured[tab]));
+                const float x = panel.x, w = panel.w, top = panel.y - off;
+                float y = top;
+
+                auto heading = [&](const char *title, const std::string &desc)
+                {
+                    g.text(FontWeight::SemiBold, 18, x, y, title, t.text);
+                    y += 30;
+                    if (!desc.empty())
+                    {
+                        y += g.textBlock(FontWeight::Regular, 13, {x, y, w, 400}, desc, t.textDim);
+                    }
+                    y += 16;
+                };
+                // settings are rows in rounded groups; a group's background uses the height it had on the last frame
+                static std::map<std::string, float> groupH;
+                std::string groupKey;
+                float groupY = 0;
+                int rowNo = 0;
+                auto beginGroup = [&](const std::string &key, const char *label = nullptr)
+                {
+                    if (label)
+                    {
+                        g.text(FontWeight::SemiBold, 11, x + 2, y, label, t.textDim);
+                        y += 22;
+                    }
+                    groupKey = key;
+                    groupY = y;
+                    rowNo = 0;
+                    if (const float h = groupH[key]; h > 0)
+                    {
+                        g.fillRect({x, y, w, h}, t.bg.mix(t.surface2, 0.6f), t.radius + 2);
+                        g.strokeRect({x, y, w, h}, t.border, t.radius + 2);
+                    }
+                };
+                auto endGroup = [&]
+                {
+                    groupH[groupKey] = y - groupY;
+                    y += 24;
+                };
+                const float pad = 16;
+                // title and description on the left of a row, room for a control of controlW on the right; returns the row height
+                auto rowText = [&](const std::string &title, const std::string &desc, float controlW) -> float
+                {
+                    const float tw = std::max(80.f, w - 2 * pad - controlW - (controlW > 0 ? 16 : 0));
+                    const auto titleLines = g.wrap(FontWeight::Regular, 14, title, tw);
+                    const auto descLines = desc.empty() ? std::vector<std::string>{} : g.wrap(FontWeight::Regular, 12, desc, tw);
+                    const float textH = titleLines.size() * g.lineHeight(14) + (descLines.empty() ? 0.f : 3 + descLines.size() * g.lineHeight(12));
+                    const float h = std::max(58.f, textH + 26);
+                    if (rowNo > 0)
+                    {
+                        g.fillRect({x + pad, y, w - 2 * pad, 1}, t.border);
+                    }
+                    float ty = y + (h - textH) / 2;
+                    ty += g.textBlock(FontWeight::Regular, 14, {x + pad, ty, tw, h}, title, t.text);
+                    if (!desc.empty())
+                    {
+                        g.textBlock(FontWeight::Regular, 12, {x + pad, ty + 3, tw, h}, desc, t.textDim);
+                    }
+                    return h;
+                };
+                auto toggleRow = [&](const char *idName, const std::string &title, const std::string &desc, bool &value) -> bool
+                {
+                    const float h = rowText(title, desc, 44);
+                    const bool changed = ui.toggle(ui.id(idName), {x + w - pad - 40, y + h / 2 - 20, 44, 40}, value);
+                    y += h;
+                    ++rowNo;
+                    return changed;
+                };
+                // a slider with its value; on a phone it goes below the text
+                auto sliderRow = [&](const char *idName, const std::string &title, const std::string &desc, float &value, float lo, float hi, float step, const std::string &valueText) -> bool
+                {
+                    const float controlW = mobile ? 0.f : 300.f;
+                    float h = rowText(title, desc, controlW);
+                    Rect sr{x + w - pad - controlW, y + h / 2 - 20, controlW - 76, 40};
+                    Rect vr{x + w - pad - 70, y + h / 2 - 20, 70, 40};
                     if (mobile)
                     {
-                        g.textIn(FontWeight::SemiBold, 14, {x + 56, y + 4, w - 56, 18}, title, t.text, 0, true);
-                        g.textIn(FontWeight::Regular, 12, {x + 56, y + 24, w - 56, 18}, meta, t.textDim, 0, true);
-                        if (i > 0 && ui.iconButton(hid ^ 1, {x + w - 80, y + 48, 36, 36}, "arrow-up", "Higher priority"))
+                        sr = {x + pad - 8, y + h - 10, w - 2 * pad - 70, 40};
+                        vr = {x + w - pad - 70, y + h - 10, 70, 40};
+                        h += 38;
+                    }
+                    const bool changed = ui.slider(ui.id(idName), sr, value, lo, hi, step);
+                    g.textIn(FontWeight::SemiBold, 14, vr, valueText, t.text, 2);
+                    y += h;
+                    ++rowNo;
+                    return changed;
+                };
+                auto openFolder = [](const std::string &path)
+                {
+                    std::string url = "file://";
+                    for (char ch : path)
+                    {
+                        url += ch == ' ' ? std::string("%20") : std::string(1, ch == '\\' ? '/' : ch);
+                    }
+                    SDL_OpenURL(url.c_str());
+                };
+
+                if (tab == 0)
+                {
+                    heading("Hosts", "Photos are uploaded to every enabled host, at least 2. The order decides where photos are loaded from first. Videos are always stored as parts on Catbox.");
+                    beginGroup("hosts", "PHOTO HOSTS");
+                    for (size_t i = 0; i < s.hostOrder.size(); ++i)
+                    {
+                        const std::string id = s.hostOrder[i];
+                        const auto *p = app.m_registry->get(id);
+                        bool on = std::find(s.enabledHosts.begin(), s.enabledHosts.end(), id) != s.enabledHosts.end();
+                        const Ui::Id hid = ui.id("set-host", std::hash<std::string>{}(id));
+                        char mb[32];
+                        std::snprintf(mb, sizeof mb, "%.0f MB", p ? p->maxFileSize() / 1e6 : 0.0);
+                        const std::string meta = std::string(p && p->supportsGalleries() ? "Gallery with a link" : "Images only, no gallery link") + "  ·  up to " + mb;
+                        const float h = 64;
+                        if (rowNo > 0)
+                        {
+                            g.fillRect({x + pad, y, w - 2 * pad, 1}, t.border);
+                        }
+                        const Rect badge{x + pad, y + h / 2 - 14, 28, 28};
+                        g.fillRect(badge, on ? t.accentSoft : t.surface2, 14);
+                        g.textIn(FontWeight::SemiBold, 13, badge, std::to_string(i + 1), on ? t.accent : t.textDim, 1);
+                        const float tx = badge.right() + 14, tw = w - (tx - x) - pad - 140;
+                        g.textIn(FontWeight::SemiBold, 14, {tx, y + 13, tw, 20}, app.hostName(id), on ? t.text : t.textDim, 0, true);
+                        g.textIn(FontWeight::Regular, 12, {tx, y + 34, tw, 18}, meta, t.textDim, 0, true);
+                        if (ui.toggle(hid, {x + w - pad - 40, y + h / 2 - 20, 44, 40}, on) && !s.setHostEnabled(id, on))
+                        {
+                            app.toast("At least 2 photo hosts must stay enabled");
+                        }
+                        if (i > 0 && ui.iconButton(hid ^ 1, {x + w - pad - 128, y + h / 2 - 17, 34, 34}, "arrow-up", "Load from it earlier"))
                         {
                             s.moveHost(id, -1);
                         }
-                        if (i + 1 < s.hostOrder.size() && ui.iconButton(hid ^ 2, {x + w - 40, y + 48, 36, 36}, "arrow-down", "Lower priority"))
+                        if (i + 1 < s.hostOrder.size() && ui.iconButton(hid ^ 2, {x + w - pad - 90, y + h / 2 - 17, 34, 34}, "arrow-down", "Load from it later"))
                         {
                             s.moveHost(id, 1);
                         }
-                        y += 92;
+                        y += h;
+                        ++rowNo;
+                    }
+                    endGroup();
+                    beginGroup("video-host", "VIDEO HOST");
+                    {
+                        const auto *catbox = app.m_registry->videoHost();
+                        y += rowText(catbox ? catbox->displayName() : std::string("Catbox"), "Every video is split into parts of up to 190 MiB and each part is stored once. Anonymous files are deleted after 2 years without access.", 0);
+                        ++rowNo;
+                    }
+                    endGroup();
+                }
+                else if (tab == 1)
+                {
+                    heading("Uploads", "How new photos and videos are prepared and sent to the hosts.");
+                    beginGroup("uploads");
+                    if (toggleRow("set-strip", "Remove EXIF and GPS location", "Recommended: photos on the hosts are public. JPEG photos stay lossless.", s.stripMetadata))
+                    {
+                        s.save();
+                    }
+                    if (toggleRow("set-adult", "Adult content", "Marks new uploads as adult / NSFW on the hosts that ask for it.", s.adultContent))
+                    {
+                        s.save();
+                        app.m_registry->setRating(s.adultContent ? ContentRating::Adult : ContentRating::Family);
+                    }
+                    bool paused = app.m_queue->paused();
+                    if (toggleRow("set-paused", "Pause uploads", "Running uploads finish, new ones wait. Also in the status bar.", paused))
+                    {
+                        app.setUploadsPaused(paused);
+                    }
+                    endGroup();
+                }
+                else if (tab == 2)
+                {
+                    heading("Appearance", "");
+                    beginGroup("appearance");
+                    bool dark = s.darkTheme;
+                    if (toggleRow("set-dark", "Dark theme", "", dark))
+                    {
+                        app.setTheme(dark);
+                    }
+                    if (toggleRow("set-dock", "Image dock", "A strip of thumbnails at the bottom of the viewer.", s.imageDock))
+                    {
+                        s.save();
+                    }
+                    float ts = float(s.thumbSize);
+                    if (sliderRow("set-thumbs", "Thumbnail size", "In the grid. Ctrl + mouse wheel changes it too.", ts, 120, 360, 10, std::to_string(int(ts)) + " px"))
+                    {
+                        s.thumbSize = int(ts);
+                    }
+                    if (ui.in.released[0] && ui.activeId() == ui.id("set-thumbs"))
+                    {
+                        s.save();
+                    }
+                    endGroup();
+                }
+                else if (tab == 3)
+                {
+                    heading("Storage", "Downloaded photos and videos are kept in a local cache so they open without the hosts.");
+                    // walking a large cache takes a while: measure it on a worker, never in the frame
+                    static auto usageValue = std::make_shared<std::atomic<int64_t>>(-1);
+                    static auto videoValue = std::make_shared<std::atomic<int64_t>>(0);
+                    static auto usageBusy = std::make_shared<std::atomic<bool>>(false);
+                    static double usageAt = -10;
+                    if (SDL_GetTicks() / 1000.0 - usageAt > 3 && !usageBusy->exchange(true))
+                    {
+                        usageAt = SDL_GetTicks() / 1000.0;
+                        ImageLoader *loader = app.m_loader.get();
+                        app.m_preparePool->submit([loader, videos = app.cacheSets().videos, value = usageValue, videoBytes = videoValue, busy = usageBusy]
+                        {
+                            *videoBytes = loader->usageOf(videos);
+                            *value = loader->usage();
+                            *busy = false;
+                        });
+                    }
+                    const int64_t usage = std::max<int64_t>(0, usageValue->load());
+                    const int64_t videoUsage = std::min(usage, videoValue->load());
+                    const int64_t limit = int64_t(s.cacheLimitMb) * 1024 * 1024;
+
+                    static const int steps[] = {100, 250, 500, 750, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 10240, 16384, 20480, 30720, 51200, 76800, 102400, 153600, 204800};
+                    const int nSteps = int(std::size(steps));
+                    int cur = 0;
+                    for (int i = 0; i < nSteps; ++i)
+                    {
+                        if (std::abs(steps[i] - s.cacheLimitMb) < std::abs(steps[cur] - s.cacheLimitMb))
+                        {
+                            cur = i;
+                        }
+                    }
+                    float fv = float(cur);
+                    const int shownMb = steps[std::clamp(int(std::lround(fv)), 0, nSteps - 1)];
+                    char lim[32];
+                    if (shownMb < 1024)
+                    {
+                        std::snprintf(lim, sizeof lim, "%d MB", shownMb);
                     }
                     else
                     {
-                        g.textIn(FontWeight::SemiBold, 14, {x + 56, y + 4, w - 100, 18}, title, t.text, 0, true);
-                        g.textIn(FontWeight::Regular, 12, {x + 56, y + 24, w - 100, 18}, meta, t.textDim, 0, true);
-                        if (i > 0 && ui.iconButton(hid ^ 1, {x + w - 80, y + 4, 36, 36}, "arrow-up", "Higher priority"))
+                        std::snprintf(lim, sizeof lim, shownMb < 10240 ? "%.1f GB" : "%.0f GB", shownMb / 1024.0);
+                    }
+                    beginGroup("usage", "CACHE");
+                    {
+                        // used space as a bar: photos and videos against the limit
+                        const float h = 92;
+                        g.textIn(FontWeight::Regular, 14, {x + pad, y + 12, w - 2 * pad - 180, 22}, "Used space", t.text);
+                        g.textIn(FontWeight::SemiBold, 14, {x + w - pad - 180, y + 12, 180, 22}, formatSize(usage) + " of " + std::string(lim), t.text, 2);
+                        const Rect bar{x + pad, y + 44, w - 2 * pad, 8};
+                        g.fillRect(bar, t.surface2, 4);
+                        const float total = float(std::max<int64_t>(limit, usage));
+                        const float pw = total > 0 ? bar.w * float(usage - videoUsage) / total : 0.f;
+                        const float vw = total > 0 ? bar.w * float(videoUsage) / total : 0.f;
+                        g.fillRect({bar.x, bar.y, std::max(0.f, pw + vw), bar.h}, t.success, 4);
+                        g.fillRect({bar.x, bar.y, std::max(0.f, pw), bar.h}, t.accent, 4);
+                        float lx = bar.x;
+                        auto legend = [&](Color col, const std::string &text)
                         {
-                            s.moveHost(id, -1);
-                        }
-                        if (i + 1 < s.hostOrder.size() && ui.iconButton(hid ^ 2, {x + w - 40, y + 4, 36, 36}, "arrow-down", "Lower priority"))
-                        {
-                            s.moveHost(id, 1);
-                        }
-                        y += 50;
+                            g.fillRect({lx, y + 66, 10, 10}, col, 5);
+                            g.textIn(FontWeight::Regular, 12, {lx + 16, y + 61, 220, 20}, text, t.textDim);
+                            lx += 16 + g.textWidth(FontWeight::Regular, 12, text) + 22;
+                        };
+                        legend(t.accent, "Photos " + formatSize(usage - videoUsage));
+                        legend(t.success, "Videos " + formatSize(videoUsage));
+                        y += h;
+                        ++rowNo;
                     }
-                }
-
-                section(ui, x, y, "UPLOADING");
-                auto switchRow = [&](const char *idName, const std::string &label, bool &value)
-                {
-                    const auto lines = g.wrap(FontWeight::Regular, 14, label, w - 60);
-                    const float rh = std::max(40.f, lines.size() * g.lineHeight(14) + 12);
-                    const bool changed = ui.toggle(ui.id(idName), {x, y + (rh - 22) / 2 - 9, 48, 40}, value);
-                    g.textBlock(FontWeight::Regular, 14, {x + 56, y + (rh - lines.size() * g.lineHeight(14)) / 2, w - 60, rh}, label, t.text);
-                    y += rh + 4;
-                    return changed;
-                };
-                if (switchRow("set-strip", "Strip EXIF and GPS location before uploading (recommended – images on hosts are public)", s.stripMetadata))
-                {
-                    s.save();
-                }
-                if (switchRow("set-adult", "Adult content (marks uploads as adult/NSFW)", s.adultContent))
-                {
-                    s.save();
-                    app.m_registry->setRating(s.adultContent ? ContentRating::Adult : ContentRating::Family);
-                }
-
-                section(ui, x, y, "APPEARANCE");
-                bool dark = s.darkTheme;
-                if (switchRow("set-dark", "Dark theme", dark))
-                {
-                    app.setTheme(dark);
-                }
-                if (switchRow("set-dock", "Image dock (thumbnail strip at the bottom of the viewer)", s.imageDock))
-                {
-                    s.save();
-                }
-                float ts = float(s.thumbSize);
-                if (mobile)
-                {
-                    g.text(FontWeight::Regular, 14, x, y + 4, "Thumbnail size", t.text);
-                    if (ui.slider(ui.id("set-thumbs"), {x, y + 28, w, 40}, ts, 120, 360, 10))
+                    if (sliderRow("set-cache", "Cache limit", "Above it the files used least recently are removed.", fv, 0, float(nSteps - 1), 1, lim))
                     {
-                        s.thumbSize = int(ts);
+                        s.cacheLimitMb = steps[std::clamp(int(fv), 0, nSteps - 1)];
+                        app.m_loader->setLimit(int64_t(s.cacheLimitMb) * 1024 * 1024);
                     }
-                    y += 76;
-                }
-                else
-                {
-                    g.text(FontWeight::Regular, 14, x, y + 9, "Thumbnail size", t.text);
-                    if (ui.slider(ui.id("set-thumbs"), {x + 130, y, w - 130, 40}, ts, 120, 360, 10))
+                    if (ui.in.released[0] && ui.activeId() == ui.id("set-cache"))
                     {
-                        s.thumbSize = int(ts);
+                        s.save();
                     }
-                    y += 48;
-                }
-                if (ui.in.released[0] && ui.activeId() == ui.id("set-thumbs"))
-                {
-                    s.save();
-                }
-
-                section(ui, x, y, "BACKUP & TRANSFER");
-                y += g.textBlock(FontWeight::Regular, 12, {x, y, w, 40}, "Export all galleries to one small .cgallery file (links only – no image files) and import it on another device. " "Importing merges: nothing is duplicated, newer changes win.", t.textDim) + 8;
-                switchRow("set-secrets", "Include edit/delete links (keep the file private – anyone with it can delete your images)", d.exportSecrets);
-                if (mobile)
-                {
-                    if (ui.button(ui.id("set-export"), {x, y + 4, w, 44}, "Export library…", "download", ButtonStyle::Primary))
-                    {
-                        app.chooseExport(d.exportSecrets);
-                    }
-                    if (ui.button(ui.id("set-import"), {x, y + 54, w, 44}, "Import library…", "cloud-upload", ButtonStyle::Ghost))
-                    {
-                        app.chooseImport();
-                    }
-                    y += 104;
-                }
-                else
-                {
-                    if (ui.button(ui.id("set-export"), {x, y + 4, 170, 40}, "Export library…", "download", ButtonStyle::Primary))
-                    {
-                        app.chooseExport(d.exportSecrets);
-                    }
-                    if (ui.button(ui.id("set-import"), {x + 180, y + 4, 170, 40}, "Import library…", "cloud-upload", ButtonStyle::Ghost))
-                    {
-                        app.chooseImport();
-                    }
-                    y += 56;
-                }
-
-                section(ui, x, y, "STORAGE");
-                {
                     bool keepVideos = s.videoCache;
-                    if (switchRow("set-video-cache", "Keep videos in the cache (off: videos always stream from Catbox and are never stored here; turning it off removes the videos from the cache)", keepVideos))
+                    if (toggleRow("set-video-cache", "Keep videos in the cache", "Off: videos always stream from Catbox and are never stored here. Turning it off removes the videos from the cache.", keepVideos))
                     {
                         app.setVideoCache(keepVideos);
                     }
+                    {
+                        const float bw = mobile ? w - 2 * pad : 170.f;
+                        float h = rowText("Clear the cache", "Everything, photos only or videos only. Originals that no host stores unchanged are always kept.", mobile ? 0.f : bw);
+                        Rect br{x + w - pad - bw, y + h / 2 - 19, bw, 38};
+                        if (mobile)
+                        {
+                            br = {x + pad, y + h - 6, bw, 38};
+                            h += 44;
+                        }
+                        if (ui.button(ui.id("set-clear"), br, "Clear cache…", "trash", ButtonStyle::Ghost))
+                        {
+                            std::vector<MenuItem> items;
+                            items.push_back({"Clear everything", "trash", [&app] { app.clearCache(App::CacheKind::All); usageAt = -10; }});
+                            items.push_back({"Clear photos only", "image", [&app] { app.clearCache(App::CacheKind::Photos); usageAt = -10; }});
+                            items.push_back({"Clear videos only", "play", [&app] { app.clearCache(App::CacheKind::Videos); usageAt = -10; }});
+                            ui.openMenu(std::max(x, br.right() - 260), br.bottom() + 4, std::move(items), 260);
+                        }
+                        y += h;
+                        ++rowNo;
+                    }
+                    endGroup();
                 }
-                static const int steps[] = {100, 250, 500, 750, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 10240, 16384, 20480, 30720, 51200, 76800, 102400, 153600, 204800};
-                const int nSteps = int(std::size(steps));
-                int cur = 0;
-                for (int i = 0; i < nSteps; ++i)
+                else if (tab == 4)
                 {
-                    if (std::abs(steps[i] - s.cacheLimitMb) < std::abs(steps[cur] - s.cacheLimitMb))
+                    heading("Backup & transfer", "Export every gallery into one small .cgallery file – links only, no image files – and import it on another device. Importing merges: nothing is duplicated, newer changes win.");
+                    beginGroup("backup");
+                    toggleRow("set-secrets", "Include edit and delete links", "Keep such a file private: anyone who has it can delete your images on the hosts.", d.exportSecrets);
                     {
-                        cur = i;
+                        const float bw = mobile ? (w - 2 * pad - 8) / 2 : 160.f;
+                        float h = rowText("Library file", "", mobile ? 0.f : 2 * bw + 8);
+                        Rect er{x + w - pad - 2 * bw - 8, y + h / 2 - 20, bw, 40};
+                        if (mobile)
+                        {
+                            er = {x + pad, y + h - 6, bw, 40};
+                            h += 46;
+                        }
+                        const Rect ir{er.right() + 8, er.y, bw, er.h};
+                        if (ui.button(ui.id("set-export"), er, "Export…", "download", ButtonStyle::Primary))
+                        {
+                            app.chooseExport(d.exportSecrets);
+                        }
+                        if (ui.button(ui.id("set-import"), ir, "Import…", "cloud-upload", ButtonStyle::Ghost))
+                        {
+                            app.chooseImport();
+                        }
+                        y += h;
+                        ++rowNo;
                     }
-                }
-                float fv = float(cur);
-                auto limitText = [&]
-                {
-                    const int mb = steps[int(std::lround(fv))];
-                    char lim[32];
-                    if (mb < 1024)
-                    {
-                        std::snprintf(lim, sizeof lim, "%d MB", mb);
-                    }
-                    else
-                    {
-                        std::snprintf(lim, sizeof lim, mb < 10240 ? "%.1f GB" : "%.0f GB", mb / 1024.0);
-                    }
-                    return std::string(lim);
-                };
-                if (mobile)
-                {
-                    g.text(FontWeight::Regular, 14, x, y + 4, "Cache limit", t.text);
-                    if (ui.slider(ui.id("set-cache"), {x, y + 30, w, 40}, fv, 0, float(nSteps - 1), 1))
-                    {
-                        s.cacheLimitMb = steps[int(fv)];
-                        app.m_loader->setLimit(int64_t(s.cacheLimitMb) * 1024 * 1024);
-                    }
-                    g.textIn(FontWeight::SemiBold, 14, {x + w - 74, y + 4, 74, 22}, limitText(), t.text, 2);
-                    y += 82;
+                    endGroup();
                 }
                 else
                 {
-                    g.text(FontWeight::Regular, 14, x, y + 9, "Cache limit", t.text);
-                    if (ui.slider(ui.id("set-cache"), {x + 110, y, w - 190, 40}, fv, 0, float(nSteps - 1), 1))
+                    heading("About", std::string(kAppName) + " " + kAppVersion + " – photos on free image hosts, videos on Catbox. MIT license.");
+                    beginGroup("folders", "FOLDERS");
+                    auto folderRow = [&](const char *idName, const std::string &title, const std::string &path)
                     {
-                        s.cacheLimitMb = steps[int(fv)];
-                        app.m_loader->setLimit(int64_t(s.cacheLimitMb) * 1024 * 1024);
-                    }
-                    g.textIn(FontWeight::SemiBold, 14, {x + w - 74, y, 74, 40}, limitText(), t.text, 2);
-                    y += 46;
+                        const float bw = 90;
+                        const float h = rowText(title, path, bw);
+                        if (ui.button(ui.id(idName), {x + w - pad - bw, y + h / 2 - 17, bw, 34}, "Open", "external", ButtonStyle::Ghost))
+                        {
+                            openFolder(path);
+                        }
+                        y += h;
+                        ++rowNo;
+                    };
+                    folderRow("set-open-data", "Library and settings", app.m_dataDir);
+                    folderRow("set-open-cache", "Cache", app.m_cacheDir);
+                    folderRow("set-open-logs", "Logs", parentDir(log::failedLogPath()));
+                    endGroup();
                 }
-                if (ui.in.released[0] && ui.activeId() == ui.id("set-cache"))
-                {
-                    s.save();
-                }
-                // walking a large cache takes a while: measure it on a worker, never in the frame
-                static auto usageValue = std::make_shared<std::atomic<int64_t>>(-1);
-                static auto videoValue = std::make_shared<std::atomic<int64_t>>(0);
-                static auto usageBusy = std::make_shared<std::atomic<bool>>(false);
-                static double usageAt = -10;
-                if (SDL_GetTicks() / 1000.0 - usageAt > 3 && !usageBusy->exchange(true))
-                {
-                    usageAt = SDL_GetTicks() / 1000.0;
-                    ImageLoader *loader = app.m_loader.get();
-                    app.m_preparePool->submit([loader, videos = app.cacheSets().videos, value = usageValue, videoBytes = videoValue, busy = usageBusy]
-                    {
-                        *videoBytes = loader->usageOf(videos);
-                        *value = loader->usage();
-                        *busy = false;
-                    });
-                }
-                const int64_t usage = std::max<int64_t>(0, usageValue->load());
-                const int64_t videoUsage = std::min(usage, videoValue->load());
-                const std::string usageText = "Used: " + formatSize(usage) + "  ·  photos " + formatSize(usage - videoUsage) + "  ·  videos " + formatSize(videoUsage);
-                auto clearMenu = [&](float mx, float my)
-                {
-                    std::vector<MenuItem> items;
-                    items.push_back({"Clear everything", "trash", [&app] { app.clearCache(App::CacheKind::All); usageAt = -10; }});
-                    items.push_back({"Clear photos only", "image", [&app] { app.clearCache(App::CacheKind::Photos); usageAt = -10; }});
-                    items.push_back({"Clear videos only", "play", [&app] { app.clearCache(App::CacheKind::Videos); usageAt = -10; }});
-                    items.push_back(MenuItem::sep());
-                    MenuItem note{"Originals that no host stores unchanged are kept"};
-                    note.enabled = false;
-                    items.push_back(note);
-                    ui.openMenu(mx, my, std::move(items), 300);
-                };
-                if (mobile)
-                {
-                    g.textIn(FontWeight::Regular, 13, {x, y, w, 22}, usageText, t.textDim, 0, true);
-                    if (ui.button(ui.id("set-clear"), {x, y + 26, w, 40}, "Clear cache…", "trash", ButtonStyle::Ghost))
-                    {
-                        clearMenu(x, y + 70);
-                    }
-                    y += 76;
-                }
-                else
-                {
-                    g.textIn(FontWeight::Regular, 13, {x, y, w - 170, 38}, usageText, t.textDim, 0, true);
-                    if (ui.button(ui.id("set-clear"), {x + w - 160, y, 160, 38}, "Clear cache…", "trash", ButtonStyle::Ghost))
-                    {
-                        clearMenu(x + w - 300, y + 42);
-                    }
-                    y += 50;
-                }
-                y += g.textBlock(FontWeight::Regular, 12, {x, y, w, 40}, "Data: " + app.m_dataDir, t.textDim);
-                g.text(FontWeight::Regular, 12, x, y + 4, std::string(kAppName) + " " + kAppVersion, t.textDim);
+                measured[tab] = y - top + 8;
                 ui.endScroll();
                 if (footer(ui, c, "Done", true, false, nullptr) != 0 || closeReq)
                 {
