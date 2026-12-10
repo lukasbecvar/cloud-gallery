@@ -178,4 +178,4 @@ Cloud Gallery is a single static binary; these components are compiled into it.
 | Mozilla CA certificate bundle (via curl.se) | 2026 | MPL-2.0 | trusted root certificates (`assets/cacert.pem`) |
 
 ## License
-Cloud Gallery is released under the [MIT License](LICENSE). The bundled third-party components keep their own licenses (see above).
+Cloud Gallery is released under the [MIT License](LICENSE).
