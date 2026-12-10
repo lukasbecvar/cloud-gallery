@@ -33,6 +33,7 @@ namespace cg
                 get("adultContent", adultContent);
                 get("imageDock", imageDock);
                 get("uploadsPaused", uploadsPaused);
+                get("videoCache", videoCache);
                 get("thumbSize", thumbSize);
                 get("gallerySort", gallerySort);
                 get("imageSort", imageSort);
@@ -69,7 +70,7 @@ namespace cg
 
     bool Settings::save() const
     {
-        const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent}, {"imageDock", imageDock}, {"uploadsPaused", uploadsPaused}, {"thumbSize", thumbSize}, {"gallerySort", gallerySort}, {"imageSort", imageSort}, {"allImageSort", allImageSort}, {"viewMode", viewMode}, {"lastDir", lastDir}, {"windowW", windowW}, {"windowH", windowH}, {"windowMaximized", windowMaximized}};
+        const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent}, {"imageDock", imageDock}, {"uploadsPaused", uploadsPaused}, {"videoCache", videoCache}, {"thumbSize", thumbSize}, {"gallerySort", gallerySort}, {"imageSort", imageSort}, {"allImageSort", allImageSort}, {"viewMode", viewMode}, {"lastDir", lastDir}, {"windowW", windowW}, {"windowH", windowH}, {"windowMaximized", windowMaximized}};
         const std::string s = j.dump(2);
         return !m_path.empty() && writeFileAtomic(m_path, s.data(), s.size());
     }

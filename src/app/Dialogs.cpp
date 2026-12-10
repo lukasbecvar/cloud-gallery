@@ -450,6 +450,13 @@ namespace cg
                 }
 
                 section(ui, x, y, "STORAGE");
+                {
+                    bool keepVideos = s.videoCache;
+                    if (switchRow("set-video-cache", "Keep videos in the cache (off: videos always stream from Catbox and are never stored here; turning it off removes the videos from the cache)", keepVideos))
+                    {
+                        app.setVideoCache(keepVideos);
+                    }
+                }
                 static const int steps[] = {100, 250, 500, 750, 1024, 1536, 2048, 3072, 4096, 5120, 6144, 8192, 10240, 16384, 20480, 30720, 51200, 76800, 102400, 153600, 204800};
                 const int nSteps = int(std::size(steps));
                 int cur = 0;

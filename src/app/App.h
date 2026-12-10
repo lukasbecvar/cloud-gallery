@@ -191,7 +191,10 @@ namespace cg
             std::unique_ptr<VideoPlayer> m_videoPlayer;
             SDL_Texture *m_videoTex = nullptr;
             std::string m_videoImageId, m_videoSource, m_videoError;
-            std::string m_posterWanted; // sha of a streamed video that has no poster yet: its first frame becomes one
+            std::string m_posterWanted;
+            std::string m_videoTempFile; // a full download made while the video cache is off; removed when the video closes
+            std::string videoDownloadPath(const ImageRow &img) const; // where a full restore goes: the cache, or a temporary file
+            void setVideoCache(bool on); // sha of a streamed video that has no poster yet: its first frame becomes one
             int m_videoW = 0, m_videoH = 0;
             uint64_t m_videoSerial = 0;
             std::map<std::string, std::shared_ptr<VideoRestore>> m_videoRestores;

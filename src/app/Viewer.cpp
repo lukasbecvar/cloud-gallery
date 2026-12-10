@@ -78,6 +78,10 @@ namespace cg
                     else
                     {
                         app.m_videoSource = source;
+                        if (endsWith(source, ".download"))
+                        {
+                            app.m_videoTempFile = source; // video cache off: removed when the video closes
+                        }
                         app.m_videoPlayer = std::make_unique<VideoPlayer>();
                         std::string error;
                         if (!app.m_videoPlayer->open(source, &error))

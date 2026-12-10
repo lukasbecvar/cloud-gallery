@@ -18,6 +18,7 @@ namespace cg
             bool adultContent = false;
             bool imageDock = true; // thumbnail strip at the bottom of the viewer
             bool uploadsPaused = false;
+            bool videoCache = true; // false: videos are always streamed from Catbox and never kept in the cache
             int thumbSize = 200; // 120 … 360
             std::string gallerySort = "name"; // custom | oldest | newest | updated | name
             std::string imageSort = "name"; // inside a gallery: custom | oldest | newest | name | size | random

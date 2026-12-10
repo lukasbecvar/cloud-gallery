@@ -1017,6 +1017,12 @@ TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
     const auto saved = readFile(path);
     REQUIRE(saved);
     CHECK(std::string(saved->begin(), saved->end()).find("catbox") == std::string::npos);
+    CHECK(s.videoCache); // videos are kept in the cache unless turned off
+    s.videoCache = false;
+    REQUIRE(s.save());
+    Settings reloaded;
+    reloaded.load(path, photoHosts);
+    CHECK_FALSE(reloaded.videoCache);
     CHECK(s.setHostEnabled("imgbox", false));
     CHECK_FALSE(s.setHostEnabled("pixhost", false)); // at least 2 photo hosts stay enabled
 }

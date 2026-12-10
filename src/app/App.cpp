@@ -390,7 +390,10 @@ namespace cg
         {
             if (!img.stagedPath.empty() && fileExists(img.stagedPath))
             {
-                m_loader->adoptFile(img.sha256, img.stagedPath);
+                if (!isVideoMime(img.mime) || m_settings.videoCache) // with the video cache off an uploaded video is only on Catbox
+                {
+                    m_loader->adoptFile(img.sha256, img.stagedPath);
+                }
                 removeFile(img.stagedPath);
             }
             for (ImageHostRow h : m_db.imageHosts(img.id))
@@ -1608,6 +1611,10 @@ namespace cg
                     app.m_preparePool->submit([&app, source, target, alive]
                     {
                         bool ok = copyFile(source, target); // copying a large original must not block the UI
+                        if (endsWith(source, ".download"))
+                        {
+                            removeFile(source); // video cache is off: the full download was only for this copy
+                        }
                         MainQueue::post([&app, ok, alive]
                         {
                             if (*alive)
@@ -2015,6 +2022,11 @@ namespace cg
             m_videoPlayer->close();
             m_videoPlayer.reset();
         }
+        if (!m_videoTempFile.empty())
+        {
+            removeFile(m_videoTempFile); // played from a temporary full download (video cache off)
+            m_videoTempFile.clear();
+        }
         if (m_videoTex)
         {
             SDL_DestroyTexture(m_videoTex);
@@ -2048,7 +2060,7 @@ namespace cg
             job.image = *img;
             job.parts = m_db.mediaParts(imageId);
             job.links = m_db.partHostsForImage(imageId);
-            job.cachedPath = m_loader->fullPath(img->sha256);
+            job.cachedPath = videoDownloadPath(*img);
             restore->name = img->originalFilename;
         }
         auto alive = m_alive;
@@ -2090,10 +2102,25 @@ namespace cg
         });
     }
 
+    std::string App::videoDownloadPath(const ImageRow &img) const
+    {
+        return m_settings.videoCache ? m_loader->fullPath(img.sha256) : joinPath(joinPath(m_dataDir, "staging"), img.sha256 + ".download");
+    }
+
+    void App::setVideoCache(bool on)
+    {
+        m_settings.videoCache = on;
+        m_settings.save();
+        if (!on)
+        {
+            clearCache(CacheKind::Videos); // keeps videos whose parts are not all on Catbox
+        }
+    }
+
     std::shared_ptr<MediaSource> App::streamSource(const std::string &imageId)
     {
         const auto img = m_db.image(imageId);
-        if (!img || (!img->stagedPath.empty() && fileExists(img->stagedPath)) || fileExists(m_loader->fullPath(img->sha256)))
+        if (!img || (!img->stagedPath.empty() && fileExists(img->stagedPath)) || (m_settings.videoCache && fileExists(m_loader->fullPath(img->sha256))))
         {
             return nullptr; // local: played from the file
         }
