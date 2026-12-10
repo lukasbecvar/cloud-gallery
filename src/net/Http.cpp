@@ -67,6 +67,10 @@ namespace cg
             curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // enable the cookie engine
             curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
             curl_easy_setopt(c, CURLOPT_MAXREDIRS, 10L);
+            // links come from host pages and imported libraries: never let them reach local files or other protocols
+            curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
+            curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+            curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(kMaxBodyBytes)); // bodies are kept in memory
             curl_easy_setopt(c, CURLOPT_USERAGENT, userAgent().c_str());
             curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
             curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 15'000L);
@@ -183,6 +187,7 @@ namespace cg
         curl_slist *hdrs = nullptr;
         CURL *c = d->newHandle(url, timeoutMs, &discard, &hdrs, headers);
         curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
+        curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0)); // streamed to disk; the caller checks the size
         curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, &writeBodyFile);
         curl_easy_setopt(c, CURLOPT_WRITEDATA, file);
         Transfer transfer{cancel, progress};

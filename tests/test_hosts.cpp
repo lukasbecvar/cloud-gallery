@@ -92,6 +92,21 @@ TEST_CASE("catbox parsers")
     CHECK(kindOf("https://files.catbox.moe/a.png\nhttps://files.catbox.moe/b.png") == HostError::Kind::Rejected);
 }
 
+TEST_CASE("HTTP client refuses non-web links")
+{
+    HttpSession http;
+    const HttpResponse r = http.get("file:///etc/hostname");
+    CHECK(r.networkFailed());
+    CHECK(r.body.empty());
+    const std::string dir = (std::filesystem::temp_directory_path() / ("cg-http-" + newUuid())).string();
+    REQUIRE(makeDirs(dir));
+    const HttpResponse f = http.getToFile("file:///etc/hostname", joinPath(dir, "x"));
+    CHECK(f.networkFailed());
+    CHECK(fileSize(joinPath(dir, "x")) <= 0);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
 TEST_CASE("HTTP rate limiting is retryable")
 {
     HttpResponse r;

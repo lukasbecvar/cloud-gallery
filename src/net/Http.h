@@ -38,6 +38,7 @@ namespace cg
     {
         public:
             static constexpr long kPageTimeoutMs = 30'000;
+            static constexpr int64_t kMaxBodyBytes = 256 * 1024 * 1024; // in-memory responses (pages, images)
             HttpSession();
             ~HttpSession();
             HttpSession(const HttpSession &) = delete;

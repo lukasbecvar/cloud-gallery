@@ -9,6 +9,11 @@
 #include <sqlite3.h>
 #include <algorithm>
 #include <filesystem>
+#include <thread>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 using namespace cg;
 
@@ -69,15 +74,63 @@ namespace
     }
 }
 
+namespace
+{
+    // serves one file over HTTP on 127.0.0.1 to `requests` clients, one after another
+    struct FileServer
+    {
+        int fd = -1;
+        int port = 0;
+        std::thread thread;
+        FileServer(const Bytes &body, int requests)
+        {
+            fd = socket(AF_INET, SOCK_STREAM, 0);
+            sockaddr_in addr{};
+            addr.sin_family = AF_INET;
+            addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+            bind(fd, reinterpret_cast<sockaddr *>(&addr), sizeof addr);
+            socklen_t len = sizeof addr;
+            getsockname(fd, reinterpret_cast<sockaddr *>(&addr), &len);
+            port = ntohs(addr.sin_port);
+            listen(fd, 4);
+            thread = std::thread([this, body, requests]
+            {
+                for (int i = 0; i < requests; ++i)
+                {
+                    const int c = accept(fd, nullptr, nullptr);
+                    if (c < 0)
+                    {
+                        return;
+                    }
+                    char buf[4096];
+                    (void)recv(c, buf, sizeof buf, 0);
+                    const std::string head = "HTTP/1.1 200 OK\r\nContent-Length: " + std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n";
+                    (void)send(c, head.data(), head.size(), MSG_NOSIGNAL);
+                    (void)send(c, body.data(), body.size(), MSG_NOSIGNAL);
+                    close(c);
+                }
+            });
+        }
+        ~FileServer()
+        {
+            shutdown(fd, SHUT_RDWR);
+            close(fd);
+            thread.join();
+        }
+        std::string url() const { return "http://127.0.0.1:" + std::to_string(port) + "/file"; }
+    };
+}
+
 TEST_CASE("download to file reports progress and cancellation")
 {
     TempDir dir;
     HttpSession http;
     const std::string source = std::string(CG_FIXTURES_DIR) + "/video/sample.mp4";
+    FileServer server(*readFile(source), 2);
     const std::string output = dir.file("downloaded.mp4");
     int progressCalls = 0;
     int64_t lastSent = 0;
-    const HttpResponse r = http.getToFile("file://" + source, output, {}, 30'000, {}, [&](int64_t sent, int64_t)
+    const HttpResponse r = http.getToFile(server.url(), output, {}, 30'000, {}, [&](int64_t sent, int64_t)
     {
         ++progressCalls;
         lastSent = sent;
@@ -88,7 +141,7 @@ TEST_CASE("download to file reports progress and cancellation")
     CHECK(r.receivedBytes == fileSize(source));
     CHECK(readFile(output) == readFile(source));
 
-    const HttpResponse cancelled = http.getToFile("file://" + source, dir.file("cancelled.mp4"), {}, 30'000, [] { return true; });
+    const HttpResponse cancelled = http.getToFile(server.url(), dir.file("cancelled.mp4"), {}, 30'000, [] { return true; });
     CHECK_FALSE(cancelled.ok());
 }
 
