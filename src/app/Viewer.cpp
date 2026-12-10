@@ -50,7 +50,7 @@ namespace cg
 
         if (app.m_videoImageId != it.row.id)
         {
-            const bool wantPlaying = v.playing;
+            const bool wantPlaying = v.playing || v.slideshow;
             app.resetVideo(false);
             v.playing = false;
             app.m_videoImageId = it.row.id;
@@ -137,6 +137,7 @@ namespace cg
         {
             app.resetVideo(false);
             v.playing = false;
+            v.slideshow = false;
             v.open = false;
             if (v.enteredFullscreen)
             {
@@ -537,6 +538,7 @@ namespace cg
             app.resetVideo(false);
             v.open = false;
             v.playing = false;
+            v.slideshow = false;
             if (v.enteredFullscreen)
             {
                 setFullscreen(app, app.m_window, false);
@@ -554,10 +556,11 @@ namespace cg
             if (idx != v.index)
             {
                 app.resetVideo(false);
-                v.playing = false;
+                v.playing = false; // the video of the previous item; the slideshow keeps running
                 v.index = idx;
                 v.zoom = 1;
                 v.panX = v.panY = 0;
+                v.lastSlide = now; // every slide gets its full time, also after stepping by hand
             }
         };
 
@@ -579,10 +582,46 @@ namespace cg
             ui.setCursor(SDL_SYSTEM_CURSOR_COUNT); // main() hides the cursor for this value
         }
 
-        if (v.playing && !isVideoMime(app.m_images[size_t(v.index)].row.mime) && now - v.lastSlide >= v.interval)
+        if (v.slideshow)
         {
-            v.lastSlide = now;
-            go(v.index + 1);
+            // photos stay for the interval; a local video plays to its end; a video that is only on Catbox is skipped (it downloads only when opened by hand)
+            auto local = [&](const ImageItem &item)
+            {
+                return !isVideoMime(item.row.mime) || (!item.row.stagedPath.empty() && fileExists(item.row.stagedPath)) || fileExists(app.m_loader->fullPath(item.row.sha256));
+            };
+            auto next = [&]
+            {
+                const int n = int(app.m_images.size());
+                for (int step = 1; step <= n; ++step)
+                {
+                    const int idx = (v.index + step) % n;
+                    if (local(app.m_images[size_t(idx)]))
+                    {
+                        go(idx);
+                        return;
+                    }
+                }
+            };
+            const ImageItem &current = app.m_images[size_t(v.index)];
+            if (!isVideoMime(current.row.mime))
+            {
+                if (now - v.lastSlide >= v.interval)
+                {
+                    next();
+                }
+            }
+            else if (!local(current) || !app.m_videoError.empty())
+            {
+                if (now - v.lastSlide >= 1.0)
+                {
+                    next();
+                }
+            }
+            else if (app.m_videoPlayer && app.m_videoImageId == current.row.id && app.m_videoPlayer->isOpen() && app.m_videoPlayer->finished())
+            {
+                next();
+            }
+            ui.redraw();
         }
         if (v.playing)
         {
@@ -758,7 +797,7 @@ namespace cg
                     case SDLK_HOME: go(0); break;
                     case SDLK_END: go(int(app.m_images.size()) - 1); break;
                     case SDLK_SPACE:
-                        v.playing = !v.playing;
+                        v.slideshow = !v.slideshow;
                         v.lastSlide = now;
                         break;
                     case SDLK_F:
@@ -845,7 +884,7 @@ namespace cg
                     MenuItem m{std::to_string(s) + " seconds", "", [&v, s, now]
                     {
                         v.interval = s;
-                        v.playing = true;
+                        v.slideshow = true;
                         v.lastSlide = now;
                     }};
                     m.checked = v.interval == s;
@@ -853,9 +892,9 @@ namespace cg
                 }
                 ui.openMenu(speedX - 120, 52, items, 160);
             }
-            if (btn(v.playing ? "pause" : "play", v.playing ? "Pause slideshow (Space)" : "Play slideshow (Space)", "v-play"))
+            if (btn(v.slideshow ? "pause" : "play", v.slideshow ? "Pause slideshow (Space)" : "Play slideshow (Space)", "v-play"))
             {
-                v.playing = !v.playing;
+                v.slideshow = !v.slideshow;
                 v.lastSlide = now;
             }
             if (v.zoom > 1.01f)

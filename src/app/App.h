@@ -222,7 +222,8 @@ namespace cg
                 bool open = false;
                 int index = 0;
                 float zoom = 1, panX = 0, panY = 0;
-                bool playing = false;
+                bool playing = false; // video playback
+                bool slideshow = false; // the slideshow runs (independent of the video in it)
                 int interval = 5;
                 double lastSlide = 0;
                 bool info = false;

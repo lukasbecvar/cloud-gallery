@@ -452,7 +452,7 @@ namespace cg
     bool App::busy() const
     {
         const bool restoring = std::any_of(m_videoRestores.begin(), m_videoRestores.end(), [](const auto &kv) { return kv.second->state == VideoRestore::State::Running && kv.second->downloading(); });
-        return restoring || m_queue->busy() || m_importing > 0 || m_viewer.playing || std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
+        return restoring || m_queue->busy() || m_importing > 0 || m_viewer.playing || m_viewer.slideshow || std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
     }
 
     void App::refreshSource(const ImageRow &img)
@@ -1658,6 +1658,7 @@ namespace cg
         {
             m_viewer.open = false;
             m_viewer.playing = false;
+            m_viewer.slideshow = false;
             resetVideo(false);
         }
         else if (m_drawerOpen)
@@ -1885,7 +1886,8 @@ namespace cg
         m_viewer.panX = m_viewer.panY = 0;
         m_viewer.uiVisible = true;
         m_viewer.lastMove = SDL_GetTicks() / 1000.0;
-        m_viewer.playing = present;
+        m_viewer.playing = false;
+        m_viewer.slideshow = present;
         m_viewer.lastSlide = m_viewer.lastMove;
         if (present && !(SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN))
         {
