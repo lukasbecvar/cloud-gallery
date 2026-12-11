@@ -8,11 +8,11 @@
 
 namespace cg
 {
-    constexpr int64_t kVideoPartSize = 190 * 1024 * 1024;
-    std::vector<MediaPart> splitFileParts(const std::string &imageId, const std::string &path, int64_t partSize = kVideoPartSize);
-    bool extractFilePart(const std::string &source, int64_t offset, int64_t size, const std::string &destination);
-    std::string sha256FileRange(const std::string &path, int64_t offset, int64_t size);
-    bool validPartLayout(const std::vector<MediaPart> &parts, int64_t totalSize);
-    using FetchPart = std::function<std::string(const MediaPart &part, const std::string &piecePath)>;
-    std::string assembleParts(const std::vector<MediaPart> &parts, int64_t totalSize, const std::string &sha256, const std::string &outPath, const FetchPart &fetch, const std::function<bool()> &cancelled);
+	constexpr int64_t kVideoPartSize = 190 * 1024 * 1024;
+	std::vector<MediaPart> splitFileParts(const std::string &imageId, const std::string &path, int64_t partSize = kVideoPartSize);
+	bool extractFilePart(const std::string &source, int64_t offset, int64_t size, const std::string &destination);
+	std::string sha256FileRange(const std::string &path, int64_t offset, int64_t size);
+	bool validPartLayout(const std::vector<MediaPart> &parts, int64_t totalSize);
+	using FetchPart = std::function<std::string(const MediaPart &part, const std::string &piecePath)>;
+	std::string assembleParts(const std::vector<MediaPart> &parts, int64_t totalSize, const std::string &sha256, const std::string &outPath, const FetchPart &fetch, const std::function<bool()> &cancelled);
 }

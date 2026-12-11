@@ -5,354 +5,354 @@
 #include <curl/curl.h>
 #include <algorithm>
 #include <atomic>
-#include <mutex>
 #include <cstdio>
+#include <mutex>
 
 namespace cg
 {
-    namespace
-    {
-        std::once_flag g_initOnce;
+	namespace
+	{
+		std::once_flag g_initOnce;
 
-        size_t writeBody(char *ptr, size_t size, size_t n, void *userdata)
-        {
-            static_cast<std::string *>(userdata)->append(ptr, size * n);
-            return size * n;
-        }
+		size_t writeBody(char *ptr, size_t size, size_t n, void *userdata)
+		{
+			static_cast<std::string *>(userdata)->append(ptr, size * n);
+			return size * n;
+		}
 
-        size_t writeBodyFile(char *ptr, size_t size, size_t n, void *userdata)
-        {
-            return std::fwrite(ptr, size, n, static_cast<FILE *>(userdata)) * size;
-        }
+		size_t writeBodyFile(char *ptr, size_t size, size_t n, void *userdata)
+		{
+			return std::fwrite(ptr, size, n, static_cast<FILE *>(userdata)) * size;
+		}
 
-        int progressCb(void *userdata, curl_off_t, curl_off_t, curl_off_t ultotal, curl_off_t ulnow)
-        {
-            auto *fn = static_cast<ProgressFn *>(userdata);
-            if (fn && *fn && ultotal > 0)
-            {
-                (*fn)(int64_t(ulnow), int64_t(ultotal));
-            }
-            return 0;
-        }
+		int progressCb(void *userdata, curl_off_t, curl_off_t, curl_off_t ultotal, curl_off_t ulnow)
+		{
+			auto *fn = static_cast<ProgressFn *>(userdata);
+			if (fn && *fn && ultotal > 0)
+			{
+				(*fn)(int64_t(ulnow), int64_t(ultotal));
+			}
+			return 0;
+		}
 
-        struct Transfer
-        {
-            std::function<bool()> cancel;
-            ProgressFn progress;
-        };
+		struct Transfer
+		{
+			std::function<bool()> cancel;
+			ProgressFn progress;
+		};
 
-        int transferCb(void *userdata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t, curl_off_t)
-        {
-            auto *transfer = static_cast<Transfer *>(userdata);
-            if (transfer->cancel && transfer->cancel())
-            {
-                return 1;
-            }
-            if (transfer->progress)
-            {
-                transfer->progress(int64_t(dlnow), int64_t(dltotal));
-            }
-            return 0;
-        }
-    }
+		int transferCb(void *userdata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t, curl_off_t)
+		{
+			auto *transfer = static_cast<Transfer *>(userdata);
+			if (transfer->cancel && transfer->cancel())
+			{
+				return 1;
+			}
+			if (transfer->progress)
+			{
+				transfer->progress(int64_t(dlnow), int64_t(dltotal));
+			}
+			return 0;
+		}
+	}
 
-    struct HttpSession::Impl
-    {
-        CURLSH *share = nullptr;
-        std::mutex locks[CURL_LOCK_DATA_LAST];
-        static void lock(CURL *, curl_lock_data data, curl_lock_access, void *userptr) { static_cast<Impl *>(userptr)->locks[data].lock(); }
-        static void unlock(CURL *, curl_lock_data data, void *userptr) { static_cast<Impl *>(userptr)->locks[data].unlock(); }
-        CURL *newHandle(const std::string &url, long timeoutMs, std::string *body, curl_slist **hdrs, const Headers &headers)
-        {
-            CURL *c = curl_easy_init();
-            curl_easy_setopt(c, CURLOPT_URL, url.c_str());
-            curl_easy_setopt(c, CURLOPT_SHARE, share);
-            curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // enable the cookie engine
-            curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
-            curl_easy_setopt(c, CURLOPT_MAXREDIRS, 10L);
-            // links come from host pages and imported libraries: never let them reach local files or other protocols
-            curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
-            curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-            curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(kMaxBodyBytes)); // bodies are kept in memory
-            curl_easy_setopt(c, CURLOPT_USERAGENT, userAgent().c_str());
-            curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-            curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 15'000L);
-            if (timeoutMs > 0)
-            {
-                curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeoutMs);
-            }
-            curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
-            curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);
-            const Asset ca = asset("cacert.pem");
-            curl_blob blob{const_cast<uint8_t *>(ca.data), ca.size, CURL_BLOB_NOCOPY};
-            curl_easy_setopt(c, CURLOPT_CAINFO_BLOB, &blob);
-            curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, writeBody);
-            curl_easy_setopt(c, CURLOPT_WRITEDATA, body);
-            for (const auto &[k, v] : headers)
-            {
-                *hdrs = curl_slist_append(*hdrs, (k + ": " + v).c_str());
-            }
-            if (*hdrs)
-            {
-                curl_easy_setopt(c, CURLOPT_HTTPHEADER, *hdrs);
-            }
-            return c;
-        }
+	struct HttpSession::Impl
+	{
+		CURLSH *share = nullptr;
+		std::mutex locks[CURL_LOCK_DATA_LAST];
+		static void lock(CURL *, curl_lock_data data, curl_lock_access, void *userptr) { static_cast<Impl *>(userptr)->locks[data].lock(); }
+		static void unlock(CURL *, curl_lock_data data, void *userptr) { static_cast<Impl *>(userptr)->locks[data].unlock(); }
+		CURL *newHandle(const std::string &url, long timeoutMs, std::string *body, curl_slist **hdrs, const Headers &headers)
+		{
+			CURL *c = curl_easy_init();
+			curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+			curl_easy_setopt(c, CURLOPT_SHARE, share);
+			curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // cookie engine
+			curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
+			curl_easy_setopt(c, CURLOPT_MAXREDIRS, 10L);
+			// links come from hosts and imports, never local files or other protocols
+			curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
+			curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+			curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(kMaxBodyBytes)); // bodies are kept in memory
+			curl_easy_setopt(c, CURLOPT_USERAGENT, userAgent().c_str());
+			curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
+			curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 15'000L);
+			if (timeoutMs > 0)
+			{
+				curl_easy_setopt(c, CURLOPT_TIMEOUT_MS, timeoutMs);
+			}
+			curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
+			curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);
+			const Asset ca = asset("cacert.pem");
+			curl_blob blob{const_cast<uint8_t *>(ca.data), ca.size, CURL_BLOB_NOCOPY};
+			curl_easy_setopt(c, CURLOPT_CAINFO_BLOB, &blob);
+			curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, writeBody);
+			curl_easy_setopt(c, CURLOPT_WRITEDATA, body);
+			for (const auto &[k, v] : headers)
+			{
+				*hdrs = curl_slist_append(*hdrs, (k + ": " + v).c_str());
+			}
+			if (*hdrs)
+			{
+				curl_easy_setopt(c, CURLOPT_HTTPHEADER, *hdrs);
+			}
+			return c;
+		}
 
-        HttpResponse perform(CURL *c, std::string &body, curl_slist *hdrs)
-        {
-            HttpResponse r;
-            const CURLcode rc = curl_easy_perform(c);
-            if (rc != CURLE_OK)
-            {
-                r.error = curl_easy_strerror(rc);
-            }
-            else
-            {
-                curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r.status);
-            }
-            curl_off_t received = 0;
-            curl_easy_getinfo(c, CURLINFO_SIZE_DOWNLOAD_T, &received);
-            r.receivedBytes = int64_t(received);
-            char *eff = nullptr;
-            curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
-            if (eff)
-            {
-                r.url = eff;
-            }
-            char *ct = nullptr;
-            curl_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
-            if (ct)
-            {
-                r.contentType = ct;
-            }
-            r.body = std::move(body);
-            curl_slist_free_all(hdrs);
-            curl_easy_cleanup(c);
-            return r;
-        }
-    };
+		HttpResponse perform(CURL *c, std::string &body, curl_slist *hdrs)
+		{
+			HttpResponse r;
+			const CURLcode rc = curl_easy_perform(c);
+			if (rc != CURLE_OK)
+			{
+				r.error = curl_easy_strerror(rc);
+			}
+			else
+			{
+				curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r.status);
+			}
+			curl_off_t received = 0;
+			curl_easy_getinfo(c, CURLINFO_SIZE_DOWNLOAD_T, &received);
+			r.receivedBytes = int64_t(received);
+			char *eff = nullptr;
+			curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
+			if (eff)
+			{
+				r.url = eff;
+			}
+			char *ct = nullptr;
+			curl_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
+			if (ct)
+			{
+				r.contentType = ct;
+			}
+			r.body = std::move(body);
+			curl_slist_free_all(hdrs);
+			curl_easy_cleanup(c);
+			return r;
+		}
+	};
 
-    void HttpSession::globalInit()
-    {
-        std::call_once(g_initOnce, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
-    }
+	void HttpSession::globalInit()
+	{
+		std::call_once(g_initOnce, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
+	}
 
-    HttpSession::HttpSession(): d(std::make_unique<Impl>())
-    {
-        globalInit();
-        d->share = curl_share_init();
-        curl_share_setopt(d->share, CURLSHOPT_SHARE, CURL_LOCK_DATA_COOKIE);
-        curl_share_setopt(d->share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
-        curl_share_setopt(d->share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
-        curl_share_setopt(d->share, CURLSHOPT_LOCKFUNC, &Impl::lock);
-        curl_share_setopt(d->share, CURLSHOPT_UNLOCKFUNC, &Impl::unlock);
-        curl_share_setopt(d->share, CURLSHOPT_USERDATA, d.get());
-    }
+	HttpSession::HttpSession(): d(std::make_unique<Impl>())
+	{
+		globalInit();
+		d->share = curl_share_init();
+		curl_share_setopt(d->share, CURLSHOPT_SHARE, CURL_LOCK_DATA_COOKIE);
+		curl_share_setopt(d->share, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS);
+		curl_share_setopt(d->share, CURLSHOPT_SHARE, CURL_LOCK_DATA_SSL_SESSION);
+		curl_share_setopt(d->share, CURLSHOPT_LOCKFUNC, &Impl::lock);
+		curl_share_setopt(d->share, CURLSHOPT_UNLOCKFUNC, &Impl::unlock);
+		curl_share_setopt(d->share, CURLSHOPT_USERDATA, d.get());
+	}
 
-    HttpSession::~HttpSession()
-    {
-        curl_share_cleanup(d->share);
-    }
+	HttpSession::~HttpSession()
+	{
+		curl_share_cleanup(d->share);
+	}
 
-    std::string HttpSession::userAgent()
-    {
-        // a current desktop Chrome: the web upload flows (Imgbox, ImageBam) are made for browsers
-        return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
-    }
+	std::string HttpSession::userAgent()
+	{
+		// desktop Chrome, the web upload flows expect a browser
+		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
+	}
 
-    std::string HttpSession::escape(const std::string &s)
-    {
-        char *e = curl_easy_escape(nullptr, s.c_str(), int(s.size()));
-        std::string out = e ? e : "";
-        curl_free(e);
-        return out;
-    }
+	std::string HttpSession::escape(const std::string &s)
+	{
+		char *e = curl_easy_escape(nullptr, s.c_str(), int(s.size()));
+		std::string out = e ? e : "";
+		curl_free(e);
+		return out;
+	}
 
-    HttpResponse HttpSession::get(const std::string &url, const Headers &headers, long timeoutMs)
-    {
-        std::string body;
-        curl_slist *hdrs = nullptr;
-        CURL *c = d->newHandle(url, timeoutMs, &body, &hdrs, headers);
-        curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
-        return d->perform(c, body, hdrs);
-    }
+	HttpResponse HttpSession::get(const std::string &url, const Headers &headers, long timeoutMs)
+	{
+		std::string body;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, timeoutMs, &body, &hdrs, headers);
+		curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
+		return d->perform(c, body, hdrs);
+	}
 
-    HttpResponse HttpSession::getToFile(const std::string &url, const std::string &path, const Headers &headers, long timeoutMs, std::function<bool()> cancel, ProgressFn progress)
-    {
-        HttpResponse r;
-        FILE *file = openFile(path, "wb");
-        if (!file)
-        {
-            r.error = "cannot create download file";
-            return r;
-        }
-        std::string discard;
-        curl_slist *hdrs = nullptr;
-        CURL *c = d->newHandle(url, timeoutMs, &discard, &hdrs, headers);
-        curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
-        curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0)); // streamed to disk; the caller checks the size
-        curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, &writeBodyFile);
-        curl_easy_setopt(c, CURLOPT_WRITEDATA, file);
-        Transfer transfer{cancel, progress};
-        if (cancel || progress)
-        {
-            curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &transferCb);
-            curl_easy_setopt(c, CURLOPT_XFERINFODATA, &transfer);
-            curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-        }
+	HttpResponse HttpSession::getToFile(const std::string &url, const std::string &path, const Headers &headers, long timeoutMs, std::function<bool()> cancel, ProgressFn progress)
+	{
+		HttpResponse r;
+		FILE *file = openFile(path, "wb");
+		if (!file)
+		{
+			r.error = "cannot create download file";
+			return r;
+		}
+		std::string discard;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, timeoutMs, &discard, &hdrs, headers);
+		curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
+		curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0)); // streamed to disk, the caller checks the size
+		curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, &writeBodyFile);
+		curl_easy_setopt(c, CURLOPT_WRITEDATA, file);
+		Transfer transfer{cancel, progress};
+		if (cancel || progress)
+		{
+			curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &transferCb);
+			curl_easy_setopt(c, CURLOPT_XFERINFODATA, &transfer);
+			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+		}
 
-        // large raw video parts: tolerate a slower server, but still stop when nothing moves
-        curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
-        curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 120L);
-        const CURLcode rc = curl_easy_perform(c);
-        if (rc != CURLE_OK)
-        {
-            r.error = curl_easy_strerror(rc);
-        }
-        else
-        {
-            curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r.status);
-        }
-        curl_off_t received = 0;
-        curl_easy_getinfo(c, CURLINFO_SIZE_DOWNLOAD_T, &received);
-        r.receivedBytes = int64_t(received);
-        char *eff = nullptr;
-        curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
-        if (eff)
-        {
-            r.url = eff;
-        }
-        char *ct = nullptr;
-        curl_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
-        if (ct)
-        {
-            r.contentType = ct;
-        }
-        curl_slist_free_all(hdrs);
-        curl_easy_cleanup(c);
-        const bool closeOk = std::fclose(file) == 0;
-        if (rc == CURLE_OK && !closeOk && r.error.empty())
-        {
-            r.error = "cannot finish download file";
-            r.status = 0;
-        }
-        return r;
-    }
+		// large video parts: tolerate a slow server, stop when nothing moves
+		curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
+		curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 120L);
+		const CURLcode rc = curl_easy_perform(c);
+		if (rc != CURLE_OK)
+		{
+			r.error = curl_easy_strerror(rc);
+		}
+		else
+		{
+			curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r.status);
+		}
+		curl_off_t received = 0;
+		curl_easy_getinfo(c, CURLINFO_SIZE_DOWNLOAD_T, &received);
+		r.receivedBytes = int64_t(received);
+		char *eff = nullptr;
+		curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
+		if (eff)
+		{
+			r.url = eff;
+		}
+		char *ct = nullptr;
+		curl_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
+		if (ct)
+		{
+			r.contentType = ct;
+		}
+		curl_slist_free_all(hdrs);
+		curl_easy_cleanup(c);
+		const bool closeOk = std::fclose(file) == 0;
+		if (rc == CURLE_OK && !closeOk && r.error.empty())
+		{
+			r.error = "cannot finish download file";
+			r.status = 0;
+		}
+		return r;
+	}
 
-    HttpResponse HttpSession::getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel)
-    {
-        std::string body;
-        curl_slist *hdrs = nullptr;
-        CURL *c = d->newHandle(url, 120'000, &body, &hdrs, {});
-        curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
-        const std::string range = std::to_string(first) + "-" + std::to_string(last);
-        curl_easy_setopt(c, CURLOPT_RANGE, range.c_str());
-        Transfer transfer{cancel, {}};
-        if (cancel)
-        {
-            curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &transferCb);
-            curl_easy_setopt(c, CURLOPT_XFERINFODATA, &transfer);
-            curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-        }
-        return d->perform(c, body, hdrs);
-    }
+	HttpResponse HttpSession::getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel)
+	{
+		std::string body;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, 120'000, &body, &hdrs, {});
+		curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
+		const std::string range = std::to_string(first) + "-" + std::to_string(last);
+		curl_easy_setopt(c, CURLOPT_RANGE, range.c_str());
+		Transfer transfer{cancel, {}};
+		if (cancel)
+		{
+			curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &transferCb);
+			curl_easy_setopt(c, CURLOPT_XFERINFODATA, &transfer);
+			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+		}
+		return d->perform(c, body, hdrs);
+	}
 
-    HttpResponse HttpSession::postForm(const std::string &url, const Form &form, const Headers &headers)
-    {
-        std::string payload;
-        for (const auto &[k, v] : form)
-        {
-            if (!payload.empty())
-            {
-                payload += '&';
-            }
-            payload += escape(k) + '=' + escape(v);
-        }
-        Headers h = headers;
-        h.emplace_back("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
-        std::string body;
-        curl_slist *hdrs = nullptr;
-        CURL *c = d->newHandle(url, kPageTimeoutMs, &body, &hdrs, h);
-        curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, long(payload.size()));
-        curl_easy_setopt(c, CURLOPT_COPYPOSTFIELDS, payload.c_str());
-        return d->perform(c, body, hdrs);
-    }
+	HttpResponse HttpSession::postForm(const std::string &url, const Form &form, const Headers &headers)
+	{
+		std::string payload;
+		for (const auto &[k, v] : form)
+		{
+			if (!payload.empty())
+			{
+				payload += '&';
+			}
+			payload += escape(k) + '=' + escape(v);
+		}
+		Headers h = headers;
+		h.emplace_back("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8");
+		std::string body;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, kPageTimeoutMs, &body, &hdrs, h);
+		curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, long(payload.size()));
+		curl_easy_setopt(c, CURLOPT_COPYPOSTFIELDS, payload.c_str());
+		return d->perform(c, body, hdrs);
+	}
 
-    namespace
-    {
-        std::atomic<int64_t> g_uploadLimit{0}; // bytes/s for all uploads together
-        std::atomic<int> g_activeUploads{0};
-    }
+	namespace
+	{
+		std::atomic<int64_t> g_uploadLimit{0}; // bytes/s for all uploads together
+		std::atomic<int> g_activeUploads{0};
+	}
 
-    void HttpSession::setUploadLimit(int64_t bytesPerSec)
-    {
-        g_uploadLimit = std::max<int64_t>(0, bytesPerSec);
-    }
+	void HttpSession::setUploadLimit(int64_t bytesPerSec)
+	{
+		g_uploadLimit = std::max<int64_t>(0, bytesPerSec);
+	}
 
-    HttpResponse HttpSession::postMultipart(const std::string &url, const std::vector<MultipartField> &fields, const Headers &headers, ProgressFn progress)
-    {
-        // share of the total upload limit, fixed for this request when it starts
-        struct ActiveUpload
-        {
-            int count = ++g_activeUploads;
-            ~ActiveUpload() { --g_activeUploads; }
-        } active;
-        std::string body;
-        curl_slist *hdrs = nullptr;
-        CURL *c = d->newHandle(url, 0, &body, &hdrs, headers);
-        curl_mime *mime = curl_mime_init(c);
-        for (const auto &f : fields)
-        {
-            curl_mimepart *part = curl_mime_addpart(mime);
-            curl_mime_name(part, f.name.c_str());
-            if (!f.filePath.empty())
-            {
-                if (curl_mime_filedata(part, f.filePath.c_str()) != CURLE_OK)
-                {
-                    curl_mime_free(mime);
-                    HttpResponse r;
-                    r.error = "cannot read " + f.filePath;
-                    curl_slist_free_all(hdrs);
-                    curl_easy_cleanup(c);
-                    return r;
-                }
-                curl_mime_filename(part, f.fileName.c_str());
-                if (!f.contentType.empty())
-                {
-                    curl_mime_type(part, f.contentType.c_str());
-                }
-            }
-            else
-            {
-                curl_mime_data(part, f.value.c_str(), f.value.size());
-            }
-        }
-        curl_easy_setopt(c, CURLOPT_MIMEPOST, mime);
-        if (const int64_t limit = g_uploadLimit; limit > 0)
-        {
-            curl_easy_setopt(c, CURLOPT_MAX_SEND_SPEED_LARGE, curl_off_t(std::max<int64_t>(16 * 1024, limit / std::max(1, active.count))));
-        }
-        if (progress)
-        {
-            curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progressCb);
-            curl_easy_setopt(c, CURLOPT_XFERINFODATA, &progress);
-            curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-        }
-        HttpResponse r = d->perform(c, body, hdrs);
-        curl_mime_free(mime);
-        return r;
-    }
+	HttpResponse HttpSession::postMultipart(const std::string &url, const std::vector<MultipartField> &fields, const Headers &headers, ProgressFn progress)
+	{
+		// share of the upload limit, fixed when the request starts
+		struct ActiveUpload
+		{
+			int count = ++g_activeUploads;
+			~ActiveUpload() { --g_activeUploads; }
+		} active;
+		std::string body;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, 0, &body, &hdrs, headers);
+		curl_mime *mime = curl_mime_init(c);
+		for (const auto &f : fields)
+		{
+			curl_mimepart *part = curl_mime_addpart(mime);
+			curl_mime_name(part, f.name.c_str());
+			if (!f.filePath.empty())
+			{
+				if (curl_mime_filedata(part, f.filePath.c_str()) != CURLE_OK)
+				{
+					curl_mime_free(mime);
+					HttpResponse r;
+					r.error = "cannot read " + f.filePath;
+					curl_slist_free_all(hdrs);
+					curl_easy_cleanup(c);
+					return r;
+				}
+				curl_mime_filename(part, f.fileName.c_str());
+				if (!f.contentType.empty())
+				{
+					curl_mime_type(part, f.contentType.c_str());
+				}
+			}
+			else
+			{
+				curl_mime_data(part, f.value.c_str(), f.value.size());
+			}
+		}
+		curl_easy_setopt(c, CURLOPT_MIMEPOST, mime);
+		if (const int64_t limit = g_uploadLimit; limit > 0)
+		{
+			curl_easy_setopt(c, CURLOPT_MAX_SEND_SPEED_LARGE, curl_off_t(std::max<int64_t>(16 * 1024, limit / std::max(1, active.count))));
+		}
+		if (progress)
+		{
+			curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progressCb);
+			curl_easy_setopt(c, CURLOPT_XFERINFODATA, &progress);
+			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
+		}
+		HttpResponse r = d->perform(c, body, hdrs);
+		curl_mime_free(mime);
+		return r;
+	}
 
-    void HttpSession::setCookie(const std::string &domain, const std::string &name, const std::string &value)
-    {
-        CURL *c = curl_easy_init();
-        curl_easy_setopt(c, CURLOPT_SHARE, d->share);
-        curl_easy_setopt(c, CURLOPT_COOKIEFILE, "");
+	void HttpSession::setCookie(const std::string &domain, const std::string &name, const std::string &value)
+	{
+		CURL *c = curl_easy_init();
+		curl_easy_setopt(c, CURLOPT_SHARE, d->share);
+		curl_easy_setopt(c, CURLOPT_COOKIEFILE, "");
 
-        // netscape cookie line: domain, include-subdomains, path, secure, expiry, name, value
-        const std::string line = domain + "\tTRUE\t/\tFALSE\t0\t" + name + "\t" + value;
-        curl_easy_setopt(c, CURLOPT_COOKIELIST, line.c_str());
-        curl_easy_cleanup(c);
-    }
+		// netscape cookie line: domain, subdomains, path, secure, expiry, name, value
+		const std::string line = domain + "\tTRUE\t/\tFALSE\t0\t" + name + "\t" + value;
+		curl_easy_setopt(c, CURLOPT_COOKIELIST, line.c_str());
+		curl_easy_cleanup(c);
+	}
 }
