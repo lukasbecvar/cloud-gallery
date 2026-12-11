@@ -24,6 +24,14 @@ namespace cg
         Json extra = Json::object();
     };
 
+    // Sync found a host copy that is no longer there (deleted, or the host serves its "removed" placeholder)
+    struct GoneCopy
+    {
+        std::string hostId;
+        std::string url;
+        std::string reason;
+    };
+
     struct RemoteGallery
     {
         std::string galleryUrl;

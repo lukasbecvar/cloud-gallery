@@ -443,6 +443,35 @@ namespace cg
             .bind(r.galleryId, r.hostId, r.galleryUrl, r.editUrl, Stmt::nullIfEmpty(dumpExtra(r.extra))).run();
     }
 
+    int Database::setGalleryHosts(const std::string &galleryId, const std::vector<std::string> &hostIds)
+    {
+        const std::vector<std::string> before = galleryHostIds(galleryId);
+        int queued = 0;
+        Transaction tx(m_db);
+        for (const std::string &h : before)
+        {
+            if (std::find(hostIds.begin(), hostIds.end(), h) == hostIds.end())
+            {
+                Stmt(m_db, "DELETE FROM gallery_hosts WHERE gallery_id = ? AND host_id = ?").bind(galleryId, h).run();
+                Stmt(m_db, "DELETE FROM image_hosts WHERE host_id = ? AND status IN ('pending','failed') AND image_id IN (SELECT id FROM images WHERE gallery_id = ?)").bind(h, galleryId).run();
+            }
+        }
+        for (const std::string &h : hostIds)
+        {
+            if (std::find(before.begin(), before.end(), h) != before.end())
+            {
+                continue;
+            }
+            Stmt(m_db, "INSERT OR IGNORE INTO gallery_hosts(gallery_id, host_id) VALUES(?,?)").bind(galleryId, h).run();
+            // photos only: videos go to Catbox, never to a photo host
+            Stmt(m_db, "INSERT OR IGNORE INTO image_hosts(image_id, host_id, status) SELECT id, ?, 'pending' FROM images WHERE gallery_id = ? AND (mime IS NULL OR mime NOT LIKE 'video/%')").bind(h, galleryId).run();
+            queued += sqlite3_changes(m_db);
+        }
+        tx.commit();
+        touchGallery(galleryId);
+        return queued;
+    }
+
     std::vector<ImageRow> Database::images(const std::string &galleryId) const
     {
         Stmt s(m_db, std::string("SELECT ") + kImageCols + " FROM images WHERE gallery_id = ? ORDER BY position, created_at");

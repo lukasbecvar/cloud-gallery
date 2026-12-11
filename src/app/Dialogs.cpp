@@ -168,6 +168,61 @@ namespace cg
                 }
                 break;
             }
+            case App::Dialog::GalleryHosts:
+            {
+                const auto &all = app.m_settings.hostOrder;
+                const float h = 64 + 44 + all.size() * 36 + 64 + 72;
+                const Rect c = frame(ui, "Gallery hosts", 480, h, d.openedAt, uint64_t(d.kind), closeReq);
+                float y = c.y;
+                g.textIn(FontWeight::Regular, 14, {c.x, y, c.w, 22}, "“" + d.text + "” is backed up to:", t.textDim, 0, true);
+                y += 38;
+                const std::vector<std::string> &before = d.hostsBefore;
+                bool adds = false, removes = false;
+                for (const auto &id : all)
+                {
+                    bool on = std::find(d.hosts.begin(), d.hosts.end(), id) != d.hosts.end();
+                    const bool was = std::find(before.begin(), before.end(), id) != before.end();
+                    const auto *p = app.m_registry->get(id);
+                    const std::string label = app.hostName(id) + (p && !p->supportsGalleries() ? "  · images only, no gallery link" : "");
+                    if (ui.checkbox(ui.id("gh-host", std::hash<std::string>{}(id)), {c.x, y, c.w, 32}, label, on))
+                    {
+                        std::erase(d.hosts, id);
+                        if (on)
+                        {
+                            d.hosts.push_back(id);
+                        }
+                    }
+                    adds = adds || (on && !was);
+                    removes = removes || (!on && was);
+                    y += 36;
+                }
+                const bool ok = d.hosts.size() >= 2;
+                std::string note = "Pick at least 2 hosts.";
+                if (ok)
+                {
+                    note = adds ? "Photos already in the gallery are uploaded to the added host too." : "";
+                    if (removes)
+                    {
+                        note += std::string(note.empty() ? "" : " ") + "A removed host gets no new photos; copies already there stay as a download source.";
+                    }
+                    if (note.empty())
+                    {
+                        note = "New photos of this gallery go to these hosts.";
+                    }
+                }
+                g.textBlock(FontWeight::Regular, 13, {c.x, y + 4, c.w, 56}, note, ok ? t.textDim : t.danger);
+                const int f = footer(ui, c, "Save", ok && (adds || removes), false);
+                if (f == 1)
+                {
+                    app.setGalleryHosts(d.targetId, d.hosts);
+                    app.closeDialog();
+                }
+                else if (f == -1 || closeReq)
+                {
+                    app.closeDialog();
+                }
+                break;
+            }
             case App::Dialog::Rename:
             {
                 const Rect c = frame(ui, "Rename gallery", 440, 64 + 50 + 44 + 72, d.openedAt, uint64_t(d.kind), closeReq);

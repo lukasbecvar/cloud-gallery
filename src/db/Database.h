@@ -152,6 +152,10 @@ namespace cg
             std::vector<GalleryHostRow> galleryHosts(const std::string &galleryId) const;
             std::optional<GalleryHostRow> galleryHost(const std::string &galleryId, const std::string &hostId) const;
             void saveGalleryHost(const GalleryHostRow &row);
+            // a gallery's photo hosts change: an added host gets a pending copy of every photo already there; a removed one
+            // stops getting them (its waiting and failed copies are dropped, finished copies stay as download sources).
+            // Returns the copies queued.
+            int setGalleryHosts(const std::string &galleryId, const std::vector<std::string> &hostIds);
             std::vector<ImageRow> images(const std::string &galleryId) const;
             std::vector<ImageRow> allImages() const;
             std::optional<ImageRow> image(const std::string &id) const;

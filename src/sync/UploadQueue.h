@@ -55,7 +55,8 @@ namespace cg
             double partProgress(const std::string &partId, const std::string &hostId) const;
             int restoringCount() const { return int(m_restoring.size()); } // originals being downloaded so that they can be uploaded
             bool busy() const { return m_dirty || !m_active.empty() || !m_creating.empty() || !m_compressing.empty() || !m_restoring.empty() || !m_restoreBacklog.empty(); }
-            void restoreCache(const ImageRow &img); // async cache restore even when no upload is pending
+            void restoreCache(const ImageRow &img, bool verify = false); // async cache restore even when no upload is pending; verify (Sync): check every host copy first
+            int verifyingLeft() const { return int(m_verifyIds.size()); } // photos whose host copies Sync still checks
             std::function<void(const ImageRow &)> onImageComplete;
             std::function<void(const std::string &galleryId, const std::string &imageId)> onImageChanged;
             std::function<void(const std::string &galleryId)> onGalleryChanged;
@@ -63,6 +64,9 @@ namespace cg
             std::function<std::string(const std::string &sha256)> cachedOriginal;
             std::function<bool(const std::string &imageId, std::string *error)> restoreSource; // async per-image cache restore of the exact original
             std::function<bool(const std::string &imageId, std::string *error)> restoreBest; // Sync: cache the original or a full-size copy, never a compressed one
+            std::function<std::vector<GoneCopy>(const std::string &imageId)> verifyCopies; // Sync: host copies that are gone (worker thread)
+            std::function<void(const ImageRow &img, const std::vector<GoneCopy> &gone)> onCopiesGone; // main thread
+            std::function<void()> onVerifyDone; // main thread: the last photo of a Sync was checked
             std::function<std::string(const std::string &imageId, std::string *error)> bestCopy; // checksum of the best cached copy when the original is gone
             std::string workDir;
 
@@ -116,6 +120,7 @@ namespace cg
             std::set<std::string> m_restoring;
             std::deque<ImageRow> m_restoreBacklog; // Sync cache restores waiting for a free slot
             std::set<std::string> m_backlogIds;
+            std::set<std::string> m_verifyIds; // queued or running restores that check the host copies too
             std::map<std::string, int> m_galleryAttempts;
             std::map<std::string, int64_t> m_galleryRetryAt;
             std::map<std::string, int64_t> m_learnedLimit;

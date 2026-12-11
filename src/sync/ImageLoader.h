@@ -60,6 +60,10 @@ namespace cg
             bool ensureCached(const std::string &imageId, std::string *error = nullptr); // restore without reading the whole original into caller memory
             bool cacheBest(const std::string &imageId, std::string *error = nullptr); // cache the original, else a full-size copy; never a compressed one (Sync)
             std::string bestCopy(const std::string &imageId, std::string *error = nullptr); // checksum of the best cached copy of any kind, fetched if needed; empty if none
+            // Sync: downloads every host copy and returns the ones that are gone (HTTP 404/410, or other image data such as
+            // a "removed" placeholder). A copy that cannot be reached right now is not reported. Copies that match are
+            // put into the cache when it has no better one. Runs on a worker thread.
+            std::vector<GoneCopy> verifyCopies(const std::string &imageId);
 
         private:
             // the best copy there is: the original, then a full-size copy, then compressed ones (skipped with fullSizeOnly); gotSha: checksum of what was returned

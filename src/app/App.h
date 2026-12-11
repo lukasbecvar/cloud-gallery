@@ -138,6 +138,9 @@ namespace cg
             std::vector<std::string> selectedIds() const; // in view order
             void setCover(const std::string &imageId);
             void retryFailed(const std::string &galleryId);
+            void setGalleryHosts(const std::string &galleryId, const std::vector<std::string> &hosts); // Gallery hosts dialog
+            void openGalleryHosts(const std::string &galleryId);
+            void copiesGone(const ImageRow &img, const std::vector<GoneCopy> &gone); // Sync: copies a host deleted are uploaded again
             void commitImageOrder();
             void commitGalleryOrder();
             void chooseFilesToAdd(const std::string &galleryId);
@@ -218,6 +221,7 @@ namespace cg
             bool m_galleriesDirty = true, m_imagesDirty = true;
             int m_importing = 0;
             std::vector<std::shared_ptr<ImportBatch>> m_imports;
+            int m_syncGone = 0; // host copies the running Sync found missing
             int64_t m_lastStats = 0, m_lastImportFlush = 0, m_lastGalleriesReload = 0, m_lastImagesReload = 0;
             int m_statPending = 0, m_statFailed = 0, m_statWarning = 0;
             int64_t m_settingsSaveAt = 0; // a burst of changes (Ctrl+wheel) is written once it settles
@@ -275,7 +279,7 @@ namespace cg
                 float slideX = 0;
             } m_viewer;
             
-            enum class Dialog { None, NewGallery, Rename, RenameImage, Confirm, UploadTarget, Settings, Info };
+            enum class Dialog { None, NewGallery, GalleryHosts, Rename, RenameImage, Confirm, UploadTarget, Settings, Info };
             struct DialogState
             {
                 Dialog kind = Dialog::None;
@@ -284,6 +288,7 @@ namespace cg
                 std::string suffix; // RenameImage: the kept file extension, with the dot
                 std::vector<std::string> pendingFiles;
                 std::vector<std::string> hosts;
+                std::vector<std::string> hostsBefore; // GalleryHosts: the gallery's hosts when the dialog opened
                 bool useExisting = true;
                 int existingIndex = 0;
                 bool exportSecrets = true;

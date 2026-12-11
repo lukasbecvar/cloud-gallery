@@ -337,6 +337,7 @@ namespace cg
             items.push_back({"Copy gallery link – " + host, "link", [&app, url = url, host = host] { app.copy(url, "gallery link (" + host + ")"); }});
         }
         items.push_back({"Copy direct links of all images", "copy", [&app, id] { app.copy(app.galleryCode(id, "links"), "direct links"); }});
+        items.push_back({"Hosts…", "cloud-upload", [&app, id] { app.openGalleryHosts(id); }});
         items.push_back({"Retry failed uploads", "refresh", [&app, id] { app.retryFailed(id); }});
         items.push_back(MenuItem::sep());
         MenuItem del{"Delete from app…", "trash", [&app, id]
@@ -718,6 +719,7 @@ namespace cg
                 }
                 app.openDialog(App::Dialog::Rename);
             }});
+            items.push_back({"Hosts…", "cloud-upload", [&app, gid] { app.openGalleryHosts(gid); }});
             items.push_back({"Retry failed uploads", "refresh", [&app, gid] { app.retryFailed(gid); }});
             items.push_back(MenuItem::sep());
             MenuItem del{"Delete from app…", "trash", [&app, gid]
@@ -1498,6 +1500,10 @@ namespace cg
         if (app.m_importing > 0)
         {
             return "Preparing " + std::to_string(app.m_importing) + (app.m_importing == 1 ? " file…" : " files…");
+        }
+        if (const int verifying = app.m_queue->verifyingLeft(); verifying > 0)
+        {
+            return "Sync: checking the copies on the hosts · " + std::to_string(verifying) + " left";
         }
         if (app.m_statPending > 0)
         {

@@ -659,13 +659,18 @@ namespace cg
         }
     }
 
-    void UploadQueue::restoreCache(const ImageRow &img)
+    void UploadQueue::restoreCache(const ImageRow &img, bool verify)
     {
         if (!restoreSource || img.id.empty() || isVideoMime(img.mime) || m_restoring.count(img.id))
         {
             return;
         }
-        if (cachedOriginal)
+        if (verify && verifyCopies)
+        {
+            m_verifyIds.insert(img.id);
+        }
+        verify = m_verifyIds.count(img.id) > 0; // also when it comes back from the backlog
+        if (cachedOriginal && !verify)
         {
             const std::string cached = cachedOriginal(img.sha256);
             if (!cached.empty() && fileExists(cached))
@@ -684,12 +689,18 @@ namespace cg
         m_restoring.insert(img.id);
         const std::string imageId = img.id, galleryId = img.galleryId, originalFilename = img.originalFilename;
         auto alive = m_alive;
+        auto verifier = verify ? verifyCopies : std::function<std::vector<GoneCopy>(const std::string &)>();
         m_pool.submit([=, this]
         {
             std::string error;
             bool ok = false;
+            std::vector<GoneCopy> gone;
             try
             {
+                if (verifier)
+                {
+                    gone = verifier(imageId);
+                }
                 ok = restoreBest ? restoreBest(imageId, &error) : restoreSource(imageId, &error);
             }
             catch (const std::exception &e)
@@ -703,6 +714,21 @@ namespace cg
                     return;
                 }
                 m_restoring.erase(imageId);
+                if (verifier)
+                {
+                    if (!gone.empty() && onCopiesGone)
+                    {
+                        if (const auto row = m_db.image(imageId))
+                        {
+                            onCopiesGone(*row, gone);
+                        }
+                    }
+                    m_verifyIds.erase(imageId);
+                    if (m_verifyIds.empty() && onVerifyDone)
+                    {
+                        onVerifyDone();
+                    }
+                }
                 if (ok)
                 {
                     changed(galleryId, imageId);

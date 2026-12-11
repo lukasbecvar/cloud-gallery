@@ -4,6 +4,7 @@
 #include "media/Video.h"
 #include "net/Http.h"
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <optional>
 
@@ -327,6 +328,107 @@ namespace cg
         }
         *error = problems.empty() ? "image has no links yet" : join(problems, "; ");
         return {};
+    }
+
+    std::vector<GoneCopy> ImageLoader::verifyCopies(const std::string &imageId)
+    {
+        std::vector<GoneCopy> gone;
+        ImageSource src;
+        {
+            std::lock_guard l(m_mutex);
+            auto it = m_sources.find(imageId);
+            if (it == m_sources.end() || it->second.isVideo)
+            {
+                return gone;
+            }
+            src = it->second;
+        }
+        auto shaLock = lockFor(src.sha256);
+        std::lock_guard guard(*shaLock); // the loader does not fetch the same file meanwhile
+        {
+            std::lock_guard g(m_mutex);
+            m_downloading.insert(imageId);
+        }
+        bool fullSizeCached = fileExists(fullPath(src.sha256));
+        for (const auto &u : src.urls)
+        {
+            if (u.fullSize && u.sha256 != src.sha256 && fileExists(fullPath(u.sha256)))
+            {
+                fullSizeCached = true;
+            }
+        }
+        for (const auto &u : src.urls)
+        {
+            if (coolingDown(urlHost(u.url)))
+            {
+                continue; // unreachable right now: says nothing about the copy
+            }
+            const HttpResponse r = m_http->get(u.url, {}, kDownloadTimeoutMs);
+            if (r.networkFailed())
+            {
+                if (r.receivedBytes == 0)
+                {
+                    coolDown(urlHost(u.url));
+                }
+                continue;
+            }
+            if (r.status == 404 || r.status == 410)
+            {
+                gone.push_back({u.hostId, u.url, "removed from the host (HTTP " + std::to_string(r.status) + ")"});
+                continue;
+            }
+            if (!r.ok())
+            {
+                continue; // 403/429/5xx: rate limit or a server problem, try again on the next Sync
+            }
+            const Bytes b(r.body.begin(), r.body.end());
+            const std::string got = sha256Hex(b);
+            if (got == u.sha256)
+            {
+                if (u.sha256 == src.sha256 ? !fileExists(fullPath(src.sha256)) : (u.fullSize && !fullSizeCached))
+                {
+                    writeFileAtomic(fullPath(u.sha256), b); // the copy is already here: the cache restore after this uses it
+                    fullSizeCached = true;
+                }
+                continue;
+            }
+            int w = 0, h = 0;
+            if (!probeSize(b, w, h))
+            {
+                continue; // not an image (an error or challenge page): unknown, not gone
+            }
+            if (u.sha256 == src.sha256 && src.width > 0 && w == src.width && h == src.height)
+            {
+                if (onModifiedCopy) // re-encoded full-size copy: still a good copy
+                {
+                    onModifiedCopy(imageId, u.hostId, got);
+                }
+                continue;
+            }
+            // a host may re-encode a (compressed) copy, which keeps the picture's shape and most of its size; a "removed"
+            // placeholder (Imgbox: 240×240) has another shape or is tiny
+            if (src.width <= 0 || src.height <= 0 || w <= 0 || h <= 0)
+            {
+                continue;
+            }
+            const double want = double(src.width) / src.height;
+            const bool sameShape = std::abs(double(w) / h - want) <= 0.02 * want;
+            const bool tiny = std::max(w, h) <= 256 && std::max(src.width, src.height) > 512;
+            if (sameShape && !tiny)
+            {
+                continue;
+            }
+            gone.push_back({u.hostId, u.url, "removed from the host (it serves another image, " + std::to_string(w) + "×" + std::to_string(h) + ")"});
+        }
+        {
+            std::lock_guard g(m_mutex);
+            if (auto it = m_downloading.find(imageId); it != m_downloading.end())
+            {
+                m_downloading.erase(it);
+            }
+        }
+        trim();
+        return gone;
     }
 
     bool ImageLoader::cacheBest(const std::string &imageId, std::string *error)

@@ -265,6 +265,55 @@ TEST_CASE("clearing failed uploads stops retrying them")
     }
 }
 
+TEST_CASE("a gallery's hosts can change later")
+{
+    TempDir dir;
+    Database db;
+    REQUIRE(db.open(dir.file("hosts.sqlite"), nullptr));
+    const auto g = db.createGallery("G", {"pixhost", "imgbox"});
+    ImageRow photo;
+    photo.galleryId = g.id;
+    photo.originalFilename = "a.jpg";
+    photo.sha256 = "a";
+    photo.mime = "image/jpeg";
+    db.insertImage(photo, {"pixhost", "imgbox"});
+    ImageRow video;
+    video.galleryId = g.id;
+    video.originalFilename = "v.mp4";
+    video.sha256 = "v";
+    video.mime = "video/mp4";
+    db.insertImage(video, {});
+    for (ImageHostRow h : db.imageHosts(photo.id))
+    {
+        h.status = h.hostId == "pixhost" ? HostStatus::Ok : HostStatus::Failed;
+        h.imageUrl = "https://x/" + h.hostId;
+        db.saveImageHost(h);
+    }
+
+    // ImageBam turned on: the photo already there is queued for it, the video is not
+    CHECK(db.setGalleryHosts(g.id, {"pixhost", "imgbox", "imagebam"}) == 1);
+    CHECK(db.galleryHostIds(g.id) == std::vector<std::string>{"pixhost", "imgbox", "imagebam"});
+    CHECK(db.imageHosts(video.id).empty());
+    bool queued = false;
+    for (const ImageHostRow &h : db.imageHosts(photo.id))
+    {
+        queued = queued || (h.hostId == "imagebam" && h.status == HostStatus::Pending);
+    }
+    CHECK(queued);
+
+    // Imgbox and Pixhost off: the failed Imgbox copy is dropped, the finished Pixhost copy stays as a source
+    CHECK(db.setGalleryHosts(g.id, {"imagebam", "imgbox"}) == 0);
+    CHECK(db.setGalleryHosts(g.id, {"imagebam"}) == 0);
+    CHECK(db.galleryHostIds(g.id) == std::vector<std::string>{"imagebam"});
+    std::vector<std::string> left;
+    for (const ImageHostRow &h : db.imageHosts(photo.id))
+    {
+        left.push_back(h.hostId + ":" + h.status);
+    }
+    std::sort(left.begin(), left.end());
+    CHECK(left == std::vector<std::string>{"imagebam:pending", "pixhost:ok"});
+}
+
 TEST_CASE("a failed extra host is a warning, fewer than 2 copies a failure")
 {
     TempDir dir;

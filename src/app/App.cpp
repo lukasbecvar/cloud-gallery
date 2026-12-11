@@ -400,6 +400,19 @@ namespace cg
         {
             return m_loader->bestCopy(imageId, error);
         };
+        m_queue->verifyCopies = [this](const std::string &imageId)
+        {
+            return m_loader->verifyCopies(imageId); // Sync: every host copy is downloaded and checked
+        };
+        m_queue->onCopiesGone = [this](const ImageRow &img, const std::vector<GoneCopy> &gone)
+        {
+            copiesGone(img, gone);
+        };
+        m_queue->onVerifyDone = [this]
+        {
+            toast(m_syncGone > 0 ? "Sync checked every copy on the hosts: " + std::to_string(m_syncGone) + (m_syncGone == 1 ? " copy was" : " copies were") + " missing and " + (m_syncGone == 1 ? "is" : "are") + " uploaded again" : "Sync checked every copy on the hosts: all of them are there");
+            m_syncGone = 0;
+        };
         m_queue->restoreSource = [this](const std::string &imageId, std::string *error)
         {
             return m_loader->ensureCached(imageId, error); // runs on an UploadQueue worker, never on the UI thread
@@ -1408,6 +1421,84 @@ namespace cg
             msg += ", " + std::to_string(report.failed) + " failed – " + log::failedLogPath();
         }
         toast(msg);
+    }
+
+    void App::openGalleryHosts(const std::string &galleryId)
+    {
+        m_dialog.targetId = galleryId;
+        m_dialog.hosts = m_db.galleryHostIds(galleryId);
+        m_dialog.hostsBefore = m_dialog.hosts;
+        const auto g = m_db.gallery(galleryId);
+        m_dialog.text = g ? g->name : std::string();
+        openDialog(Dialog::GalleryHosts);
+    }
+
+    void App::setGalleryHosts(const std::string &galleryId, const std::vector<std::string> &hosts)
+    {
+        std::vector<std::string> valid;
+        for (const auto &h : m_settings.hostOrder)
+        {
+            if (m_registry->photoHost(h) && std::find(hosts.begin(), hosts.end(), h) != hosts.end())
+            {
+                valid.push_back(h);
+            }
+        }
+        if (int(valid.size()) < Settings::kMinHosts)
+        {
+            return;
+        }
+        const int queued = m_db.setGalleryHosts(galleryId, valid);
+        for (const ImageRow &img : m_db.images(galleryId))
+        {
+            refreshSource(img);
+        }
+        if (galleryId == m_current)
+        {
+            m_currentHosts = valid;
+        }
+        reloadImages();
+        m_galleriesDirty = true;
+        m_lastStats = 0;
+        m_queue->kick();
+        toast(queued > 0 ? "Gallery hosts saved · " + std::to_string(queued) + (queued == 1 ? " photo is" : " photos are") + " being uploaded to the new host" : "Gallery hosts saved");
+    }
+
+    void App::copiesGone(const ImageRow &img, const std::vector<GoneCopy> &gone)
+    {
+        // a copy the host deleted: an enabled host gets it again, a disabled one keeps it as failed (Retry uploads it)
+        int n = 0;
+        for (ImageHostRow h : m_db.imageHosts(img.id))
+        {
+            const auto it = std::find_if(gone.begin(), gone.end(), [&](const GoneCopy &g) { return g.hostId == h.hostId && g.url == h.imageUrl; });
+            if (it == gone.end() || h.status != HostStatus::Ok)
+            {
+                continue; // changed meanwhile
+            }
+            const bool enabled = std::find(m_settings.enabledHosts.begin(), m_settings.enabledHosts.end(), h.hostId) != m_settings.enabledHosts.end();
+            log::fail("sync", "media=\"" + img.originalFilename + "\" id=" + img.id + " host=" + h.hostId + " phase=verify error=" + it->reason + " url=" + h.imageUrl);
+            h.imageUrl.clear();
+            h.thumbUrl.clear();
+            h.pageUrl.clear();
+            h.deleteUrl.clear();
+            h.variantSha.clear();
+            h.variantPath.clear();
+            h.extra.erase("full_size");
+            h.attempts = 0;
+            h.nextAttemptAt = 0;
+            h.status = enabled ? HostStatus::Pending : HostStatus::Failed;
+            h.error = enabled ? std::string() : it->reason;
+            m_db.saveImageHost(h);
+            ++n;
+        }
+        if (n == 0)
+        {
+            return;
+        }
+        m_syncGone += n;
+        refreshSource(img);
+        m_galleriesDirty = m_imagesDirty = true;
+        m_lastStats = 0;
+        m_queue->kick();
     }
 
     void App::commitImageOrder()

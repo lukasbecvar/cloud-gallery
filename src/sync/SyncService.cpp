@@ -133,7 +133,7 @@ namespace cg
             }
             else
             {
-                m_queue.restoreCache(img); // asynchronous in UploadQueue; this scan never blocks the UI
+                m_queue.restoreCache(img, true); // asynchronous in UploadQueue: checks every host copy, then caches the best one; this scan never blocks the UI
                 checkPhoto(img, photoHosts, report);
             }
         }
