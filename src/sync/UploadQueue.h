@@ -59,6 +59,7 @@ namespace cg
 			double progress(const std::string &imageId, const std::string &hostId) const;
 			double partProgress(const std::string &partId, const std::string &hostId) const;
 			int restoringCount() const { return int(m_restoring.size()); } // originals downloaded for upload
+			int restoreBacklog() const { return int(m_restoreBacklog.size()); } // cache restores waiting for a slot
 			bool busy() const { return m_dirty || !m_active.empty() || !m_creating.empty() || !m_compressing.empty() || !m_restoring.empty() || !m_restoreBacklog.empty(); }
 			void restoreCache(const ImageRow &img, bool verify = false); // async cache restore even without pending uploads, verify: check every host copy first
 			int verifyingLeft() const { return int(m_verifyIds.size()); } // photos whose host copies sync still checks

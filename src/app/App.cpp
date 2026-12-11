@@ -517,7 +517,8 @@ namespace cg
 	bool App::busy() const
 	{
 		const bool restoring = std::any_of(m_videoRestores.begin(), m_videoRestores.end(), [](const auto &kv) { return kv.second->state == VideoRestore::State::Running && kv.second->downloading(); });
-		return restoring || m_queue->busy() || m_importing > 0 || m_listingFolders > 0 || m_viewer.playing || m_viewer.slideshow || std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
+		return restoring || !m_downloadVideos.empty() || m_queue->busy() || m_importing > 0 || m_listingFolders > 0 || m_viewer.playing || m_viewer.slideshow
+			|| std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
 	}
 
 	void App::refreshAllSources()
@@ -1419,6 +1420,72 @@ namespace cg
 			msg += ", " + std::to_string(report.failed) + " failed – " + log::failedLogPath();
 		}
 		toast(msg);
+	}
+
+	void App::downloadAll()
+	{
+		if (!m_loader || !m_queue)
+		{
+			return;
+		}
+		std::vector<ImageRow> photos;
+		std::vector<std::string> videos;
+		int64_t missingBytes = 0, cachedBytes = 0;
+		int skippedVideos = 0;
+		for (const ImageRow &img : m_db.allImages())
+		{
+			if (!img.stagedPath.empty() && fileExists(img.stagedPath))
+			{
+				continue; // local original, nothing to download
+			}
+			const bool video = isVideoMime(img.mime);
+			if (video && !m_settings.videoCache)
+			{
+				++skippedVideos;
+				continue;
+			}
+			if (fileExists(m_loader->fullPath(img.sha256)))
+			{
+				cachedBytes += img.sizeBytes;
+				continue;
+			}
+			missingBytes += img.sizeBytes;
+			if (video)
+			{
+				videos.push_back(img.id);
+			}
+			else
+			{
+				photos.push_back(img);
+			}
+		}
+		const std::string videoNote = skippedVideos > 0 ? " · videos are not kept in the cache (Settings → Storage)" : "";
+		if (photos.empty() && videos.empty())
+		{
+			toast("Everything is already in the cache" + videoNote);
+			return;
+		}
+		const int64_t limit = int64_t(m_settings.cacheLimitMb) * 1024 * 1024;
+		if (cachedBytes + missingBytes > limit)
+		{
+			confirm("Cache too small", "Everything together needs " + formatSize(cachedBytes + missingBytes) + ", the cache limit is " + formatSize(limit) + ". "
+				"Older files would be pushed out again while downloading. Raise the limit in Settings → Storage.",
+				"Open storage settings", [this] { openDialogByName("settings:storage"); }, false);
+			return;
+		}
+		for (const ImageRow &img : photos)
+		{
+			m_queue->restoreCache(img); // 2 at a time, the rest waits in the backlog
+		}
+		m_downloadVideos.insert(m_downloadVideos.end(), videos.begin(), videos.end());
+		pumpVideoDownloads();
+		const int n = int(photos.size()), v = int(videos.size());
+		std::string what = n > 0 ? std::to_string(n) + (n == 1 ? " photo" : " photos") : "";
+		if (v > 0)
+		{
+			what += (what.empty() ? "" : " and ") + std::to_string(v) + (v == 1 ? " video" : " videos");
+		}
+		toast("Downloading " + what + " into the cache (" + formatSize(missingBytes) + ")" + videoNote);
 	}
 
 	void App::openGalleryHosts(const std::string &galleryId)
@@ -2479,6 +2546,33 @@ namespace cg
 		return r && r->state == VideoRestore::State::Running;
 	}
 
+	void App::pumpVideoDownloads()
+	{
+		if (!m_downloadVideo.empty() && videoRestoring(m_downloadVideo))
+		{
+			return;
+		}
+		m_downloadVideo.clear();
+		if (!m_settings.videoCache)
+		{
+			m_downloadVideos.clear(); // turned off meanwhile, a download would only be temporary
+			return;
+		}
+		while (!m_downloadVideos.empty())
+		{
+			const std::string id = m_downloadVideos.front();
+			m_downloadVideos.pop_front();
+			const auto img = m_db.image(id);
+			if (!img || fileExists(m_loader->fullPath(img->sha256)) || videoRestoring(id))
+			{
+				continue;
+			}
+			m_downloadVideo = id;
+			requestVideoSource(id, [](std::string, std::string) {});
+			return;
+		}
+	}
+
 	void App::expireVideoRestores()
 	{
 		// finished restores fade out, failures stay until retried
@@ -2662,6 +2756,7 @@ namespace cg
 			ui.redraw();
 		}
 		expireVideoRestores();
+		pumpVideoDownloads();
 		if (m_settingsSaveAt && now >= m_settingsSaveAt)
 		{
 			m_settingsSaveAt = 0;

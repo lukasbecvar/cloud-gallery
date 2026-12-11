@@ -89,6 +89,7 @@ namespace cg
 			bool busy() const;
 			void openDrawer() { m_drawerOpen = true; }
 			void syncAll(); // check every media on every host, queue missing copies
+			void downloadAll(); // every photo, and videos with the video cache on, into the cache
 			bool requestQuit();
 			bool quitConfirmed() const { return m_quit; }
 			void dropFiles(const std::vector<std::string> &paths);
@@ -171,6 +172,8 @@ namespace cg
 			std::vector<const VideoRestore *> runningDownloads() const; // restores downloading parts now
 			bool videoRestoring(const std::string &imageId) const;
 			void expireVideoRestores();
+			void pumpVideoDownloads(); // download all: one video at a time
+			int downloadsWaiting() const { return m_queue->restoreBacklog() + int(m_downloadVideos.size()); } // queued, not started yet
 			std::shared_ptr<MediaSource> streamSource(const std::string &imageId); // every part on Catbox, stream without downloading first
 			void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play); // opens on a worker
 			void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done); // never blocks the UI thread
@@ -205,6 +208,8 @@ namespace cg
 			int m_videoW = 0, m_videoH = 0;
 			uint64_t m_videoSerial = 0;
 			std::map<std::string, std::shared_ptr<VideoRestore>> m_videoRestores;
+			std::deque<std::string> m_downloadVideos; // download all: videos still to fetch
+			std::string m_downloadVideo; // download all: the video being fetched
 			std::map<std::string, std::vector<std::function<void(std::string source, std::string error)>>> m_videoSourceWaiters;
 			std::unique_ptr<ThreadPool> m_preparePool;
 			std::unique_ptr<ThreadPool> m_importPool; // preparing added files only

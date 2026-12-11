@@ -695,7 +695,7 @@ namespace cg
 		const std::string gid = all ? app.m_current : gal->id;
 		const std::string title = app.searchMode() ? "Search: “" + app.m_shownSearch + "”" : all ? std::string("All images") : gal->name;
 		const float padX = narrow ? 10 : 24;
-		const bool iconOnly = narrow || r.w < 900; // header buttons drop their labels before hitting the title
+		const bool iconOnly = narrow || r.w < 1000; // header buttons drop their labels before hitting the title
 		float x = r.x + padX;
 		const float hy = r.y + 14, hh = 42;
 		if (narrow)
@@ -782,6 +782,17 @@ namespace cg
 			ui.tooltip("Share links");
 		}
 		right -= syncW + 4;
+		const float downloadW = iconOnly ? 44 : 120;
+		const Rect downloadR{right - downloadW, hy, downloadW, hh};
+		if (ui.button(ui.id("download-all"), downloadR, iconOnly ? "" : "Download", "download", ButtonStyle::Ghost))
+		{
+			app.downloadAll();
+		}
+		if (ui.hovering(downloadR))
+		{
+			ui.tooltip(app.m_settings.videoCache ? "Download every photo and video into the cache" : "Download every photo into the cache (videos are not kept there)");
+		}
+		right -= downloadW + 4;
 		const float refreshW = iconOnly ? 44 : 100;
 		const Rect refreshR{right - refreshW, hy, refreshW, hh};
 		if (ui.button(ui.id("refresh"), refreshR, iconOnly ? "" : "Refresh", "refresh", ButtonStyle::Ghost))
@@ -1610,8 +1621,9 @@ namespace cg
 			g.fillRect({seg.x, r.y + 6, 1, r.h - 12}, t.border); // separator
 		};
 
-		const std::string downText = downloads == 0 ? (compact ? "0" : "No downloads") : (compact ? std::to_string(downloads) : "Downloading " + std::to_string(downloads));
-		segment("sb-down", "download", downText, downloads > 0 ? t.text : t.textDim, downloads > 0, downValue, photos > 0 || downValue <= 0.f, App::Transfers::Downloads, "Downloads: video parts from Catbox and images from the hosts");
+		const int downloadsLeft = downloads + app.downloadsWaiting();
+		const std::string downText = downloadsLeft == 0 ? (compact ? "0" : "No downloads") : (compact ? std::to_string(downloadsLeft) : "Downloading · " + std::to_string(downloadsLeft) + " left");
+		segment("sb-down", "download", downText, downloadsLeft > 0 ? t.text : t.textDim, downloadsLeft > 0, downValue, photos > 0 || downValue <= 0.f, App::Transfers::Downloads, "Downloads: video parts from Catbox and images from the hosts");
 		const bool paused = app.m_queue->paused();
 		const std::string upText = app.m_importing > 0 ? (compact ? "…" : "Preparing " + std::to_string(app.m_importing)) : paused ? (compact ? "II" : "Paused · " + std::to_string(uploadsLeft) + " waiting")
 			: uploadsLeft == 0 ? (compact ? "0" : "No uploads") : (compact ? std::to_string(uploadsLeft) : "Uploading · " + std::to_string(uploadsLeft) + " left");
@@ -1665,6 +1677,7 @@ namespace cg
 		{
 			const size_t rows = std::min(app.runningDownloads().size(), kTrMaxRows) + (app.m_loader->downloadingCount() > 0 ? 1 : 0);
 			h += rows == 0 ? kTrEmpty : float(rows) * kTrRow;
+			h += app.downloadsWaiting() > 0 ? kTrMore : 0;
 		}
 		h = std::min(h, ui.H - kStatusH - 60);
 		// above the status bar with a gap
@@ -1702,7 +1715,8 @@ namespace cg
 		else
 		{
 			const int n = int(app.runningDownloads().size()) + app.m_loader->downloadingCount();
-			sub = n > 0 ? std::to_string(n) + " running" : "Idle";
+			const int waiting = app.downloadsWaiting();
+			sub = n > 0 ? std::to_string(n) + " running" + (waiting > 0 ? " · " + std::to_string(waiting) + " waiting" : "") : waiting > 0 ? std::to_string(waiting) + " waiting" : "Idle";
 		}
 		g.textIn(FontWeight::SemiBold, 16, {r.x + 56, r.y + 9, r.w - 210, 22}, uploads ? "Uploads" : "Downloads", t.text);
 		g.textIn(FontWeight::Regular, 13, {r.x + 56, r.y + 29, r.w - 210, 18}, sub, t.textDim);
@@ -1797,15 +1811,21 @@ namespace cg
 			if (photos > 0)
 			{
 				const int restoring = app.m_queue->restoringCount();
-				row(std::to_string(photos) + (photos == 1 ? " image" : " images") + " from the hosts", restoring > 0 ? std::to_string(restoring) + " needed for uploads" : "Loading previews and originals", 0, true);
+				row(std::to_string(photos) + (photos == 1 ? " image" : " images") + " from the hosts", restoring > 0 ? std::to_string(restoring) + (restoring == 1 ? " original" : " originals") + " into the cache" : "Loading previews and originals", 0, true);
 			}
+			const int waiting = app.downloadsWaiting();
 			if (videos.empty() && photos == 0)
 			{
-				empty("Nothing is downloading");
+				empty(waiting > 0 ? "Waiting for a free slot…" : "Nothing is downloading");
+			}
+			if (waiting > 0)
+			{
+				g.textIn(FontWeight::Regular, 13, {x, y, w, kTrMore - 8}, "+ " + std::to_string(waiting) + " more waiting in the queue", t.textDim);
+				y += kTrMore;
 			}
 		}
 		g.popClip();
-		if (app.m_queue->busy() || !app.runningDownloads().empty())
+		if (app.m_queue->busy() || !app.runningDownloads().empty() || app.downloadsWaiting() > 0)
 		{
 			ui.redraw();
 		}
