@@ -1008,8 +1008,19 @@ namespace cg
 					r.pageUrl = up->pageUrl;
 					r.deleteUrl = up->deleteOrEditUrl;
 					r.extra = up->extra;
+					r.extra.erase("gallery_full");
 					r.nextAttemptAt = 0;
 					m_db.saveImageHost(r);
+					if (up->extra.value("gallery_full", false))
+					{
+						auto row = m_db.galleryHost(galleryId, job.hostId);
+						if (row && !row->extra.value("gallery_full", false))
+						{
+							row->extra["gallery_full"] = true; // later uploads skip the full gallery
+							m_db.saveGalleryHost(*row);
+							log::info("queue", "gallery on " + job.hostId + " is full, new uploads go without it: " + row->galleryUrl);
+						}
+					}
 					if (up->extra.contains("gallery_url") && up->extra["gallery_url"].is_string())
 					{
 						auto row = m_db.galleryHost(galleryId, job.hostId);

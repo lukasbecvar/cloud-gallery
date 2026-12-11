@@ -31,6 +31,28 @@ TEST_CASE("imgbox parsers")
 	CHECK(img.imageUrl == "https://images4.imgbox.com/16/75/fZteTWGt_o.png");
 	CHECK(img.thumbUrl == "https://thumbs4.imgbox.com/16/75/fZteTWGt_t.png");
 	CHECK(img.pageUrl == "https://imgbox.com/fZteTWGt");
+	try
+	{
+		ImgboxProvider::parseUploadResponse("{\"files\":[{\"name\":\"x.jpg\"}]}\n");
+		FAIL("no exception");
+	}
+	catch (const HostError &err)
+	{
+		CHECK(err.message().find("response: {\"files\":[{\"name\":\"x.jpg\"}]}") != std::string::npos); // the log shows what the host said
+	}
+	const std::string full = R"({"files":[{"error":"Gallery size limit reached (500 images).","error_code":199,"url":"","name":"a.jpg","size":9}]})";
+	CHECK(ImgboxProvider::galleryFull(full));
+	CHECK_FALSE(ImgboxProvider::galleryFull(fixture("imgbox/upload_process.json")));
+	try
+	{
+		ImgboxProvider::parseUploadResponse(full);
+		FAIL("no exception");
+	}
+	catch (const HostError &err)
+	{
+		CHECK(err.kind() == HostError::Kind::Rejected);
+		CHECK(err.message() == "Imgbox: Gallery size limit reached (500 images).");
+	}
 
 	const auto e = ImgboxProvider::parseGalleryPage(fixture("imgbox/gallery.html"));
 	REQUIRE(e.size() == 2);

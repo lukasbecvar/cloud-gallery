@@ -41,6 +41,7 @@ namespace cg
 			static std::string parseCsrfToken(const std::string &homeHtml);
 			static RemoteGallery parseTokenResponse(const std::string &json, bool isGallery);
 			static UploadedImage parseUploadResponse(const std::string &json);
+			static bool galleryFull(const std::string &json); // error 199: 500 images per gallery
 			static std::vector<std::pair<std::string, std::string>> parseGalleryPage(const std::string &html);
 			static std::string parseImagePage(const std::string &html);
 

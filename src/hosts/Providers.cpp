@@ -37,6 +37,20 @@ namespace cg
 			return j.is_discarded() ? Json::object() : j;
 		}
 
+		// short single-line response excerpt for diagnostics
+		std::string responseExcerpt(const std::string &body)
+		{
+			std::string s = trim(body.substr(0, 300));
+			for (char &c : s)
+			{
+				if (c == '\r' || c == '\n' || c == '\t')
+				{
+					c = ' ';
+				}
+			}
+			return s.empty() ? "(empty body)" : s;
+		}
+
 		std::string str(const Json &j, const char *key)
 		{
 			if (!j.is_object() || !j.contains(key))
@@ -214,17 +228,32 @@ namespace cg
 		{
 			f = o["files"][0];
 		}
+		if (const std::string error = str(f, "error"); !error.empty())
+		{
+			throw HostError("imgbox", HostError::Kind::Rejected, "Imgbox: " + error);
+		}
 		UploadedImage img;
 		img.imageUrl = str(f, "original_url");
 		img.thumbUrl = str(f, "thumbnail_url");
 		img.pageUrl = str(f, "url");
 		if (img.imageUrl.empty() || img.pageUrl.empty())
 		{
-			throw HostError::formatChanged("imgbox", "upload/process without files[0].original_url");
+			throw HostError::formatChanged("imgbox", "upload/process without files[0].original_url, response: " + responseExcerpt(json));
 		}
 		img.extra["id"] = str(f, "id");
 		img.extra["square_url"] = str(f, "square_url");
 		return img;
+	}
+
+	bool ImgboxProvider::galleryFull(const std::string &json)
+	{
+		const Json o = parseJson(json);
+		if (!o.contains("files") || !o["files"].is_array() || o["files"].empty() || !o["files"][0].is_object())
+		{
+			return false;
+		}
+		const Json &f = o["files"][0];
+		return (f.contains("error_code") && f["error_code"].is_number_integer() && f["error_code"].get<int>() == 199) || containsI(str(f, "error"), "gallery size limit");
 	}
 
 	std::vector<std::pair<std::string, std::string>> ImgboxProvider::parseGalleryPage(const std::string &html)
@@ -308,7 +337,8 @@ namespace cg
 	UploadedImage ImgboxProvider::upload(const std::string &path, const RemoteGallery *gallery, ProgressFn progress)
 	{
 		checkLocalFile(path);
-		const RemoteGallery token = gallery ? *gallery : requestToken({}, false);
+		const bool full = gallery && gallery->extra.value("gallery_full", false);
+		const RemoteGallery token = gallery && !full ? *gallery : requestToken({}, false);
 		auto field = [&](const char *k, const std::string &def = "null")
 		{
 			const std::string v = str(token.extra, k);
@@ -328,6 +358,16 @@ namespace cg
 		if (!r.ok())
 		{
 			throw errorFromHttp(id(), r);
+		}
+		if (gallery && !full && galleryFull(r.body))
+		{
+			// gallery holds 500 images: this and later uploads go without it, the queue remembers that
+			log::info("imgbox", "gallery " + gallery->galleryUrl + " is full, uploading without a gallery");
+			RemoteGallery standalone = *gallery;
+			standalone.extra["gallery_full"] = true;
+			UploadedImage img = upload(path, &standalone, progress);
+			img.extra["gallery_full"] = true;
+			return img;
 		}
 		UploadedImage img = parseUploadResponse(r.body);
 		img.deleteOrEditUrl = token.editUrl;
@@ -441,20 +481,6 @@ namespace cg
 
 	namespace
 	{
-		// short single-line response excerpt for ImageBam diagnostics
-		std::string bamExcerpt(const std::string &body)
-		{
-			std::string s = trim(body.substr(0, 300));
-			for (char &c : s)
-			{
-				if (c == '\r' || c == '\n' || c == '\t')
-				{
-					c = ' ';
-				}
-			}
-			return s.empty() ? "(empty body)" : s;
-		}
-
 		// session kind, prefix and age, never the secret
 		std::string bamSessionInfo(const RemoteGallery &session, bool gallery)
 		{
@@ -491,7 +517,7 @@ namespace cg
 		const HttpResponse r = m_http.postForm(kBam + "/upload/session", form, ajaxHeaders());
 		if (!r.ok())
 		{
-			log::warn("imagebam", "upload/session failed: HTTP " + std::to_string(r.status) + (galleryTitle ? " (gallery)" : " (standalone)") + ", body: " + bamExcerpt(r.body));
+			log::warn("imagebam", "upload/session failed: HTTP " + std::to_string(r.status) + (galleryTitle ? " (gallery)" : " (standalone)") + ", body: " + responseExcerpt(r.body));
 			if (r.status == 419) // laravel CSRF token mismatch
 			{
 				dropCsrf();
@@ -502,7 +528,7 @@ namespace cg
 		const std::string token = str(o, "data"), session = str(o, "session");
 		if (o.contains("error") || token.empty() || session.empty())
 		{
-			log::warn("imagebam", "upload/session without data/session: HTTP " + std::to_string(r.status) + ", body: " + bamExcerpt(r.body));
+			log::warn("imagebam", "upload/session without data/session: HTTP " + std::to_string(r.status) + ", body: " + responseExcerpt(r.body));
 			throw HostError::formatChanged(id(), "upload/session without data/session");
 		}
 		RemoteGallery g;
@@ -537,7 +563,7 @@ namespace cg
 		const HttpResponse r = m_http.postMultipart(kBam + "/upload", fields, ajaxHeaders(), progress);
 		if (!r.ok())
 		{
-			log::warn("imagebam", "upload of " + name + " failed: HTTP " + std::to_string(r.status) + ", " + bamSessionInfo(session, gallery != nullptr) + ", body: " + bamExcerpt(r.body));
+			log::warn("imagebam", "upload of " + name + " failed: HTTP " + std::to_string(r.status) + ", " + bamSessionInfo(session, gallery != nullptr) + ", body: " + responseExcerpt(r.body));
 			if (r.status == 419)
 			{
 				dropCsrf();
@@ -547,7 +573,7 @@ namespace cg
 		const Json o = parseJson(r.body);
 		if (!o.contains("success"))
 		{
-			log::warn("imagebam", "upload of " + name + " not accepted: HTTP " + std::to_string(r.status) + ", " + bamSessionInfo(session, gallery != nullptr) + ", body: " + bamExcerpt(r.body));
+			log::warn("imagebam", "upload of " + name + " not accepted: HTTP " + std::to_string(r.status) + ", " + bamSessionInfo(session, gallery != nullptr) + ", body: " + responseExcerpt(r.body));
 			std::string msg = str(o, "message");
 			if (msg.empty())
 			{
