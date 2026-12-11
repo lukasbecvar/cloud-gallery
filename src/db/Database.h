@@ -152,6 +152,7 @@ namespace cg
 			std::vector<GalleryHostRow> galleryHosts(const std::string &galleryId) const;
 			std::optional<GalleryHostRow> galleryHost(const std::string &galleryId, const std::string &hostId) const;
 			void saveGalleryHost(const GalleryHostRow &row);
+
 			/**
 			  gallery photo hosts change, returns the copies queued
 			   added: a pending copy of every photo
@@ -184,6 +185,7 @@ namespace cg
 			void savePartHost(const PartHostRow &row);
 			std::vector<PartHostRow> openPartJobs() const;
 			std::vector<QueueJob> queueJobs() const;
+
 			/**
 			  due pending jobs of one host in queue order, a page at a time
 			   afterRowid: last row of the previous page, 0 = start

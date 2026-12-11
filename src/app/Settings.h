@@ -22,6 +22,8 @@ namespace cg
 			int uploadSpeedKBs = 0; // total upload limit in KB/s, 0 = unlimited
 			int uploadsPerHost = 1; // per host 1 … 2, Catbox always 1
 			int uploadPauseSec = 2; // pause between uploads on a host, 0 … 30 s
+			bool uniquePhotoUploads = false; // every photo upload gets its own bytes (addUniqueMarker)
+			bool uniqueVideoUploads = false; // every video part upload gets its own bytes (appendPartMarker)
 			int thumbSize = 200; // 120 … 360
 			std::string gallerySort = "name"; // custom | oldest | newest | updated | name
 			std::string imageSort = "name"; // inside a gallery: custom | oldest | newest | name | size | random

@@ -44,6 +44,8 @@ namespace cg
 				get("uploadSpeedKBs", uploadSpeedKBs);
 				get("uploadsPerHost", uploadsPerHost);
 				get("uploadPauseSec", uploadPauseSec);
+				get("uniquePhotoUploads", uniquePhotoUploads);
+				get("uniqueVideoUploads", uniqueVideoUploads);
 				get("thumbSize", thumbSize);
 				get("textScale", textScale);
 				get("gallerySort", gallerySort);
@@ -87,7 +89,8 @@ namespace cg
 	{
 		const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent},
 			{"imageDock", imageDock}, {"uploadsPaused", uploadsPaused}, {"videoCache", videoCache}, {"uploadSpeedKBs", uploadSpeedKBs}, {"uploadsPerHost", uploadsPerHost},
-			{"uploadPauseSec", uploadPauseSec}, {"thumbSize", thumbSize}, {"textScale", textScale}, {"gallerySort", gallerySort}, {"imageSort", imageSort}, {"allImageSort", allImageSort}, {"viewMode", viewMode},
+			{"uploadPauseSec", uploadPauseSec}, {"uniquePhotoUploads", uniquePhotoUploads}, {"uniqueVideoUploads", uniqueVideoUploads},
+			{"thumbSize", thumbSize}, {"textScale", textScale}, {"gallerySort", gallerySort}, {"imageSort", imageSort}, {"allImageSort", allImageSort}, {"viewMode", viewMode},
 			{"lastDir", lastDir}, {"windowW", windowW}, {"windowH", windowH}, {"windowMaximized", windowMaximized}};
 		const std::string s = j.dump(2);
 		return !m_path.empty() && writeFileAtomic(m_path, s.data(), s.size());

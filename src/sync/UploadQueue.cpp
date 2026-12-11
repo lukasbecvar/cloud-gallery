@@ -481,6 +481,7 @@ namespace cg
 		const std::string galleryId = img.galleryId;
 		const std::string imageId = img.id;
 		const std::string originalFilename = img.originalFilename;
+		const bool unique = m_uniqueVideos;
 		m_pool.submit([=, this]
 		{
 			std::optional<UploadedImage> up;
@@ -494,6 +495,10 @@ namespace cg
 				if (sha256FileRange(temp, 0, part.sizeBytes) != part.sha256)
 				{
 					throw HostError(job.hostId, HostError::Kind::LocalFile, "video part changed before upload (SHA-256 mismatch)");
+				}
+				if (unique && !appendPartMarker(temp))
+				{
+					throw HostError(job.hostId, HostError::Kind::LocalFile, "cannot add the unique marker to this video part");
 				}
 				up = p->upload(temp, nullptr, [a](int64_t sent, int64_t total)
 				{
@@ -530,7 +535,7 @@ namespace cg
 					r.extra = up->extra;
 					r.nextAttemptAt = 0;
 					m_db.savePartHost(r);
-					log::info("queue", "part upload ok " + job.hostId + " " + part.id + " #" + std::to_string(part.partIndex));
+					log::info("queue", "part upload ok " + job.hostId + " " + part.id + " #" + std::to_string(part.partIndex) + (unique ? " (unique bytes)" : ""));
 					maybeComplete(imageId);
 				}
 				else
@@ -933,13 +938,35 @@ namespace cg
 		}
 		auto alive = m_alive;
 		const std::string galleryId = img.galleryId;
+		const bool unique = m_uniquePhotos && !isVideoMime(img.mime) && !fileSuffix(providerPath).empty();
+		const std::string uniqueDir = !workDir.empty() ? workDir : parentDir(providerPath);
 		m_pool.submit([=, this]
 		{
 			std::optional<UploadedImage> up;
 			std::optional<HostError> err;
+			std::string sendPath = providerPath;
+			std::string uniqueCopy;
+			if (unique)
+			{
+				// own bytes for this upload, the picture stays the same, downloads strip the marker again
+				Bytes marked;
+				if (const auto bytes = readFile(providerPath); bytes && addUniqueMarker(*bytes, marked))
+				{
+					const std::string out = joinPath(uniqueDir.empty() ? "." : uniqueDir, job.imageId + "." + job.hostId + ".unique." + fileSuffix(providerPath));
+					if (writeFileAtomic(out, marked))
+					{
+						sendPath = out;
+						uniqueCopy = out;
+					}
+					else
+					{
+						log::warn("queue", "cannot write unique upload copy for " + job.imageId + " host=" + job.hostId);
+					}
+				}
+			}
 			try
 			{
-				up = p->upload(providerPath, remote ? &*remote : nullptr, [a](int64_t sent, int64_t total)
+				up = p->upload(sendPath, remote ? &*remote : nullptr, [a](int64_t sent, int64_t total)
 				{
 					*a.sent = sent;
 					if (total > 0)
@@ -959,6 +986,10 @@ namespace cg
 			if (!temporaryUpload.empty())
 			{
 				removeFile(temporaryUpload); // provider reads synchronously before returning
+			}
+			if (!uniqueCopy.empty())
+			{
+				removeFile(uniqueCopy);
 			}
 			MainQueue::post([=, this]
 			{
@@ -992,7 +1023,7 @@ namespace cg
 							}
 						}
 					}
-					log::info("queue", "upload ok " + job.hostId + " " + job.imageId + (job.variantSha.empty() ? "" : " (compressed copy)"));
+					log::info("queue", "upload ok " + job.hostId + " " + job.imageId + (job.variantSha.empty() ? "" : " (compressed copy)") + (uniqueCopy.empty() ? "" : " (unique bytes)"));
 					ensureMinCopies(job.imageId);
 					maybeComplete(job.imageId);
 				}

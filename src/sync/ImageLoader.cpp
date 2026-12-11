@@ -245,7 +245,12 @@ namespace cg
 					originalMaybeThere = originalMaybeThere || originals;
 					continue;
 				}
-				if (const std::string got = sha256Hex(b); got != u.sha256) // e.g. imgbox HTTP-200 placeholder or a re-encoded copy
+				std::string gotSha = sha256Hex(b);
+				if (gotSha != u.sha256 && stripUniqueMarker(b))
+				{
+					gotSha = sha256Hex(b); // unique upload copy
+				}
+				if (gotSha != u.sha256) // e.g. imgbox HTTP-200 placeholder or a re-encoded copy
 				{
 					int w = 0, h = 0;
 					const bool fullSize = originals && src.width > 0 && probeSize(b, w, h) && w == src.width && h == src.height;
@@ -253,7 +258,7 @@ namespace cg
 					log::warn("loader", "sha256 mismatch from " + u.hostId + " for " + imageId + (fullSize ? " (re-encoded full-size copy)" : ""));
 					if (fullSize && !modified)
 					{
-						modified = Modified{std::move(b), u.hostId, got};
+						modified = Modified{std::move(b), u.hostId, gotSha};
 					}
 					continue;
 				}
@@ -381,8 +386,12 @@ namespace cg
 			{
 				continue; // 403/429/5xx: rate limit or server problem, retry on the next sync
 			}
-			const Bytes b(r.body.begin(), r.body.end());
-			const std::string got = sha256Hex(b);
+			Bytes b(r.body.begin(), r.body.end());
+			std::string got = sha256Hex(b);
+			if (got != u.sha256 && stripUniqueMarker(b))
+			{
+				got = sha256Hex(b); // unique upload copy
+			}
 			if (got == u.sha256)
 			{
 				if (u.sha256 == src.sha256 ? !fileExists(fullPath(src.sha256)) : (u.fullSize && !fullSizeCached))

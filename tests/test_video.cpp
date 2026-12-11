@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,39 @@ namespace
 
 		private:
 			std::string m_id;
+	};
+
+	struct Received
+	{
+		std::mutex mutex;
+		std::vector<std::pair<std::string, Bytes>> files; // path, bytes as sent
+	};
+
+	class CapturingProvider final : public HostProvider
+	{
+		public:
+			CapturingProvider(std::string id, Received *received): m_id(std::move(id)), m_received(received) {}
+			std::string id() const override { return m_id; }
+			std::string displayName() const override { return "Fake " + m_id; }
+			bool supportsGalleries() const override { return false; }
+			int64_t maxFileSize() const override { return 10 * 1024 * 1024; }
+			std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png"}; }
+			RemoteGallery createGallery(const std::string &) override { return {}; }
+			UploadedImage upload(const std::string &localPath, const RemoteGallery *, ProgressFn) override
+			{
+				checkLocalFile(localPath);
+				{
+					std::lock_guard<std::mutex> lock(m_received->mutex);
+					m_received->files.push_back({localPath, readFile(localPath).value_or(Bytes{})});
+				}
+				UploadedImage out;
+				out.imageUrl = "https://example.invalid/" + m_id + "/" + fileName(localPath);
+				return out;
+			}
+
+		private:
+			std::string m_id;
+			Received *m_received;
 	};
 
 	class ExtensionCheckingProvider final : public HostProvider
@@ -753,6 +788,24 @@ TEST_CASE("video parts are joined only when every part and the whole file verify
 		CHECK(assembleParts(parts, 2500, whole, out, fromSource, {}).empty());
 		CHECK(readFile(out) == bytes);
 	}
+	SUBCASE("parts uploaded with the unique marker")
+	{
+		std::set<std::string> shas;
+		auto marked = [&](const MediaPart &p, const std::string &piece) -> std::string
+		{
+			if (!extractFilePart(source, p.offsetBytes, p.sizeBytes, piece) || !appendPartMarker(piece))
+			{
+				return "read failed";
+			}
+			CHECK(fileSize(piece) > p.sizeBytes);
+			CHECK(sha256FileRange(piece, 0, p.sizeBytes) == p.sha256); // range reads see the original bytes
+			shas.insert(sha256Hex(*readFile(piece)));
+			return {};
+		};
+		CHECK(assembleParts(parts, 2500, whole, out, marked, {}).empty());
+		CHECK(readFile(out) == bytes);
+		CHECK(shas.size() == parts.size());
+	}
 	SUBCASE("a changed part is rejected before anything is written")
 	{
 		auto corrupt = [&](const MediaPart &p, const std::string &piece) -> std::string
@@ -1455,4 +1508,69 @@ TEST_CASE("sync retry classification avoids permanently rejected uploads")
 	CHECK_FALSE(SyncService::retryableFailure("host changed its page/response format; provider needs an update"));
 	CHECK_FALSE(SyncService::retryableFailure("cannot read local copy"));
 	CHECK_FALSE(SyncService::retryableFailure("unknown host"));
+}
+
+TEST_CASE("unique uploads send marked bytes and keep the original")
+{
+	namespace fs = std::filesystem;
+	const std::string dir = joinPath(std::string("/tmp"), "cg-unique-upload-" + newUuid());
+	REQUIRE(makeDirs(dir));
+	Database db;
+	REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+	const auto gallery = db.createGallery("Unique", {});
+	Bitmap bmp;
+	bmp.w = bmp.h = 8;
+	bmp.rgba.assign(8 * 8 * 4, 128);
+	const Bytes original = encodeJpeg(bmp, 90);
+	Received received;
+	ProviderRegistry registry;
+	const auto ids = registry.photoHostIds();
+	for (const std::string &id : ids)
+	{
+		registry.replaceProvider(std::make_unique<CapturingProvider>(id, &received));
+	}
+	ImageRow img;
+	img.galleryId = gallery.id;
+	img.originalFilename = "photo.jpg";
+	img.sha256 = sha256Hex(original);
+	img.mime = "image/jpeg";
+	img.sizeBytes = int64_t(original.size());
+	img.stagedPath = joinPath(dir, "staged.jpg");
+	REQUIRE(writeFileAtomic(img.stagedPath, original));
+	db.insertImage(img, ids);
+
+	UploadQueue queue(db, registry);
+	queue.setUniqueUploads(true, false);
+	queue.start();
+	bool done = false;
+	for (int i = 0; i < 500 && !done; ++i)
+	{
+		MainQueue::drain();
+		queue.tick();
+		const auto hosts = db.imageHosts(img.id);
+		done = !hosts.empty() && std::all_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.status == HostStatus::Ok; });
+		if (!done)
+		{
+			SDL_Delay(10);
+		}
+	}
+	REQUIRE(done);
+	std::lock_guard<std::mutex> lock(received.mutex);
+	REQUIRE(received.files.size() == db.imageHosts(img.id).size());
+	std::set<std::string> shas;
+	for (auto &[path, bytes] : received.files)
+	{
+		CHECK(bytes != original);
+		shas.insert(sha256Hex(bytes));
+		CHECK(stripUniqueMarker(bytes));
+		CHECK(bytes == original); // downloads strip the marker and get the exact original
+		CHECK_FALSE(fileExists(path)); // the marked copy is removed after the upload
+	}
+	CHECK(shas.size() == received.files.size()); // every host got its own checksum
+	for (const ImageHostRow &h : db.imageHosts(img.id))
+	{
+		CHECK(h.variantSha.empty()); // still counts as the original
+	}
+	CHECK(readFile(img.stagedPath) == original);
+	fs::remove_all(dir);
 }

@@ -3,8 +3,10 @@
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <random>
 
 namespace cg
 {
@@ -566,5 +568,121 @@ namespace cg
 		r.sha256 = sha256Hex(best);
 		r.mime = keepPng ? "image/png" : "image/jpeg";
 		return r;
+	}
+
+	namespace
+	{
+		constexpr char kMarkerTag[4] = {'C', 'G', 'U', 'Q'};
+		constexpr size_t kMarkerData = 20; // tag + 16 random bytes
+		constexpr size_t kJpegMarker = 4 + kMarkerData; // FF FE, length, data
+		constexpr size_t kPngMarker = 12 + kMarkerData; // length, type, data, crc
+		constexpr char kPngMarkerType[4] = {'c', 'g', 'U', 'q'};
+		constexpr size_t kPngEnd = 12; // IEND chunk
+
+		uint32_t crc32(const uint8_t *p, size_t n)
+		{
+			static const auto table = []
+			{
+				std::array<uint32_t, 256> t{};
+				for (uint32_t i = 0; i < 256; ++i)
+				{
+					uint32_t c = i;
+					for (int k = 0; k < 8; ++k)
+					{
+						c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+					}
+					t[i] = c;
+				}
+				return t;
+			}();
+			uint32_t c = 0xFFFFFFFFu;
+			for (size_t i = 0; i < n; ++i)
+			{
+				c = table[(c ^ p[i]) & 0xFF] ^ (c >> 8);
+			}
+			return c ^ 0xFFFFFFFFu;
+		}
+
+		void putBe32(Bytes &out, uint32_t v)
+		{
+			out.push_back(uint8_t(v >> 24));
+			out.push_back(uint8_t(v >> 16));
+			out.push_back(uint8_t(v >> 8));
+			out.push_back(uint8_t(v));
+		}
+
+		Bytes markerData()
+		{
+			static thread_local std::mt19937_64 rng(std::random_device{}() ^ uint64_t(nowMs()));
+			Bytes d(kMarkerTag, kMarkerTag + 4);
+			for (int i = 0; i < 2; ++i)
+			{
+				const uint64_t r = rng();
+				for (int k = 0; k < 8; ++k)
+				{
+					d.push_back(uint8_t(r >> (8 * k)));
+				}
+			}
+			return d;
+		}
+
+		bool pngEndsWithIend(const Bytes &b)
+		{
+			return b.size() >= 8 + kPngEnd && std::memcmp(&b[b.size() - 8], "IEND", 4) == 0;
+		}
+	}
+
+	Bytes newUniqueMarker()
+	{
+		return markerData();
+	}
+
+	bool addUniqueMarker(const Bytes &in, Bytes &out)
+	{
+		const ImageFormat f = detectFormat(in);
+		const Bytes data = markerData();
+		if (f == ImageFormat::Jpeg)
+		{
+			out.assign(in.begin(), in.begin() + 2);
+			out.push_back(0xFF);
+			out.push_back(0xFE);
+			out.push_back(0);
+			out.push_back(uint8_t(2 + kMarkerData));
+			out.insert(out.end(), data.begin(), data.end());
+			out.insert(out.end(), in.begin() + 2, in.end());
+			return true;
+		}
+		if (f == ImageFormat::Png && pngEndsWithIend(in))
+		{
+			out.assign(in.begin(), in.end() - long(kPngEnd));
+			putBe32(out, uint32_t(kMarkerData));
+			const size_t typeAt = out.size();
+			out.insert(out.end(), kPngMarkerType, kPngMarkerType + 4);
+			out.insert(out.end(), data.begin(), data.end());
+			putBe32(out, crc32(&out[typeAt], 4 + kMarkerData));
+			out.insert(out.end(), in.end() - long(kPngEnd), in.end());
+			return true;
+		}
+		return false;
+	}
+
+	bool stripUniqueMarker(Bytes &b)
+	{
+		const ImageFormat f = detectFormat(b);
+		if (f == ImageFormat::Jpeg && b.size() >= 2 + kJpegMarker && b[2] == 0xFF && b[3] == 0xFE && be16(&b[4]) == 2 + kMarkerData && std::memcmp(&b[6], kMarkerTag, 4) == 0)
+		{
+			b.erase(b.begin() + 2, b.begin() + long(2 + kJpegMarker));
+			return true;
+		}
+		if (f == ImageFormat::Png && pngEndsWithIend(b) && b.size() >= 8 + kPngMarker + kPngEnd)
+		{
+			const size_t at = b.size() - kPngEnd - kPngMarker;
+			if (be32(&b[at]) == kMarkerData && std::memcmp(&b[at + 4], kPngMarkerType, 4) == 0 && std::memcmp(&b[at + 8], kMarkerTag, 4) == 0)
+			{
+				b.erase(b.begin() + long(at), b.begin() + long(at + kPngMarker));
+				return true;
+			}
+		}
+		return false;
 	}
 }

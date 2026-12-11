@@ -227,7 +227,7 @@ namespace cg
 			int64_t m_settingsSaveAt = 0; // ctrl+wheel bursts saved once settled
 			void clearFailedUploads(); // asks first, failed copies stop retrying
 			void setUploadsPaused(bool paused);
-			void applyUploadPacing(); // speed limit, uploads per host, pause
+			void applyUploadPacing(); // speed limit, uploads per host, pause, unique uploads
 			std::string stagingDir() const; // upload staging folder
 			std::map<std::string, TexEntry> m_textures;
 			uint64_t m_frameNo = 0;

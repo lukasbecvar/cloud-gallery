@@ -1381,6 +1381,7 @@ namespace cg
 	void App::applyUploadPacing()
 	{
 		m_queue->setPacing(m_settings.uploadsPerHost, m_settings.uploadPauseSec);
+		m_queue->setUniqueUploads(m_settings.uniquePhotoUploads, m_settings.uniqueVideoUploads);
 		HttpSession::setUploadLimit(int64_t(m_settings.uploadSpeedKBs) * 1024);
 	}
 

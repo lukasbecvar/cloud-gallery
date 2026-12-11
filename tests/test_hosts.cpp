@@ -158,7 +158,7 @@ TEST_CASE("catbox stores video parts only")
 	CHECK(p->displayName() == "Catbox");
 	CHECK_FALSE(p->supportsGalleries());
 	CHECK_FALSE(p->storesPhotos());
-	CHECK(p->maxFileSize() == 190 * 1024 * 1024);
+	CHECK(p->maxFileSize() == 190 * 1024 * 1024 + 1024);
 	CHECK(p->maxParallelUploadsPerHost() == 1);
 	CHECK(p->acceptedExtensions() == std::vector<std::string>{"part"});
 

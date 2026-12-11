@@ -590,6 +590,20 @@ namespace cg
 					}
 					endGroup();
 
+					// own checksum per upload, the picture or video stays the same
+					beginGroup("unique", "UNIQUE FILE FOR EVERY UPLOAD");
+					if (toggleRow("set-unique-photos", "Photos", "Adds an invisible marker to each photo before it is sent. Helps when a host refuses one particular file.", s.uniquePhotoUploads))
+					{
+						s.save();
+						app.applyUploadPacing();
+					}
+					if (toggleRow("set-unique-videos", "Videos", "Adds a few bytes after each video part. Streaming and restoring cut them off again.", s.uniqueVideoUploads))
+					{
+						s.save();
+						app.applyUploadPacing();
+					}
+					endGroup();
+
 					// applied right away, saved on release
 					beginGroup("upload-speed", "SPEED");
 					static const int kSpeeds[] = {256, 512, 1024, 2048, 5120, 10240, 0}; // KB/s, 0 = unlimited

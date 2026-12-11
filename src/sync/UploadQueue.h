@@ -48,6 +48,11 @@ namespace cg
 				m_pauseMs = int64_t(pauseSec) * 1000;
 				m_dirty = true;
 			}
+			void setUniqueUploads(bool photos, bool videos)
+			{
+				m_uniquePhotos = photos;
+				m_uniqueVideos = videos;
+			}
 			bool paused() const { return m_paused; }
 			void tick();
 			std::vector<Active> active() const;
@@ -107,6 +112,8 @@ namespace cg
 			bool m_paused = false;
 			int m_perHostLimit = 0; // 0 = provider limit
 			int64_t m_pauseMs = 0; // pause on a host between uploads
+			bool m_uniquePhotos = false; // unique marker before every photo upload
+			bool m_uniqueVideos = false; // unique marker after every video part
 			std::map<std::string, int64_t> m_hostReadyAt; // hostId -> no new upload before (ms)
 			bool hostResting(const std::string &hostId, int64_t now); // in its pause, sets the wake-up time
 			void rest(const std::string &hostId, int64_t from); // starts a host's pause

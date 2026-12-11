@@ -44,12 +44,14 @@ namespace cg
 			void savePoster(const std::string &sha256, const Bitmap &frame); // e.g. first frame of a streamed video
 			int64_t usage() const;
 			int64_t usageOf(const std::set<std::string> &sha256s) const; // cached files with these checksums
+
 			/**
 			  removes cached files, returns how many, thread-safe
 			   only: checksums to remove, empty = every file
 			   keep: checksums that stay
 			 */
 			int clearCache(const std::set<std::string> &only = {}, const std::set<std::string> &keep = {});
+
 			/**
 			  moves a finished upload into the cache, the source is gone afterwards
 			   same disk: rename, done at once
@@ -68,6 +70,7 @@ namespace cg
 			bool ensureCached(const std::string &imageId, std::string *error = nullptr); // restore without loading the whole original into memory
 			bool cacheBest(const std::string &imageId, std::string *error = nullptr); // original, else a full-size copy, never compressed (sync)
 			std::string bestCopy(const std::string &imageId, std::string *error = nullptr); // checksum of the best cached copy, fetched if needed, empty if none
+
 			/**
 			  sync: downloads every host copy, returns the gone ones, worker thread
 			   gone: HTTP 404/410 or other image data ("removed" placeholder)

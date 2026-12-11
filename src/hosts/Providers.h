@@ -91,7 +91,7 @@ namespace cg
 	class CatboxProvider final : public HostProvider
 	{
 		public:
-			static constexpr int64_t kMaxFileSize = 190 * 1024 * 1024;
+			static constexpr int64_t kMaxFileSize = 190 * 1024 * 1024 + 1024; // a full part plus room for the unique marker
 			std::string id() const override { return kVideoHostId; }
 			std::string displayName() const override { return "Catbox"; }
 			bool supportsGalleries() const override { return false; }

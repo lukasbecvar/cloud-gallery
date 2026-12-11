@@ -1,7 +1,9 @@
 #include "sync/VideoParts.h"
 #include "core/Util.h"
+#include "media/Image.h"
 #include <mbedtls/sha256.h>
 #include <algorithm>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <vector>
@@ -16,6 +18,34 @@ namespace cg
 			in.read(reinterpret_cast<char *>(buf.data()), std::streamsize(wanted));
 			return in.good() || in.gcount() == std::streamsize(wanted);
 		}
+	}
+
+	bool appendPartMarker(const std::string &path)
+	{
+		const Bytes marker = newUniqueMarker();
+		std::ofstream out(u8path(path), std::ios::binary | std::ios::app);
+		out.write(reinterpret_cast<const char *>(marker.data()), std::streamsize(marker.size()));
+		return bool(out);
+	}
+
+	bool stripPartMarker(const std::string &path, int64_t size)
+	{
+		const Bytes marker = newUniqueMarker();
+		if (fileSize(path) != size + int64_t(marker.size()))
+		{
+			return false;
+		}
+		std::ifstream in(u8path(path), std::ios::binary);
+		in.seekg(size);
+		char tag[4] = {};
+		if (!in.read(tag, 4) || std::memcmp(tag, marker.data(), 4) != 0)
+		{
+			return false;
+		}
+		in.close();
+		std::error_code ec;
+		std::filesystem::resize_file(u8path(path), uintmax_t(size), ec);
+		return !ec;
 	}
 
 	std::string sha256FileRange(const std::string &path, int64_t offset, int64_t size)
@@ -199,6 +229,10 @@ namespace cg
 				}
 				const std::string piece = tmp + ".part" + std::to_string(part.partIndex);
 				failure = fetch(part, piece);
+				if (failure.empty())
+				{
+					stripPartMarker(piece, part.sizeBytes); // unique upload copy
+				}
 				const std::string label = "video part " + std::to_string(part.partIndex + 1);
 				if (failure.empty() && !stop())
 				{

@@ -148,6 +148,26 @@ TEST_CASE("download to file reports progress and cancellation")
 	CHECK_FALSE(cancelled.ok());
 }
 
+TEST_CASE("a host copy with the unique marker restores the exact original")
+{
+	TempDir dir;
+	const Bytes original = encodeJpeg(gradient(16, 16), 90);
+	Bytes marked;
+	REQUIRE(addUniqueMarker(original, marked));
+	FileServer server(marked, 2);
+	ImageLoader loader(dir.file("cache"), 64 * 1024 * 1024);
+	ImageSource src;
+	src.sha256 = sha256Hex(original);
+	src.width = src.height = 16;
+	src.urls.push_back({"imgbox", server.url(), src.sha256});
+	loader.setSource("img", src);
+
+	std::string error;
+	CHECK(loader.ensureCached("img", &error));
+	CHECK(readFile(loader.fullPath(src.sha256)) == original);
+	CHECK(loader.verifyCopies("img").empty()); // sync: the marked copy is not gone
+}
+
 TEST_CASE("a re-encoded host copy is shown but never restored as the original")
 {
 	TempDir dir;
@@ -1050,6 +1070,30 @@ TEST_CASE("jpeg metadata stripping is lossless")
 	CHECK_FALSE(contains(stripped, "GPS-SECRET"));
 	CHECK(stripped == clean);
 	CHECK(stripJpegMetadata(Bytes{'n', 'o'}).empty());
+}
+
+TEST_CASE("unique upload marker changes the bytes but not the picture")
+{
+	for (const Bytes &plain : {encodeJpeg(gradient(32, 24), 90), encodePng(gradient(32, 24))})
+	{
+		Bytes a, b;
+		REQUIRE(addUniqueMarker(plain, a));
+		REQUIRE(addUniqueMarker(plain, b));
+		CHECK(a != plain);
+		CHECK(a != b); // every upload has its own checksum
+		CHECK(detectFormat(a) == detectFormat(plain));
+		const Bitmap shown = decodeImage(a);
+		const Bitmap expected = decodeImage(plain);
+		REQUIRE(shown.valid());
+		CHECK(shown.w == expected.w);
+		CHECK(shown.h == expected.h);
+		CHECK(shown.rgba == expected.rgba);
+		CHECK(stripUniqueMarker(a));
+		CHECK(a == plain);
+		CHECK_FALSE(stripUniqueMarker(a));
+	}
+	Bytes out;
+	CHECK_FALSE(addUniqueMarker(Bytes{'G', 'I', 'F', '8', '9', 'a'}, out));
 }
 
 TEST_CASE("prepare strips metadata and hashes")
