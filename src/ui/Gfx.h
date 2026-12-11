@@ -1,6 +1,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include <algorithm>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -62,7 +63,8 @@ namespace cg
             void shadow(const Rect &r, float radius, float spread, Color c);
             void line(float x1, float y1, float x2, float y2, Color c, float width = 1);
             float textWidth(FontWeight w, float size, std::string_view s);
-            static float readable(float size) { return size < 13.f ? size + 1.f : size; } // small UI text is drawn a pixel larger so it stays legible
+            float readable(float size) const { return (size < 13.f ? size + 1.f : size) * m_textScale; } // small UI text is drawn a pixel larger so it stays legible; Settings → Text size scales all of it
+            void setTextScale(float s) { m_textScale = std::clamp(s, 0.8f, 1.4f); }
             float lineHeight(float size) const { return readable(size) * 1.3f; }
             void text(FontWeight w, float size, float x, float y, std::string_view s, Color c);
             void textIn(FontWeight w, float size, const Rect &r, std::string_view s, Color c, int align = 0, bool middleEllipsis = false);
@@ -85,6 +87,7 @@ namespace cg
             Font *font(FontWeight w);
             SDL_Renderer *m_r = nullptr;
             float m_scale = 1.f;
+            float m_textScale = 1.f;
             std::map<uint64_t, SDL_Texture *> m_corners;
             std::map<std::string, SDL_Texture *> m_icons;
             SDL_Texture *m_shadowTex = nullptr;

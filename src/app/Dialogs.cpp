@@ -600,6 +600,15 @@ namespace cg
                     {
                         s.save();
                     }
+                    float fs = float(s.textScale);
+                    if (sliderRow("set-text", "Text size", "Scales all text in the app.", fs, 90, 130, 5, std::to_string(int(fs)) + " %"))
+                    {
+                        s.textScale = int(fs);
+                    }
+                    if (ui.in.released[0] && ui.activeId() == ui.id("set-text"))
+                    {
+                        s.save();
+                    }
                     float ts = float(s.thumbSize);
                     if (sliderRow("set-thumbs", "Thumbnail size", "In the grid. Ctrl + mouse wheel changes it too.", ts, 120, 360, 10, std::to_string(int(ts)) + " px"))
                     {

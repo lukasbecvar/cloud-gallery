@@ -490,7 +490,9 @@ namespace cg
         if (m_db.upgradedFrom() > 0 && m_db.upgradedFrom() < 5)
         {
             // schema v5 removed the Catbox copies of photos: bring photos left with fewer than 2 copies back up on the photo hosts
-            const SyncReport report = SyncService(m_db, *m_registry, *m_loader, *m_queue).queueUnderReplicated();
+            SyncService sync(m_db, *m_registry, *m_loader, *m_queue);
+            sync.setPhotoHosts(m_settings.enabledInOrder());
+            const SyncReport report = sync.queueUnderReplicated();
             if (report.queued + report.retried > 0)
             {
                 toast("Catbox now keeps videos only: " + std::to_string(report.checked) + " photos are being copied to other hosts");
@@ -1393,6 +1395,7 @@ namespace cg
             return;
         }
         SyncService sync(m_db, *m_registry, *m_loader, *m_queue);
+        sync.setPhotoHosts(m_settings.enabledInOrder());
         const SyncReport report = sync.checkAndQueue();
         reloadImages();
         reloadGalleries();
@@ -2526,6 +2529,7 @@ namespace cg
             m_statWarning = c.warning;
         }
         ui.t = Theme::make(m_settings.darkTheme);
+        ui.g.setTextScale(float(m_settings.textScale) / 100.f);
 
         const bool dialog = m_dialog.kind != Dialog::None;
         if (!dialog && std::find(ui.in.keys.begin(), ui.in.keys.end(), SDLK_F5) != ui.in.keys.end())

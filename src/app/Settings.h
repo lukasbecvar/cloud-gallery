@@ -26,7 +26,8 @@ namespace cg
             std::string gallerySort = "name"; // custom | oldest | newest | updated | name
             std::string imageSort = "name"; // inside a gallery: custom | oldest | newest | name | size | random
             std::string allImageSort = "name"; // "All images" view, same modes, kept separately
-            std::string viewMode = "grid"; // grid | list
+            std::string viewMode = "list"; // grid | list
+            int textScale = 100; // percent, 90 … 130 (Settings → Appearance → Text size)
             std::string lastDir;
             int windowW = 1280, windowH = 820;
             bool windowMaximized = false;

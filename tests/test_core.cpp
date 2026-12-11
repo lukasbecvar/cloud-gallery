@@ -1095,6 +1095,8 @@ TEST_CASE("cache limit defaults to 5 GB and accepts up to 200 GB")
     CHECK(s.cacheLimitMb == Settings::kCacheMaxMb);
     CHECK(Settings::kCacheMaxMb == 200 * 1024);
     CHECK(Settings().cacheLimitMb == 5 * 1024);
+    CHECK(Settings().viewMode == "list");
+    CHECK(Settings().textScale == 100);
     CHECK(Settings::kCacheMinMb == 100);
 }
 
@@ -1109,7 +1111,7 @@ TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
     Settings s;
     s.load(path, photoHosts);
     CHECK(s.hostOrder == std::vector<std::string>{"imgbox", "pixhost", "imagebam"}); // stored priority kept
-    CHECK(s.enabledHosts == photoHosts); // a single photo host left is below the minimum: every photo host is enabled again
+    CHECK(s.enabledHosts == std::vector<std::string>{"pixhost", "imgbox"}); // a single photo host left is below the minimum: the default 2 hosts (ImageBam off)
     const auto saved = readFile(path);
     REQUIRE(saved);
     CHECK(std::string(saved->begin(), saved->end()).find("catbox") == std::string::npos);
@@ -1119,8 +1121,10 @@ TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
     Settings reloaded;
     reloaded.load(path, photoHosts);
     CHECK_FALSE(reloaded.videoCache);
+    CHECK_FALSE(s.setHostEnabled("imgbox", false)); // only the default 2 are on: at least 2 photo hosts stay enabled
+    CHECK(s.setHostEnabled("imagebam", true));
     CHECK(s.setHostEnabled("imgbox", false));
-    CHECK_FALSE(s.setHostEnabled("pixhost", false)); // at least 2 photo hosts stay enabled
+    CHECK_FALSE(s.setHostEnabled("pixhost", false));
 }
 
 TEST_CASE("file helpers take UTF-8 paths")

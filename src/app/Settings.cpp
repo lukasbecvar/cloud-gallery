@@ -7,9 +7,16 @@ namespace cg
 {
     void Settings::load(const std::string &path, const std::vector<std::string> &known)
     {
+        // default: 2 hosts, ImageBam (≈1 MiB limit, often fails) off unless it is needed to reach the minimum
+        auto defaultEnabled = [&]()
+        {
+            std::vector<std::string> out = known;
+            std::erase(out, std::string("imagebam"));
+            return int(out.size()) >= kMinHosts ? out : known;
+        };
         m_path = path;
         hostOrder = known;
-        enabledHosts = known;
+        enabledHosts = defaultEnabled();
         if (auto bytes = readFile(path))
         {
             const Json j = Json::parse(bytes->begin(), bytes->end(), nullptr, false);
@@ -38,6 +45,7 @@ namespace cg
                 get("uploadsPerHost", uploadsPerHost);
                 get("uploadPauseSec", uploadPauseSec);
                 get("thumbSize", thumbSize);
+                get("textScale", textScale);
                 get("gallerySort", gallerySort);
                 get("imageSort", imageSort);
                 get("allImageSort", allImageSort);
@@ -61,10 +69,11 @@ namespace cg
         }
         if (int(enabledHosts.size()) < kMinHosts)
         {
-            enabledHosts = known;
+            enabledHosts = defaultEnabled();
         }
         cacheLimitMb = std::clamp(cacheLimitMb, kCacheMinMb, kCacheMaxMb);
         thumbSize = std::clamp(thumbSize, 120, 360);
+        textScale = std::clamp(textScale, 90, 130);
         uploadSpeedKBs = std::max(0, uploadSpeedKBs);
         uploadsPerHost = std::clamp(uploadsPerHost, 1, 2);
         uploadPauseSec = std::clamp(uploadPauseSec, 0, 30);
@@ -76,7 +85,7 @@ namespace cg
 
     bool Settings::save() const
     {
-        const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent}, {"imageDock", imageDock}, {"uploadsPaused", uploadsPaused}, {"videoCache", videoCache}, {"uploadSpeedKBs", uploadSpeedKBs}, {"uploadsPerHost", uploadsPerHost}, {"uploadPauseSec", uploadPauseSec}, {"thumbSize", thumbSize}, {"gallerySort", gallerySort}, {"imageSort", imageSort}, {"allImageSort", allImageSort}, {"viewMode", viewMode}, {"lastDir", lastDir}, {"windowW", windowW}, {"windowH", windowH}, {"windowMaximized", windowMaximized}};
+        const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent}, {"imageDock", imageDock}, {"uploadsPaused", uploadsPaused}, {"videoCache", videoCache}, {"uploadSpeedKBs", uploadSpeedKBs}, {"uploadsPerHost", uploadsPerHost}, {"uploadPauseSec", uploadPauseSec}, {"thumbSize", thumbSize}, {"textScale", textScale}, {"gallerySort", gallerySort}, {"imageSort", imageSort}, {"allImageSort", allImageSort}, {"viewMode", viewMode}, {"lastDir", lastDir}, {"windowW", windowW}, {"windowH", windowH}, {"windowMaximized", windowMaximized}};
         const std::string s = j.dump(2);
         return !m_path.empty() && writeFileAtomic(m_path, s.data(), s.size());
     }

@@ -106,10 +106,25 @@ namespace cg
         return true;
     }
 
+    std::vector<std::string> SyncService::targetHosts() const
+    {
+        // only the hosts enabled in Settings get new copies (a disabled host keeps the copies it already has)
+        const std::vector<std::string> all = m_registry.photoHostIds();
+        std::vector<std::string> out;
+        for (const std::string &h : m_photoHosts)
+        {
+            if (std::find(all.begin(), all.end(), h) != all.end())
+            {
+                out.push_back(h);
+            }
+        }
+        return out.empty() ? all : out;
+    }
+
     SyncReport SyncService::checkAndQueue()
     {
         SyncReport report;
-        const std::vector<std::string> photoHosts = m_registry.photoHostIds();
+        const std::vector<std::string> photoHosts = targetHosts();
         for (const ImageRow &img : m_db.allImages())
         {
             if (isVideoMime(img.mime))
@@ -129,7 +144,7 @@ namespace cg
     SyncReport SyncService::queueUnderReplicated()
     {
         SyncReport report;
-        const std::vector<std::string> photoHosts = m_registry.photoHostIds();
+        const std::vector<std::string> photoHosts = targetHosts();
         for (const ImageRow &img : m_db.allImages())
         {
             if (isVideoMime(img.mime))

@@ -34,6 +34,7 @@ namespace cg
     {
         public:
             SyncService(Database &db, ProviderRegistry &registry, ImageLoader &loader, UploadQueue &queue): m_db(db), m_registry(registry), m_loader(loader), m_queue(queue) {}
+            void setPhotoHosts(std::vector<std::string> hosts) { m_photoHosts = std::move(hosts); } // targets for missing copies (Settings: enabled hosts); empty = every photo host
             SyncReport checkAndQueue(); // scan every media, add/retry missing host copies, wake uploader
             SyncReport queueUnderReplicated(); // photos with fewer than UploadQueue::kMinCopies working copies only; no cache restore
             static bool retryableFailure(const std::string &error); // permanent provider errors are not hammered
@@ -42,9 +43,11 @@ namespace cg
             void checkPhoto(const ImageRow &img, const std::vector<std::string> &photoHosts, SyncReport &report);
             void checkVideo(const ImageRow &img, SyncReport &report);
             void finish(const char *what, const SyncReport &report);
+            std::vector<std::string> targetHosts() const;
             Database &m_db;
             ProviderRegistry &m_registry;
             ImageLoader &m_loader;
             UploadQueue &m_queue;
+            std::vector<std::string> m_photoHosts;
     };
 }

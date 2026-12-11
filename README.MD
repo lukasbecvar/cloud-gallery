@@ -67,7 +67,7 @@ Docker and compiler output is indented below the step it belongs to. Colours are
 
 ## Hosts
 All hosts are used anonymously, with no account. The app stores the links (page, direct, thumbnail, edit/delete) in its database. It never changes the file bytes, because loading checks the SHA-256.
-Pixhost, Imgbox and ImageBam are the **photo hosts** (Settings → Hosts: which of them get new photos, and the download order).
+Pixhost, Imgbox and ImageBam are the **photo hosts** (Settings → Hosts: which of them get new photos, and the download order). By default only Pixhost and Imgbox get new photos; ImageBam (≈1 MiB limit) is off and can be turned on there. Sync adds missing copies only on the enabled hosts.
 Catbox is the **video host** only: it stores video parts and is not listed among the photo hosts.
 | | Pixhost | Imgbox | ImageBam | Catbox |
 |---|---|---|---|---|
