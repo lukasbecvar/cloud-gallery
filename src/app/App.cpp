@@ -575,14 +575,20 @@ namespace cg
 
 	void App::reloadGalleries()
 	{
+		std::vector<std::string> before;
+		for (const GalleryRow &g : m_galleries)
+		{
+			before.push_back(g.id);
+		}
 		m_galleries = m_db.galleries();
 		m_currentHosts = virtualView() || m_current.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(m_current);
 		applySortToGalleries();
 		m_galleriesDirty = false;
 		m_lastGalleriesReload = nowMs();
-		if (virtualView())
+		const bool sameOrder = std::equal(before.begin(), before.end(), m_galleries.begin(), m_galleries.end(), [](const std::string &id, const GalleryRow &g) { return id == g.id; });
+		if (virtualView() && !sameOrder)
 		{
-			m_imagesDirty = true; // follows the gallery order
+			m_imagesDirty = true; // follows the gallery order, a changed image is refreshed on its own
 		}
 	}
 
@@ -1424,41 +1430,61 @@ namespace cg
 
 	void App::downloadAll()
 	{
-		if (!m_loader || !m_queue)
+		if (!m_loader || !m_queue || m_downloadScanning)
 		{
 			return;
 		}
-		std::vector<ImageRow> photos;
-		std::vector<std::string> videos;
-		int64_t missingBytes = 0, cachedBytes = 0;
-		int skippedVideos = 0;
-		for (const ImageRow &img : m_db.allImages())
+		// thousands of file checks go to a worker, the UI stays responsive
+		m_downloadScanning = true;
+		ImageLoader *loader = m_loader.get();
+		auto alive = m_alive;
+		m_preparePool->submit([this, loader, alive, images = m_db.allImages(), videoCache = m_settings.videoCache]
 		{
-			if (!img.stagedPath.empty() && fileExists(img.stagedPath))
+			std::vector<ImageRow> photos;
+			std::vector<std::string> videos;
+			int64_t missingBytes = 0, cachedBytes = 0;
+			int skippedVideos = 0;
+			for (const ImageRow &img : images)
 			{
-				continue; // local original, nothing to download
+				if (!img.stagedPath.empty() && fileExists(img.stagedPath))
+				{
+					continue; // local original, nothing to download
+				}
+				const bool video = isVideoMime(img.mime);
+				if (video && !videoCache)
+				{
+					++skippedVideos;
+					continue;
+				}
+				if (fileExists(loader->fullPath(img.sha256)))
+				{
+					cachedBytes += img.sizeBytes;
+					continue;
+				}
+				missingBytes += img.sizeBytes;
+				if (video)
+				{
+					videos.push_back(img.id);
+				}
+				else
+				{
+					photos.push_back(img);
+				}
 			}
-			const bool video = isVideoMime(img.mime);
-			if (video && !m_settings.videoCache)
+			MainQueue::post([this, alive, photos = std::move(photos), videos = std::move(videos), missingBytes, cachedBytes, skippedVideos]
 			{
-				++skippedVideos;
-				continue;
-			}
-			if (fileExists(m_loader->fullPath(img.sha256)))
-			{
-				cachedBytes += img.sizeBytes;
-				continue;
-			}
-			missingBytes += img.sizeBytes;
-			if (video)
-			{
-				videos.push_back(img.id);
-			}
-			else
-			{
-				photos.push_back(img);
-			}
-		}
+				if (!*alive)
+				{
+					return;
+				}
+				m_downloadScanning = false;
+				startDownloads(photos, videos, missingBytes, cachedBytes, skippedVideos);
+			});
+		});
+	}
+
+	void App::startDownloads(const std::vector<ImageRow> &photos, const std::vector<std::string> &videos, int64_t missingBytes, int64_t cachedBytes, int skippedVideos)
+	{
 		const std::string videoNote = skippedVideos > 0 ? " · videos are not kept in the cache (Settings → Storage)" : "";
 		if (photos.empty() && videos.empty())
 		{
@@ -2708,11 +2734,17 @@ namespace cg
 		}
 		if (now - m_lastStats > 400)
 		{
+			// a scan of every host row, only after the database changed (0 = asked for now)
+			const int64_t changes = m_db.changeCount();
+			if (m_lastStats == 0 || changes != m_statsChanges)
+			{
+				const StatusCounts c = m_db.statusCounts(UploadQueue::kMinCopies);
+				m_statPending = c.pending;
+				m_statFailed = c.failed;
+				m_statWarning = c.warning;
+				m_statsChanges = changes;
+			}
 			m_lastStats = now;
-			const StatusCounts c = m_db.statusCounts(UploadQueue::kMinCopies);
-			m_statPending = c.pending;
-			m_statFailed = c.failed;
-			m_statWarning = c.warning;
 		}
 		ui.t = Theme::make(m_settings.darkTheme);
 		ui.g.setTextScale(float(m_settings.textScale) / 100.f);

@@ -173,6 +173,7 @@ namespace cg
 			bool videoRestoring(const std::string &imageId) const;
 			void expireVideoRestores();
 			void pumpVideoDownloads(); // download all: one video at a time
+			void startDownloads(const std::vector<ImageRow> &photos, const std::vector<std::string> &videos, int64_t missingBytes, int64_t cachedBytes, int skippedVideos); // download all, after the scan
 			int downloadsWaiting() const { return m_queue->restoreBacklog() + int(m_downloadVideos.size()); } // queued, not started yet
 			std::shared_ptr<MediaSource> streamSource(const std::string &imageId); // every part on Catbox, stream without downloading first
 			void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play); // opens on a worker
@@ -210,6 +211,7 @@ namespace cg
 			std::map<std::string, std::shared_ptr<VideoRestore>> m_videoRestores;
 			std::deque<std::string> m_downloadVideos; // download all: videos still to fetch
 			std::string m_downloadVideo; // download all: the video being fetched
+			bool m_downloadScanning = false; // download all: the worker checks what is cached
 			std::map<std::string, std::vector<std::function<void(std::string source, std::string error)>>> m_videoSourceWaiters;
 			std::unique_ptr<ThreadPool> m_preparePool;
 			std::unique_ptr<ThreadPool> m_importPool; // preparing added files only
@@ -228,6 +230,7 @@ namespace cg
 			std::vector<std::shared_ptr<ImportBatch>> m_imports;
 			int m_syncGone = 0; // copies the running sync found missing
 			int64_t m_lastStats = 0, m_lastImportFlush = 0, m_lastGalleriesReload = 0, m_lastImagesReload = 0;
+			int64_t m_statsChanges = -1; // database change count at the last status count
 			int m_statPending = 0, m_statFailed = 0, m_statWarning = 0;
 			int64_t m_settingsSaveAt = 0; // ctrl+wheel bursts saved once settled
 			void clearFailedUploads(); // asks first, failed copies stop retrying

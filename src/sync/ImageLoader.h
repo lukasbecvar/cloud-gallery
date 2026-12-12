@@ -60,8 +60,9 @@ namespace cg
 			 */
 			void adoptFile(const std::string &sha256, const std::string &path, std::function<void()> done = {});
 			void requestTrim(); // at most one cache trim waits
+			void noteAdded(int64_t bytes); // a file came into the cache, trims only once the running total passes the limit
 			void load(const std::string &imageId, int maxSide, bool thumb, Done done);
-			void cancelPending() { m_pool.clearPending(); }
+			void cancelPending(); // drops waiting loads, a waiting cache trim stays
 			bool downloading(const std::string &imageId) const; // a worker fetches this image from a host now, thread-safe
 			int downloadingCount() const; // images fetched from hosts now, thread-safe
 			// host serves a re-encoded full-size copy instead of the original, worker thread
@@ -107,6 +108,7 @@ namespace cg
 			std::string m_dir;
 			std::atomic<int64_t> m_limit;
 			std::atomic<bool> m_trimQueued{false};
+			std::atomic<int64_t> m_usageEstimate{-1}; // bytes in full/ as of the last trim plus files added since, -1 = unknown
 			std::unique_ptr<HttpSession> m_http;
 			mutable std::mutex m_mutex;
 			std::map<std::string, ImageSource> m_sources;

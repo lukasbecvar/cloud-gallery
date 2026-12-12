@@ -273,7 +273,7 @@ namespace cg
 						}
 					}
 				}
-				trim();
+				noteAdded(int64_t(b.size()));
 				got(u.sha256);
 				return b;
 			}
@@ -312,7 +312,7 @@ namespace cg
 			{
 				onModifiedCopy(imageId, modified->hostId, modified->sha);
 			}
-			trim();
+			noteAdded(int64_t(modified->bytes.size()));
 			got(modified->sha);
 			return std::move(modified->bytes);
 		}
@@ -354,6 +354,7 @@ namespace cg
 			std::lock_guard g(m_mutex);
 			m_downloading.insert(imageId);
 		}
+		int64_t added = 0; // bytes written into the cache
 		bool fullSizeCached = fileExists(fullPath(src.sha256));
 		for (const auto &u : src.urls)
 		{
@@ -398,6 +399,7 @@ namespace cg
 				{
 					writeFileAtomic(fullPath(u.sha256), b); // copy already here, the cache restore uses it
 					fullSizeCached = true;
+					added += int64_t(b.size());
 				}
 				continue;
 			}
@@ -435,7 +437,10 @@ namespace cg
 				m_downloading.erase(it);
 			}
 		}
-		trim();
+		if (added > 0)
+		{
+			noteAdded(added);
+		}
 		return gone;
 	}
 
@@ -508,7 +513,7 @@ namespace cg
 		{
 			if (copyFile(staged, dst))
 			{
-				requestTrim();
+				noteAdded(fileSize(dst));
 				return true;
 			}
 			if (error)
@@ -660,7 +665,7 @@ namespace cg
 		}
 		if (!ec)
 		{
-			requestTrim();
+			noteAdded(fileSize(dst));
 			if (done)
 			{
 				done();
@@ -686,7 +691,7 @@ namespace cg
 				log::warn("cache", "cannot copy " + path + " into the cache");
 			}
 			removeFile(path);
-			requestTrim();
+			noteAdded(std::max<int64_t>(0, fileSize(dst)));
 			if (done)
 			{
 				MainQueue::post(done);
@@ -703,6 +708,29 @@ namespace cg
 				m_trimQueued = false;
 				trim();
 			});
+		}
+	}
+
+	void ImageLoader::cancelPending()
+	{
+		m_pool.clearPending();
+		if (m_trimQueued.exchange(false))
+		{
+			requestTrim(); // its task was dropped with the loads
+		}
+	}
+
+	void ImageLoader::noteAdded(int64_t bytes)
+	{
+		// a full directory scan after every download got slow with thousands of cached files
+		if (m_usageEstimate.load() < 0)
+		{
+			requestTrim(); // total unknown, the trim measures it
+			return;
+		}
+		if (m_usageEstimate.fetch_add(std::max<int64_t>(0, bytes)) + bytes > m_limit)
+		{
+			requestTrim();
 		}
 	}
 
@@ -753,6 +781,7 @@ namespace cg
 		}
 		if (total <= m_limit)
 		{
+			m_usageEstimate = total;
 			return;
 		}
 		std::sort(files.begin(), files.end(), [](const F &a, const F &b) { return a.t < b.t; });
@@ -765,6 +794,7 @@ namespace cg
 			total -= f.size;
 			fs::remove(f.p, ec);
 		}
+		m_usageEstimate = total;
 	}
 
 	int64_t ImageLoader::usageOf(const std::set<std::string> &sha256s) const
@@ -798,6 +828,7 @@ namespace cg
 				}
 			}
 		}
+		m_usageEstimate = -1; // measured again by the next trim
 		return removed;
 	}
 }

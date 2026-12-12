@@ -909,16 +909,9 @@ namespace cg
 				dir = ".";
 			}
 			makeDirs(dir);
-			const std::string candidate = joinPath(dir, img.id + "." + job.hostId + ".source." + suffix);
-			if (copyFile(path, candidate))
-			{
-				providerPath = candidate;
-				temporaryUpload = candidate;
-			}
-			else
-			{
-				log::warn("queue", "cannot create suffixed upload copy for " + img.id + " host=" + job.hostId + " type=" + suffix);
-			}
+			// copied on the worker, a multi-MB copy here froze the UI
+			providerPath = joinPath(dir, img.id + "." + job.hostId + ".source." + suffix);
+			temporaryUpload = providerPath;
 		}
 
 		job.status = HostStatus::Uploading;
@@ -946,13 +939,21 @@ namespace cg
 			std::optional<HostError> err;
 			std::string sendPath = providerPath;
 			std::string uniqueCopy;
-			if (unique)
+			std::string temporaryCopy = temporaryUpload;
+			if (!temporaryCopy.empty() && !copyFile(path, temporaryCopy))
+			{
+				log::warn("queue", "cannot create suffixed upload copy for " + job.imageId + " host=" + job.hostId);
+				removeFile(temporaryCopy);
+				temporaryCopy.clear();
+				sendPath = path;
+			}
+			if (unique && !fileSuffix(sendPath).empty()) // the suffixed copy may have failed
 			{
 				// own bytes for this upload, the picture stays the same, downloads strip the marker again
 				Bytes marked;
-				if (const auto bytes = readFile(providerPath); bytes && addUniqueMarker(*bytes, marked))
+				if (const auto bytes = readFile(sendPath); bytes && addUniqueMarker(*bytes, marked))
 				{
-					const std::string out = joinPath(uniqueDir.empty() ? "." : uniqueDir, job.imageId + "." + job.hostId + ".unique." + fileSuffix(providerPath));
+					const std::string out = joinPath(uniqueDir.empty() ? "." : uniqueDir, job.imageId + "." + job.hostId + ".unique." + fileSuffix(sendPath));
 					if (writeFileAtomic(out, marked))
 					{
 						sendPath = out;
@@ -983,9 +984,9 @@ namespace cg
 			{
 				err = HostError(job.hostId, HostError::Kind::Network, e.what());
 			}
-			if (!temporaryUpload.empty())
+			if (!temporaryCopy.empty())
 			{
-				removeFile(temporaryUpload); // provider reads synchronously before returning
+				removeFile(temporaryCopy); // provider reads synchronously before returning
 			}
 			if (!uniqueCopy.empty())
 			{

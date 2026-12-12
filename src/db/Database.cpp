@@ -891,6 +891,11 @@ namespace cg
 		return sqlite3_changes(m_db);
 	}
 
+	int64_t Database::changeCount() const
+	{
+		return int64_t(sqlite3_total_changes64(m_db));
+	}
+
 	StatusCounts Database::statusCounts(int minPhotoCopies) const
 	{
 		// per item: failed is a problem only below the minimum (stored + queued < needed), else a warning

@@ -196,6 +196,7 @@ namespace cg
 			int failJobsOfOtherHosts(const std::vector<std::string> &photoHosts, const std::string &error); // pending rows of hosts that are gone
 			// minPhotoCopies: copies a photo needs, a video part needs 1
 			StatusCounts statusCounts(int minPhotoCopies) const;
+			int64_t changeCount() const; // rows written by this connection so far, the only one that writes
 			void resetInterrupted();
 			int retryFailed(const std::string &galleryId = {});
 			int clearFailed(); // failed copies become skipped, returns how many
