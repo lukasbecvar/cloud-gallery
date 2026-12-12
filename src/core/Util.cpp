@@ -226,6 +226,42 @@ namespace cg
 		return std::string(url.substr(0, end));
 	}
 
+	bool isLink(std::string_view s)
+	{
+		const std::string head = toLower(std::string(s.substr(0, 8)));
+		return startsWith(head, "http://") || startsWith(head, "https://");
+	}
+
+	std::vector<std::string> findLinks(std::string_view text)
+	{
+		// a link ends at whitespace, quotes, angle brackets or where the next link starts (pasted lines lose their breaks)
+		std::vector<std::string> out;
+		const std::string lower = toLower(std::string(text));
+		size_t pos = 0;
+		for (;;)
+		{
+			const size_t a = lower.find("http://", pos), b = lower.find("https://", pos);
+			const size_t start = std::min(a, b);
+			if (start == std::string::npos)
+			{
+				break;
+			}
+			size_t end = start + (start == b ? 8 : 7);
+			while (end < text.size() && !std::isspace(static_cast<unsigned char>(text[end])) && text[end] != '"' && text[end] != '\'' && text[end] != '<' && text[end] != '>'
+				&& lower.compare(end, 7, "http://") != 0 && lower.compare(end, 8, "https://") != 0)
+			{
+				++end;
+			}
+			std::string link(text.substr(start, end - start));
+			if (link.size() > (start == b ? 8u : 7u) && std::find(out.begin(), out.end(), link) == out.end())
+			{
+				out.push_back(std::move(link));
+			}
+			pos = end;
+		}
+		return out;
+	}
+
 	std::string percentDecode(std::string_view s)
 	{
 		std::string out;

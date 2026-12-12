@@ -482,6 +482,15 @@ int main(int argc, char **argv)
 							dropped.emplace_back(e.drop.data);
 						}
 						break;
+					case SDL_EVENT_DROP_TEXT: // a picture or link dragged from a browser
+						if (e.drop.data)
+						{
+							for (std::string &link : findLinks(e.drop.data))
+							{
+								dropped.push_back(std::move(link));
+							}
+						}
+						break;
 					case SDL_EVENT_DROP_COMPLETE:
 						app.setDropHover(false);
 						app.dropFiles(dropped);

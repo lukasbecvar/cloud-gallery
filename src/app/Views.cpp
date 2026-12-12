@@ -742,9 +742,13 @@ namespace cg
 		if (!all) // new images always go into a real gallery
 		{
 			const float addW = narrow ? 44 : iconOnly ? 92 : 150;
-			if (ui.button(ui.id("add"), {right - addW, hy, addW, hh}, narrow ? "" : iconOnly ? "Add" : "Add images", "image-plus", ButtonStyle::Primary))
+			const Rect addR{right - addW, hy, addW, hh};
+			if (ui.button(ui.id("add"), addR, narrow ? "" : iconOnly ? "Add" : "Add images", "image-plus", ButtonStyle::Primary))
 			{
-				app.chooseFilesToAdd(gid);
+				std::vector<MenuItem> items;
+				items.push_back({"From files…", "images", [&app, gid] { app.chooseFilesToAdd(gid); }});
+				items.push_back({"From links…", "link", [&app, gid] { app.openAddLinks(gid); }});
+				ui.openMenu(std::max(addR.x, addR.right() - 220), addR.bottom() + 4, items, 220);
 			}
 			right -= addW + 6;
 		}
@@ -999,6 +1003,10 @@ namespace cg
 			if (ui.button(ui.id("choose"), {card.cx() - 80, card.y + 182, 160, 40}, "Choose files", "", ButtonStyle::Primary))
 			{
 				app.chooseFilesToAdd(gid);
+			}
+			if (ui.button(ui.id("choose-link"), {card.cx() - 80, card.y + 228, 160, 34}, "Add from links", "link", ButtonStyle::Flat))
+			{
+				app.openAddLinks(gid);
 			}
 			return;
 		}

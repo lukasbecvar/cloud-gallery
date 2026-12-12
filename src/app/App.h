@@ -145,6 +145,7 @@ namespace cg
 			void commitImageOrder();
 			void commitGalleryOrder();
 			void chooseFilesToAdd(const std::string &galleryId);
+			void openAddLinks(const std::string &galleryId, std::vector<std::string> links = {}); // links to photos or videos on any site
 			void chooseExport(bool secrets);
 			void chooseImport();
 			void chooseSaveOriginal(const std::string &imageId);
@@ -287,7 +288,7 @@ namespace cg
 				float slideX = 0;
 			} m_viewer;
 
-			enum class Dialog { None, NewGallery, GalleryHosts, Rename, RenameImage, Confirm, UploadTarget, Settings, Info };
+			enum class Dialog { None, NewGallery, GalleryHosts, Rename, RenameImage, Confirm, UploadTarget, Settings, Info, AddLinks };
 			struct DialogState
 			{
 				Dialog kind = Dialog::None;
@@ -295,6 +296,7 @@ namespace cg
 				std::string targetId;
 				std::string suffix; // RenameImage: kept extension with the dot
 				std::vector<std::string> pendingFiles;
+				std::vector<std::string> links; // AddLinks: collected links
 				std::vector<std::string> hosts;
 				std::vector<std::string> hostsBefore; // GalleryHosts: hosts when the dialog opened
 				bool useExisting = true;

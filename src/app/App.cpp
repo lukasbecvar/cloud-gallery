@@ -4,6 +4,7 @@
 #include "core/Tasks.h"
 #include "core/Util.h"
 #include "media/Video.h"
+#include "net/Html.h"
 #include "net/Http.h"
 #include "sync/RemoteVideo.h"
 #include "sync/SyncService.h"
@@ -161,6 +162,159 @@ namespace cg
 			}
 			r.ok = true;
 			return r;
+		}
+
+		// file name a link points at: last path segment, without query and fragment
+		std::string linkFileName(const std::string &url)
+		{
+			const std::string path = url.substr(0, url.find_first_of("?#"));
+			const size_t scheme = path.find("://");
+			const size_t firstSlash = path.find('/', scheme == std::string::npos ? 0 : scheme + 3);
+			if (firstSlash == std::string::npos)
+			{
+				return {};
+			}
+			std::string name = percentDecode(path.substr(path.find_last_of('/') + 1));
+			for (char &c : name)
+			{
+				if (c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' || static_cast<unsigned char>(c) < 32)
+				{
+					c = '_';
+				}
+			}
+			return trim(name);
+		}
+
+		std::string displayNameOf(const std::string &path)
+		{
+			if (isLink(path))
+			{
+				const std::string name = linkFileName(path);
+				return name.empty() ? std::string("link") : name;
+			}
+			std::string display = fileName(path);
+			if (startsWith(path, "content:")) // android: …/document/primary%3ADCIM%2Fphoto.jpg
+			{
+				display = fileName(percentDecode(path)), display = display.substr(display.find_last_of(':') + 1);
+			}
+			return display;
+		}
+
+		// absolute link for a reference found on a page
+		std::string resolveLink(const std::string &base, const std::string &ref)
+		{
+			if (isLink(ref))
+			{
+				return ref;
+			}
+			const size_t scheme = base.find("://");
+			if (scheme == std::string::npos)
+			{
+				return ref;
+			}
+			if (startsWith(ref, "//"))
+			{
+				return base.substr(0, scheme + 1) + ref;
+			}
+			const std::string clean = base.substr(0, base.find_first_of("?#"));
+			const size_t hostEnd = clean.find('/', scheme + 3);
+			const std::string origin = hostEnd == std::string::npos ? clean : clean.substr(0, hostEnd);
+			if (startsWith(ref, "/"))
+			{
+				return origin + ref;
+			}
+			const size_t lastSlash = clean.find_last_of('/');
+			return (hostEnd == std::string::npos || lastSlash < hostEnd ? origin + "/" : clean.substr(0, lastSlash + 1)) + ref;
+		}
+
+		std::string suffixForType(const std::string &type)
+		{
+			static const std::pair<const char *, const char *> types[] = {{"image/jpeg", "jpg"}, {"image/jpg", "jpg"}, {"image/pjpeg", "jpg"}, {"image/png", "png"}, {"image/gif", "gif"},
+				{"image/webp", "webp"}, {"image/bmp", "bmp"}, {"image/x-ms-bmp", "bmp"}, {"video/mp4", "mp4"}, {"video/webm", "webm"}, {"video/quicktime", "mov"},
+				{"video/x-matroska", "mkv"}, {"video/x-msvideo", "avi"}, {"video/x-m4v", "m4v"}, {"video/mpeg", "mpg"}, {"video/mp2t", "ts"}, {"video/3gpp", "3gp"},
+				{"video/x-flv", "flv"}, {"video/x-ms-wmv", "wmv"}, {"video/ogg", "ogv"}};
+			for (const auto &[t, s] : types)
+			{
+				if (type == t)
+				{
+					return s;
+				}
+			}
+			return {};
+		}
+
+		struct LinkDownload
+		{
+			std::string path, name, type, error; // type: content type without parameters
+		};
+
+		// downloads a link for import; a web page is followed once to the image or video it shares (og:video, og:image)
+		LinkDownload downloadLink(const std::string &url, const std::string &dir, const std::string &id)
+		{
+			LinkDownload d;
+			makeDirs(dir);
+			HttpSession http;
+			std::string current = url;
+			for (int hop = 0; hop < 2; ++hop)
+			{
+				const std::string tmp = joinPath(dir, id + ".link");
+				const HttpResponse r = http.getToFile(current, tmp, {}, 0); // no total limit, big videos take a while
+				if (!r.ok())
+				{
+					removeFile(tmp);
+					d.error = r.networkFailed() ? "download failed: " + r.error : "download failed: HTTP " + std::to_string(r.status);
+					return d;
+				}
+				const std::string type = toLower(trim(r.contentType.substr(0, r.contentType.find(';'))));
+				if (type == "text/html" || type == "application/xhtml+xml")
+				{
+					std::string media;
+					if (hop == 0 && fileSize(tmp) <= 8 * 1024 * 1024)
+					{
+						if (const auto bytes = readFile(tmp))
+						{
+							const HtmlDocument doc(std::string(bytes->begin(), bytes->end()));
+							for (const char *key : {"og:video:secure_url", "og:video:url", "og:video", "og:image:secure_url", "og:image:url", "og:image", "twitter:image"})
+							{
+								media = trim(doc.metaContent(key));
+								if (!media.empty())
+								{
+									break;
+								}
+							}
+						}
+					}
+					removeFile(tmp);
+					if (media.empty())
+					{
+						d.error = "the link opens a web page, not a photo or video";
+						return d;
+					}
+					current = resolveLink(r.url.empty() ? current : r.url, media);
+					log::info("import", "page " + url + " shares " + current);
+					continue;
+				}
+				d.path = tmp;
+				d.type = type;
+				std::string name = linkFileName(current);
+				if (name.empty())
+				{
+					name = linkFileName(r.url);
+				}
+				if (name.empty())
+				{
+					name = "link-" + id.substr(0, 8);
+				}
+				const std::string typed = suffixForType(type);
+				if (!typed.empty() && !isImageFile(name) && !isVideoFile(name))
+				{
+					name += "." + typed; // the suffix tells videos apart and sets their type
+				}
+				d.name = name;
+				return d;
+			}
+			d.error = "the link opens a web page, not a photo or video";
+			return d;
 		}
 	}
 
@@ -851,15 +1005,7 @@ namespace cg
 			return;
 		}
 		// skip names the gallery already has or is adding
-		auto displayName = [](const std::string &path)
-		{
-			std::string display = fileName(path);
-			if (startsWith(path, "content:")) // android: …/document/primary%3ADCIM%2Fphoto.jpg
-			{
-				display = fileName(percentDecode(path)), display = display.substr(display.find_last_of(':') + 1);
-			}
-			return display;
-		};
+		const auto displayName = displayNameOf;
 		std::set<std::string> taken;
 		for (const ImageRow &img : m_db.images(galleryId))
 		{
@@ -876,6 +1022,15 @@ namespace cg
 		std::set<std::string> names;
 		for (const std::string &path : paths)
 		{
+			if (isLink(path))
+			{
+				// links: many share a name (image.jpg, ?id=…), only the same link twice is skipped
+				if (!taken.count(path) && names.insert(path).second)
+				{
+					fresh.push_back(path);
+				}
+				continue;
+			}
 			const std::string key = toLower(displayName(path));
 			if (!taken.count(key) && names.insert(key).second)
 			{
@@ -910,8 +1065,40 @@ namespace cg
 			const bool video = isVideoFile(startsWith(path, "content:") ? percentDecode(display) : path);
 			m_importPool->submit([=]
 			{
-				ImportResult r{video ? prepareVideo(path, display, staging, id) : prepareImage(path, display, staging, id, opts), id, path, {}};
-				if (video && r.p.ok)
+				ImportResult r{{}, id, path, {}};
+				std::string source = path, name = display, downloaded;
+				bool isVideo = video;
+				if (isLink(path))
+				{
+					// links are downloaded first, then imported like a file from disk
+					const LinkDownload dl = downloadLink(path, staging, id);
+					if (!dl.error.empty())
+					{
+						r.p.error = dl.error;
+						std::lock_guard l(batch->mutex);
+						batch->ready.push_back(std::move(r));
+						return;
+					}
+					source = downloaded = dl.path;
+					name = dl.name;
+					isVideo = startsWith(dl.type, "video/") || isVideoFile(name);
+				}
+				r.p = isVideo ? prepareVideo(source, name, staging, id) : prepareImage(source, name, staging, id, opts);
+				if (!isVideo && !downloaded.empty() && !r.p.ok && r.p.error == "Not a supported image")
+				{
+					// unknown type from the server: maybe a video after all
+					PreparedImage asVideo = prepareVideo(source, name, staging, id);
+					if (asVideo.ok)
+					{
+						r.p = std::move(asVideo);
+						isVideo = true;
+					}
+				}
+				if (!downloaded.empty())
+				{
+					removeFile(downloaded);
+				}
+				if (isVideo && r.p.ok)
 				{
 					// hashing big videos takes seconds, never on the UI thread
 					r.parts = splitFileParts(id, r.p.stagedPath, kVideoPartSize);
@@ -948,7 +1135,7 @@ namespace cg
 				{
 					if (!r.p.ok)
 					{
-						b.errors.push_back(fileName(r.source) + ": " + r.p.error);
+						b.errors.push_back((isLink(r.source) ? r.source : fileName(r.source)) + ": " + r.p.error);
 						continue;
 					}
 					if (!exists)
@@ -1838,6 +2025,14 @@ namespace cg
 		}};
 		const std::string dir = m_settings.lastDir.empty() ? std::string() : m_settings.lastDir;
 		SDL_ShowOpenFileDialog(dialogCallback, ctx, m_window, kImageFilters, 4, dir.empty() ? nullptr : dir.c_str(), true);
+	}
+
+	void App::openAddLinks(const std::string &galleryId, std::vector<std::string> links)
+	{
+		m_dialog.targetId = galleryId;
+		m_dialog.text.clear();
+		m_dialog.links = std::move(links);
+		openDialog(Dialog::AddLinks);
 	}
 
 	void App::chooseExport(bool secrets)
@@ -2766,6 +2961,27 @@ namespace cg
 				for (const ImageItem &it : m_images)
 				{
 					m_selected.insert(it.row.id);
+				}
+			}
+			if (ui.in.key(SDLK_V) && ui.in.ctrl() && !m_galleries.empty())
+			{
+				// pasted links to photos or videos: add them to this gallery, or pick one
+				std::string clip;
+				if (char *c = SDL_GetClipboardText())
+				{
+					clip = c;
+					SDL_free(c);
+				}
+				if (const auto links = findLinks(clip); !links.empty())
+				{
+					if (currentGallery())
+					{
+						openAddLinks(m_current, links);
+					}
+					else
+					{
+						dropFiles(links);
+					}
 				}
 			}
 		}

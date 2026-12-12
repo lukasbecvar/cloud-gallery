@@ -246,6 +246,100 @@ namespace cg
 				}
 				break;
 			}
+			case App::Dialog::AddLinks:
+			{
+				// links go into a list: typed one by one (Enter or +) or pasted several at once
+				auto take = [&d](const std::string &text)
+				{
+					for (const std::string &l : findLinks(text))
+					{
+						if (std::find(d.links.begin(), d.links.end(), l) == d.links.end())
+						{
+							d.links.push_back(l);
+						}
+					}
+				};
+				if (findLinks(d.text).size() > 1)
+				{
+					take(d.text); // a paste of several links
+					d.text.clear();
+				}
+				const auto gal = app.m_db.gallery(d.targetId);
+				const std::string title = "Add from links" + (gal ? " to “" + gal->name + "”" : std::string());
+				constexpr float rowH = 32;
+				constexpr size_t maxRows = 6;
+				const size_t shown = std::min(d.links.size(), maxRows);
+				const float listH = d.links.empty() ? 0.f : shown * rowH + (d.links.size() > maxRows ? 22.f : 0.f) + 10;
+				const Rect c = frame(ui, title.c_str(), 560, 64 + 40 + 10 + listH + 50 + 72, d.openedAt, uint64_t(d.kind), closeReq);
+				const Ui::Id field = ui.id("al-links");
+				if (SDL_GetTicks() / 1000.0 - d.openedAt < 0.05)
+				{
+					ui.focus(field);
+				}
+				const bool typed = !findLinks(d.text).empty();
+				const bool enter = ui.textField(field, {c.x, c.y, c.w - 48, 40}, d.text, "https://…  paste one or more links", "link");
+				const bool plus = ui.iconButton(ui.id("al-plus"), {c.right() - 40, c.y, 40, 40}, "plus", "Add to the list (Enter)", typed ? t.accent : t.textDim);
+				bool submitAll = false;
+				if ((enter || plus) && typed)
+				{
+					take(d.text);
+					d.text.clear();
+					ui.focus(field);
+				}
+				else if (enter && trim(d.text).empty() && !d.links.empty())
+				{
+					submitAll = true; // Enter on an empty field adds the list
+				}
+				float y = c.y + 50;
+				int removeAt = -1;
+				for (size_t i = 0; i < shown; ++i)
+				{
+					const size_t idx = d.links.size() - shown + i; // newest at the bottom, older ones fold into "more"
+					const Rect row{c.x, y, c.w, rowH - 4};
+					g.fillRect(row, t.surface2, t.radius);
+					g.textIn(FontWeight::Regular, 13, {row.x + 10, row.y, row.w - 48, row.h}, d.links[idx], t.text, 0, true);
+					if (ui.iconButton(ui.id("al-remove", uint64_t(idx)), {row.right() - 30, row.y + 1, 26, 26}, "close", "Remove", t.textDim))
+					{
+						removeAt = int(idx);
+					}
+					y += rowH;
+				}
+				if (d.links.size() > maxRows)
+				{
+					g.textIn(FontWeight::Regular, 12, {c.x, y, c.w, 18}, "… and " + std::to_string(d.links.size() - maxRows) + " more above", t.textDim);
+					y += 22;
+				}
+				if (removeAt >= 0)
+				{
+					d.links.erase(d.links.begin() + removeAt);
+				}
+				if (!d.links.empty())
+				{
+					y += 10;
+				}
+				g.textBlock(FontWeight::Regular, 12, {c.x, y, c.w, 46}, "Direct links to JPG, PNG, GIF or videos from any site; a page link works when the page shares its picture or video. "
+					"Each file is downloaded, added like one from disk and uploaded to the gallery's hosts.", t.textDim);
+				const size_t count = d.links.size() + (typed ? findLinks(d.text).size() : 0);
+				const std::string label = count > 1 ? "Add " + std::to_string(count) + " links" : "Add";
+				const bool ok = count > 0 && gal.has_value();
+				const int f = footer(ui, c, label.c_str(), ok, false);
+				if (ok && (f == 1 || submitAll))
+				{
+					take(d.text); // a link still in the field counts too
+					app.addFiles(d.targetId, d.links);
+					d.links.clear();
+					d.text.clear();
+					app.closeDialog();
+					ui.blur();
+				}
+				else if (f == -1 || closeReq)
+				{
+					d.links.clear();
+					app.closeDialog();
+					ui.blur();
+				}
+				break;
+			}
 			case App::Dialog::RenameImage:
 			{
 				const Rect c = frame(ui, d.title.c_str(), 440, 64 + 50 + 44 + 72, d.openedAt, uint64_t(d.kind), closeReq);

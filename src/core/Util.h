@@ -25,6 +25,8 @@ namespace cg
 	std::string urlHost(std::string_view url);
 	std::string urlPath(std::string_view url);
 	std::string percentDecode(std::string_view s);
+	bool isLink(std::string_view s); // http:// or https://
+	std::vector<std::string> findLinks(std::string_view text); // http(s) links in pasted or dropped text, in order, no repeats
 	int naturalCompare(std::string_view a, std::string_view b);
 	std::vector<uint32_t> utf8Decode(std::string_view s);
 	std::string utf8Encode(uint32_t cp);

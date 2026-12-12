@@ -1247,3 +1247,18 @@ TEST_CASE("utilities")
 	CHECK(sha256Hex(std::string("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 	CHECK(newUuid().size() == 36);
 }
+
+TEST_CASE("links in pasted text")
+{
+	CHECK(isLink("HTTPS://example.com/a.jpg"));
+	CHECK_FALSE(isLink("/home/me/a.jpg"));
+	CHECK(findLinks("https://a.com/1.jpg https://b.com/2.png").size() == 2);
+	// pasted lines lose their breaks, the next link still starts a new one
+	const auto glued = findLinks("https://a.com/1.jpghttps://b.com/2.mp4");
+	REQUIRE(glued.size() == 2);
+	CHECK(glued[0] == "https://a.com/1.jpg");
+	CHECK(glued[1] == "https://b.com/2.mp4");
+	CHECK(findLinks("see <a href=\"http://x.org/p.gif\">here</a>") == std::vector<std::string>{"http://x.org/p.gif"});
+	CHECK(findLinks("https://a.com/1.jpg\nhttps://a.com/1.jpg").size() == 1);
+	CHECK(findLinks("no links, just https:// alone").empty());
+}
