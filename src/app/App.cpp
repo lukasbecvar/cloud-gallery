@@ -25,6 +25,7 @@ namespace cg
 		std::string id, source;
 		std::vector<MediaPart> parts; // video upload parts, hashed on the import worker
 		std::string mediaUrl, rawSha; // link-only: the file at the link and its checksum (differs when the import converted it)
+		bool ranges = false; // link-only video: its server answers byte ranges, it streams
 	};
 
 	namespace
@@ -277,71 +278,70 @@ namespace cg
 			return pages;
 		}
 
-		struct LinkDownload
+		struct LinkTarget
 		{
-			std::string path, name, type, error; // type: content type without parameters
-			std::string url; // the file's own link (a page link resolves to it)
+			std::string url, type, name, error; // url: the file itself, type: content type without parameters
+			int64_t size = -1; // -1 = the server did not say
+			bool ranges = false; // the server answers byte ranges, a video can stream from it
 		};
 
-		// downloads a link for import; a web page is followed once to the image or video it shares (og:video, og:image)
-		LinkDownload downloadLink(const std::string &url, const std::string &dir, const std::string &id)
+		// where a link leads without fetching the file: the file itself, or the picture or video a web page shares (og:video, og:image)
+		LinkTarget resolveMedia(HttpSession &http, const std::string &url, const std::string &id)
 		{
-			LinkDownload d;
-			makeDirs(dir);
-			HttpSession http;
+			LinkTarget t;
 			std::string current = url, pageName;
 			for (int hop = 0; hop < 2; ++hop)
 			{
-				const std::string tmp = joinPath(dir, id + ".link");
-				const HttpResponse r = http.getToFile(current, tmp, {}, 0); // no total limit, big videos take a while
+				const HttpResponse r = http.probe(current, &t.size, &t.ranges);
 				if (!r.ok())
 				{
-					removeFile(tmp);
-					d.error = r.networkFailed() ? "download failed: " + r.error : "download failed: HTTP " + std::to_string(r.status);
-					return d;
+					t.error = r.networkFailed() ? "cannot open the link: " + r.error : "cannot open the link: HTTP " + std::to_string(r.status);
+					return t;
 				}
 				const std::string type = toLower(trim(r.contentType.substr(0, r.contentType.find(';'))));
 				if (type == "text/html" || type == "application/xhtml+xml")
 				{
-					std::string media;
-					if (hop == 0 && fileSize(tmp) <= 8 * 1024 * 1024)
+					if (hop > 0)
 					{
-						if (const auto bytes = readFile(tmp))
+						break;
+					}
+					const HttpResponse page = http.get(current);
+					if (!page.ok())
+					{
+						t.error = page.networkFailed() ? "cannot open the page: " + page.error : "cannot open the page: HTTP " + std::to_string(page.status);
+						return t;
+					}
+					const HtmlDocument doc(page.body);
+					std::string media;
+					for (const char *key : {"og:video:secure_url", "og:video:url", "og:video", "og:image:secure_url", "og:image:url", "og:image", "twitter:image"})
+					{
+						media = trim(doc.metaContent(key));
+						if (!media.empty())
 						{
-							const HtmlDocument doc(std::string(bytes->begin(), bytes->end()));
-							for (const char *key : {"og:video:secure_url", "og:video:url", "og:video", "og:image:secure_url", "og:image:url", "og:image", "twitter:image"})
-							{
-								media = trim(doc.metaContent(key));
-								if (!media.empty())
-								{
-									break;
-								}
-							}
-							// the original file name, when the page shows it on the picture (imgbox: title="photo.jpg")
-							const auto shown = doc.root().findFirst([&media](const HtmlDocument::Node &n) { return (n.tag() == "img" || n.tag() == "video") && n.attr("src") == media && !n.attr("title").empty(); });
-							if (!shown.isNull())
-							{
-								const std::string title = linkFileName("https://x/" + shown.attr("title"));
-								if (isImageFile(title) || isVideoFile(title))
-								{
-									pageName = title;
-								}
-							}
+							break;
 						}
 					}
-					removeFile(tmp);
 					if (media.empty())
 					{
-						d.error = "the link opens a web page, not a photo or video";
-						return d;
+						t.error = "the link opens a web page, not a photo or video";
+						return t;
 					}
-					current = resolveLink(r.url.empty() ? current : r.url, media);
+					// the original file name, when the page shows it on the picture (imgbox: title="photo.jpg")
+					const auto shown = doc.root().findFirst([&media](const HtmlDocument::Node &n) { return (n.tag() == "img" || n.tag() == "video") && n.attr("src") == media && !n.attr("title").empty(); });
+					if (!shown.isNull())
+					{
+						const std::string title = linkFileName("https://x/" + shown.attr("title"));
+						if (isImageFile(title) || isVideoFile(title))
+						{
+							pageName = title;
+						}
+					}
+					current = resolveLink(page.url.empty() ? current : page.url, media);
 					log::info("import", "page " + url + " shares " + current);
 					continue;
 				}
-				d.path = tmp;
-				d.type = type;
-				d.url = current;
+				t.url = current;
+				t.type = type;
 				std::string name = pageName.empty() ? linkFileName(current) : pageName;
 				if (name.empty())
 				{
@@ -356,11 +356,34 @@ namespace cg
 				{
 					name += "." + typed; // the suffix tells videos apart and sets their type
 				}
-				d.name = name;
-				return d;
+				t.name = name;
+				return t;
 			}
-			d.error = "the link opens a web page, not a photo or video";
-			return d;
+			t.error = "the link opens a web page, not a photo or video";
+			return t;
+		}
+
+		// the file of a resolved link, in a folder of its own so no staged name can ever be the same file
+		std::string downloadMedia(HttpSession &http, const LinkTarget &t, const std::string &dir, const std::string &id, std::string &error)
+		{
+			const std::string folder = joinPath(dir, "links");
+			makeDirs(folder);
+			const std::string tmp = joinPath(folder, id);
+			const HttpResponse r = http.getToFile(t.url, tmp, {}, 0); // no total limit, big videos take a while; quitting aborts it
+			if (!r.ok())
+			{
+				removeFile(tmp);
+				error = r.networkFailed() ? "download failed: " + r.error : "download failed: HTTP " + std::to_string(r.status);
+				return {};
+			}
+			return tmp;
+		}
+
+		// stands in for the checksum of a link-only video nobody downloaded: cache and poster names, duplicates of the same link
+		std::string linkChecksum(const std::string &url)
+		{
+			const std::string key = "link:" + url;
+			return sha256Hex(reinterpret_cast<const uint8_t *>(key.data()), key.size());
 		}
 	}
 
@@ -1074,6 +1097,17 @@ namespace cg
 		{
 			taken.insert(toLower(img.originalFilename));
 		}
+		for (const auto &[imageId, rows] : m_db.imageHostsForGallery(galleryId))
+		{
+			for (const ImageHostRow &h : rows)
+			{
+				if (h.hostId == kLinkHostId)
+				{
+					taken.insert(h.imageUrl);
+					taken.insert(h.pageUrl);
+				}
+			}
+		}
 		for (const auto &b : m_imports)
 		{
 			if (b->galleryId == galleryId)
@@ -1160,27 +1194,55 @@ namespace cg
 			const bool video = isVideoFile(startsWith(path, "content:") ? percentDecode(display) : path);
 			m_importPool->submit([=]
 			{
-				ImportResult r{{}, id, path, {}, {}, {}};
+				ImportResult r{{}, id, path, {}, {}, {}, false};
+				auto finish = [&batch, &r]
+				{
+					std::lock_guard l(batch->mutex);
+					batch->ready.push_back(std::move(r));
+				};
 				std::string source = path, name = display, downloaded;
 				bool isVideo = video;
 				if (isLink(path))
 				{
-					// links are downloaded first, then imported like a file from disk
-					const LinkDownload dl = downloadLink(path, staging, id);
-					if (!dl.error.empty())
+					HttpSession http;
+					const LinkTarget target = resolveMedia(http, path, id);
+					if (!target.error.empty())
 					{
-						r.p.error = dl.error;
-						std::lock_guard l(batch->mutex);
-						batch->ready.push_back(std::move(r));
+						r.p.error = target.error;
+						finish();
 						return;
 					}
-					source = downloaded = dl.path;
-					name = dl.name;
-					isVideo = startsWith(dl.type, "video/") || isVideoFile(name);
+					name = target.name;
+					isVideo = startsWith(target.type, "video/") || isVideoFile(name);
 					if (linkOnly)
 					{
-						r.mediaUrl = dl.url;
-						r.rawSha = sha256FileRange(dl.path, 0, fileSize(dl.path));
+						r.mediaUrl = target.url;
+					}
+					if (linkOnly && isVideo)
+					{
+						// nothing is downloaded: the video stays at its link and streams from it when played
+						r.ranges = target.ranges;
+						r.p.ok = true;
+						r.p.originalFilename = name;
+						r.p.mime = videoMime(toLower(fileSuffix(name)));
+						r.p.sizeBytes = std::max<int64_t>(0, target.size);
+						r.p.sha256 = linkChecksum(target.url);
+						finish();
+						return;
+					}
+					// otherwise downloaded first, then imported like a file from disk
+					std::string error;
+					downloaded = downloadMedia(http, target, staging, id, error);
+					if (downloaded.empty())
+					{
+						r.p.error = error;
+						finish();
+						return;
+					}
+					source = downloaded;
+					if (linkOnly)
+					{
+						r.rawSha = sha256FileRange(downloaded, 0, fileSize(downloaded));
 					}
 				}
 				r.p = isVideo ? prepareVideo(source, name, staging, id) : prepareImage(source, name, staging, id, opts);
@@ -1209,8 +1271,7 @@ namespace cg
 						r.p.error = "cannot split the video into upload parts";
 					}
 				}
-				std::lock_guard l(batch->mutex);
-				batch->ready.push_back(std::move(r));
+				finish();
 			});
 		}
 	}
@@ -1234,6 +1295,7 @@ namespace cg
 				struct Source
 				{
 					std::string mediaUrl, pageUrl, rawSha;
+					bool ranges = false;
 				};
 				std::map<std::string, Source> links; // link-only: image id -> where it stays
 				for (ImportResult &r : ready)
@@ -1247,6 +1309,18 @@ namespace cg
 					{
 						removeFile(r.p.stagedPath);
 						continue;
+					}
+					if (isLink(r.source))
+					{
+						// a link to what this gallery already has: skipped like a file name it already has
+						const auto there = m_db.imagesWithSha(r.p.sha256);
+						const bool inGallery = std::any_of(there.begin(), there.end(), [&](const ImageRow &x) { return x.galleryId == b.galleryId; });
+						if (inGallery || b.shas.count(r.p.sha256))
+						{
+							removeFile(r.p.stagedPath);
+							++b.alreadyThere;
+							continue;
+						}
 					}
 					// same bytes already in the library: add, but warn
 					if (const auto same = b.shas.find(r.p.sha256); same != b.shas.end())
@@ -1273,7 +1347,7 @@ namespace cg
 					row.stagedPath = r.p.stagedPath;
 					if (b.linkOnly)
 					{
-						links[row.id] = {r.mediaUrl, r.source, r.rawSha};
+						links[row.id] = {r.mediaUrl, r.source, r.rawSha, r.ranges};
 					}
 					if (isVideoMime(row.mime) && !b.linkOnly) // link-only videos have no upload parts
 					{
@@ -1303,7 +1377,11 @@ namespace cg
 							h.status = HostStatus::Ok;
 							h.attempts = 1;
 							h.imageUrl = src->second.mediaUrl;
-							h.pageUrl = src->second.pageUrl != src->second.mediaUrl ? src->second.pageUrl : std::string();
+							h.pageUrl = src->second.pageUrl; // the link as added, a later add of the same link is skipped
+							if (isVideoMime(row.mime) && row.stagedPath.empty())
+							{
+								h.extra["ranges"] = src->second.ranges; // not downloaded: streams when the server answers ranges
+							}
 							if (!src->second.rawSha.empty() && src->second.rawSha != row.sha256)
 							{
 								h.variantSha = src->second.rawSha; // converted on import: the link serves other bytes of the same picture
@@ -2161,6 +2239,7 @@ namespace cg
 		m_dialog.targetId = galleryId;
 		m_dialog.text.clear();
 		m_dialog.links = std::move(links);
+		m_dialog.linkOnly = false; // keeping media only at the links is chosen every time, never carried over
 		openDialog(Dialog::AddLinks);
 	}
 
@@ -2822,11 +2901,26 @@ namespace cg
 		}
 		const auto parts = m_db.mediaParts(imageId);
 		const auto links = m_db.partHostsForImage(imageId);
-		if (parts.empty() || !validPartLayout(parts, img->sizeBytes))
+		std::vector<RemotePart> remote;
+		if (parts.empty())
+		{
+			// link-only video: one range-readable file at its link
+			for (const ImageHostRow &h : m_db.imageHosts(imageId))
+			{
+				if (h.hostId == kLinkHostId && h.status == HostStatus::Ok && !h.imageUrl.empty() && h.extra.value("ranges", false) && img->sizeBytes > 0)
+				{
+					remote.push_back({0, img->sizeBytes, h.imageUrl});
+				}
+			}
+			if (remote.empty())
+			{
+				return nullptr; // played after a full download instead
+			}
+		}
+		else if (!validPartLayout(parts, img->sizeBytes))
 		{
 			return nullptr;
 		}
-		std::vector<RemotePart> remote;
 		for (const MediaPart &p : parts)
 		{
 			const auto link = std::find_if(links.begin(), links.end(), [&](const PartHostRow &h) { return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); });
@@ -2980,7 +3074,9 @@ namespace cg
 				removeFile(temp);
 				return fail("Downloading the video from its link failed: " + (r.networkFailed() ? r.error : "HTTP " + std::to_string(r.status)));
 			}
-			if (sha256FileRange(temp, 0, fileSize(temp)) != img.sha256)
+			// added without a download: nothing to compare with, the link is the source of truth
+			const bool unverified = img.sha256 == linkChecksum(job.sourceUrl);
+			if (!unverified && sha256FileRange(temp, 0, fileSize(temp)) != img.sha256)
 			{
 				removeFile(temp);
 				return fail("The video at its link has changed or is gone: " + job.sourceUrl);

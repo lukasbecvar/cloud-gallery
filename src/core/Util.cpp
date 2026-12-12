@@ -252,7 +252,19 @@ namespace cg
 			{
 				++end;
 			}
-			std::string link(text.substr(start, end - start));
+			std::string link = replaceAll(std::string(text.substr(start, end - start)), "&amp;", "&"); // dropped HTML
+			// sentence punctuation after a link is not part of it, a closing bracket only when the link has no opening one
+			while (!link.empty())
+			{
+				const char last = link.back();
+				const bool unmatched = (last == ')' && std::count(link.begin(), link.end(), '(') < std::count(link.begin(), link.end(), ')'))
+					|| (last == ']' && std::count(link.begin(), link.end(), '[') < std::count(link.begin(), link.end(), ']'));
+				if (std::string_view(".,;:!?").find(last) == std::string_view::npos && !unmatched)
+				{
+					break;
+				}
+				link.pop_back();
+			}
 			if (link.size() > (start == b ? 8u : 7u) && std::find(out.begin(), out.end(), link) == out.end())
 			{
 				out.push_back(std::move(link));

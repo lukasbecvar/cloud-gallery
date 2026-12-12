@@ -1261,4 +1261,7 @@ TEST_CASE("links in pasted text")
 	CHECK(findLinks("see <a href=\"http://x.org/p.gif\">here</a>") == std::vector<std::string>{"http://x.org/p.gif"});
 	CHECK(findLinks("https://a.com/1.jpg\nhttps://a.com/1.jpg").size() == 1);
 	CHECK(findLinks("no links, just https:// alone").empty());
+	CHECK(findLinks("(see https://a.com/x.jpg).") == std::vector<std::string>{"https://a.com/x.jpg"});
+	CHECK(findLinks("https://en.wikipedia.org/wiki/Foo_(bar), ok") == std::vector<std::string>{"https://en.wikipedia.org/wiki/Foo_(bar)"});
+	CHECK(findLinks("<a href=\"https://x.org/p?a=1&amp;b=2\">") == std::vector<std::string>{"https://x.org/p?a=1&b=2"});
 }

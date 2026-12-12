@@ -5,6 +5,8 @@
 #include <curl/curl.h>
 #include <mbedtls/build_info.h>
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 #include <atomic>
 #include <cstdio>
 #include <mutex>
@@ -49,6 +51,52 @@ namespace cg
 				(*fn)(int64_t(ulnow), int64_t(ultotal));
 			}
 			return 0;
+		}
+
+		struct Probe
+		{
+			std::string body;
+			int64_t total = -1, length = -1;
+			bool ranges = false;
+		};
+
+		size_t probeHeader(char *ptr, size_t size, size_t n, void *userdata)
+		{
+			auto *pr = static_cast<Probe *>(userdata);
+			std::string line(ptr, size * n);
+			for (char &ch : line)
+			{
+				ch = char(std::tolower(static_cast<unsigned char>(ch)));
+			}
+			if (line.rfind("http/", 0) == 0)
+			{
+				*pr = Probe(); // next response after a redirect
+			}
+			else if (line.rfind("content-range:", 0) == 0)
+			{
+				const size_t slash = line.find('/');
+				if (slash != std::string::npos && line.find("bytes", 14) != std::string::npos)
+				{
+					pr->ranges = true;
+					pr->total = std::atoll(line.c_str() + slash + 1) > 0 ? std::atoll(line.c_str() + slash + 1) : -1;
+				}
+			}
+			else if (line.rfind("content-length:", 0) == 0)
+			{
+				pr->length = std::atoll(line.c_str() + 15);
+			}
+			return size * n;
+		}
+
+		size_t probeBody(char *ptr, size_t size, size_t n, void *userdata)
+		{
+			auto *pr = static_cast<Probe *>(userdata);
+			if (pr->body.size() >= 64 * 1024)
+			{
+				return 0; // enough, a server without ranges would send the whole file
+			}
+			pr->body.append(ptr, size * n);
+			return size * n;
 		}
 
 		struct Transfer
@@ -280,6 +328,40 @@ namespace cg
 			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
 		}
 		return d->perform(c, body, hdrs);
+	}
+
+	HttpResponse HttpSession::probe(const std::string &url, int64_t *size, bool *ranges)
+	{
+		std::string unused;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, kPageTimeoutMs, &unused, &hdrs, {{"Range", "bytes=0-0"}});
+		curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
+		curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0)); // the size is what we ask for, the body is cut anyway
+		Probe pr;
+		curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, &probeHeader);
+		curl_easy_setopt(c, CURLOPT_HEADERDATA, &pr);
+		curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, &probeBody);
+		curl_easy_setopt(c, CURLOPT_WRITEDATA, &pr);
+		HttpResponse r;
+		const CURLcode rc = curl_easy_perform(c);
+		curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r.status);
+		if (rc != CURLE_OK && !(rc == CURLE_WRITE_ERROR && r.status > 0)) // a cut body is not an error
+		{
+			r.error = curl_easy_strerror(rc);
+			r.status = 0;
+		}
+		char *eff = nullptr;
+		curl_easy_getinfo(c, CURLINFO_EFFECTIVE_URL, &eff);
+		r.url = eff ? eff : url;
+		char *ct = nullptr;
+		curl_easy_getinfo(c, CURLINFO_CONTENT_TYPE, &ct);
+		r.contentType = ct ? ct : "";
+		curl_slist_free_all(hdrs);
+		curl_easy_cleanup(c);
+		r.body = std::move(pr.body);
+		*ranges = r.status == 206 && pr.ranges;
+		*size = r.status == 206 ? pr.total : pr.length;
+		return r;
 	}
 
 	HttpResponse HttpSession::postForm(const std::string &url, const Form &form, const Headers &headers)

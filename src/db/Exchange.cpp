@@ -67,7 +67,9 @@ namespace cg
 			Json imgs = Json::array();
 			for (const ImageRow &img : this->images(g.id))
 			{
-				const bool video = img.mime.rfind("video/", 0) == 0;
+				const auto ownHosts = byImage.find(img.id);
+				const bool atLink = ownHosts != byImage.end() && std::any_of(ownHosts->second.begin(), ownHosts->second.end(), [](const ImageHostRow &h) { return h.hostId == kLinkHostId; });
+				const bool video = img.mime.rfind("video/", 0) == 0 && !atLink; // a link-only video is exported like a photo: its one link
 				Json item = {{"id", img.id}, {"position", img.position}, {"original_filename", img.originalFilename}, {"sha256", img.sha256}, {"mime", img.mime},
 					{"width", img.width}, {"height", img.height}, {"size_bytes", img.sizeBytes}, {"created_at", img.createdAt}};
 				if (video)
@@ -242,7 +244,8 @@ namespace cg
 					++st.imagesAdded;
 				}
 
-				if (video)
+				const bool hasParts = im.contains("parts") && im["parts"].is_array() && !im["parts"].empty();
+				if (video && hasParts)
 				{
 					// split video: every byte range and its links
 					if (im.contains("parts") && im["parts"].is_array())
@@ -318,9 +321,9 @@ namespace cg
 				for (const Json &l : im["hosts"])
 				{
 					const std::string hostId = jstr(l, "host_id");
-					if (hostId.empty() || isVideoHost(hostId))
+					if (hostId.empty() || isVideoHost(hostId) || (video && hostId != kLinkHostId))
 					{
-						continue; // photo links on Catbox (older exports) are dropped
+						continue; // photo links on Catbox (older exports) are dropped, a video without parts has only its source link
 					}
 					auto it = std::find_if(localHosts.begin(), localHosts.end(), [&](const ImageHostRow &h) { return h.hostId == hostId; });
 					if (it != localHosts.end() && it->status == HostStatus::Ok)
