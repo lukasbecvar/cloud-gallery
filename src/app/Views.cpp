@@ -1441,7 +1441,7 @@ namespace cg
 				g.textIn(FontWeight::Regular, 12, {rx - dateW, row.y, dateW, row.h}, formatDateTime(it.row.createdAt), t.textDim);
 			}
 			const std::string st = it.state();
-			const Color dot = st == "ok" ? t.success : st == "failed" ? t.danger : st == "partial" ? t.warning : t.accent;
+			const Color dot = st == "ok" ? t.success : st == "failed" ? t.danger : st == "partial" ? t.warning : st == "cancelled" ? t.textDim : t.accent;
 			const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
 			const std::string cnt = std::to_string(it.okHosts()) + "/" + std::to_string(total);
 			const std::string label = st == "ok" ? "Backed up " + cnt : st == "failed" ? "Failed" : st == "partial" ? "Partial " + cnt : "Uploading " + cnt;
@@ -1664,8 +1664,8 @@ namespace cg
 
 	namespace
 	{
-		constexpr float kTrHeader = 56, kTrRow = 58, kTrMore = 34, kTrFailed = 64, kTrEmpty = 52, kTrPad = 10;
-		constexpr size_t kTrMaxRows = 7;
+		constexpr float kTrHeader = 56, kTrRow = 58, kTrMore = 34, kTrFailed = 64, kTrEmpty = 52, kTrPad = 10, kTrQueueHead = 30, kTrQueueRow = 40;
+		constexpr size_t kTrMaxRows = 7, kTrQueueRows = 6;
 	}
 
 	Rect Views::transfersRect(App &app, Ui &ui)
@@ -1681,14 +1681,18 @@ namespace cg
 			const size_t active = app.m_queue->active().size();
 			const size_t rows = std::min(active, kTrMaxRows);
 			h += rows == 0 ? kTrEmpty : float(rows) * kTrRow;
-			h += app.m_statPending > int(active) ? kTrMore : 0;
+			const size_t waiting = app.waitingUploads().size(), queued = std::min(waiting, kTrQueueRows);
+			h += queued > 0 ? kTrQueueHead + float(queued) * kTrQueueRow : 0;
+			h += waiting > queued ? kTrMore : 0;
 			h += app.m_statFailed > 0 ? kTrFailed : 0;
 		}
 		else
 		{
 			const size_t rows = std::min(app.runningDownloads().size(), kTrMaxRows) + (app.m_loader->downloadingCount() > 0 ? 1 : 0);
 			h += rows == 0 ? kTrEmpty : float(rows) * kTrRow;
-			h += app.downloadsWaiting() > 0 ? kTrMore : 0;
+			const size_t queued = app.queuedDownloads(kTrQueueRows).size();
+			h += queued > 0 ? kTrQueueHead + float(queued) * kTrQueueRow : 0;
+			h += app.downloadsWaiting() > int(queued) ? kTrMore : 0;
 		}
 		h = std::min(h, ui.H - kStatusH - 60);
 		// above the status bar with a gap
@@ -1729,8 +1733,19 @@ namespace cg
 			const int waiting = app.downloadsWaiting();
 			sub = n > 0 ? std::to_string(n) + " running" + (waiting > 0 ? " · " + std::to_string(waiting) + " waiting" : "") : waiting > 0 ? std::to_string(waiting) + " waiting" : "Idle";
 		}
-		g.textIn(FontWeight::SemiBold, 16, {r.x + 56, r.y + 9, r.w - 210, 22}, uploads ? "Uploads" : "Downloads", t.text);
-		g.textIn(FontWeight::Regular, 13, {r.x + 56, r.y + 29, r.w - 210, 18}, sub, t.textDim);
+		g.textIn(FontWeight::SemiBold, 16, {r.x + 56, r.y + 9, r.w - 300, 22}, uploads ? "Uploads" : "Downloads", t.text);
+		g.textIn(FontWeight::Regular, 13, {r.x + 56, r.y + 29, r.w - 300, 18}, sub, t.textDim);
+		// cancel everything, next to pause
+		const bool anything = uploads ? app.m_statPending > 0 : !app.runningDownloads().empty() || app.downloadsWaiting() > 0;
+		const Rect cancelR{r.right() - (uploads ? 246 : 154), r.y + 12, 88, 32};
+		if (anything && ui.button(ui.id("tr-cancel"), cancelR, "Cancel", "close", ButtonStyle::Ghost))
+		{
+			uploads ? app.cancelAllUploads() : app.cancelAllDownloads();
+		}
+		if (anything && ui.hovering(cancelR))
+		{
+			ui.tooltip(uploads ? "Stop every running upload and empty the queue" : "Stop the running video downloads and empty the queue");
+		}
 		if (uploads)
 		{
 			const bool paused = app.m_queue->paused();
@@ -1750,18 +1765,38 @@ namespace cg
 		const float x = r.x + 18, w = r.w - 36;
 		g.pushClip(r);
 		// one transfer: name, detail and percentage, bar
-		auto row = [&](const std::string &name, const std::string &detail, float value, bool indeterminate)
+		// returns true when its stop button was clicked (stopId 0: no button)
+		auto row = [&](const std::string &name, const std::string &detail, float value, bool indeterminate, Ui::Id stopId = 0)
 		{
+			const float stopW = stopId ? 30.f : 0.f;
 			const std::string pct = indeterminate ? std::string() : std::to_string(int(std::lround(std::clamp(value, 0.f, 1.f) * 100))) + " %";
 			const float pctW = pct.empty() ? 0.f : g.textWidth(FontWeight::SemiBold, 14, pct) + 4;
-			g.textIn(FontWeight::Regular, 14, {x, y + 6, w - pctW - 12, 20}, name, t.text, 0, true);
+			g.textIn(FontWeight::Regular, 14, {x, y + 6, w - pctW - stopW - 12, 20}, name, t.text, 0, true);
 			if (!pct.empty())
 			{
-				g.textIn(FontWeight::SemiBold, 14, {x + w - pctW, y + 6, pctW, 20}, pct, t.text, 2);
+				g.textIn(FontWeight::SemiBold, 14, {x + w - pctW - stopW, y + 6, pctW, 20}, pct, t.text, 2);
 			}
+			const bool stop = stopId && ui.iconButton(stopId, {x + w - 26, y + 3, 26, 26}, "close", "Stop", t.textDim);
 			g.textIn(FontWeight::Regular, 13, {x, y + 26, w, 18}, detail, t.textDim, 0, true);
 			miniBar(ui, {x, y + 47, w, 5}, value, indeterminate);
 			y += kTrRow;
+			return stop;
+		};
+		// waiting items, each can leave the queue
+		auto queueHead = [&](const char *title)
+		{
+			g.fillRect({x - 6, y + 4, w + 12, 1}, t.border);
+			g.text(FontWeight::SemiBold, 11, x, y + 12, title, t.textDim);
+			y += kTrQueueHead;
+		};
+		auto queued = [&](const std::string &name, const std::string &detail, Ui::Id removeId)
+		{
+			const float nameW = std::min(g.textWidth(FontWeight::Regular, 14, name) + 4, (w - 40) * 0.6f);
+			g.textIn(FontWeight::Regular, 14, {x, y, nameW, kTrQueueRow - 6}, name, t.text, 0, true);
+			g.textIn(FontWeight::Regular, 12, {x + nameW + 10, y, w - nameW - 50, kTrQueueRow - 6}, detail, t.textDim, 0, true);
+			const bool remove = ui.iconButton(removeId, {x + w - 26, y + (kTrQueueRow - 6) / 2 - 13, 26, 26}, "close", "Remove from the queue", t.textDim);
+			y += kTrQueueRow;
+			return remove;
 		};
 		auto empty = [&](const char *text)
 		{
@@ -1774,16 +1809,40 @@ namespace cg
 			for (size_t i = 0; i < active.size() && i < kTrMaxRows; ++i)
 			{
 				const auto &a = active[i];
-				row(a.filename, "to " + app.hostName(a.hostId), float(a.progress()), false);
+				const bool stopping = *a.cancel;
+				if (row(a.filename, stopping ? "stopping…" : "to " + app.hostName(a.hostId), float(a.progress()), false, stopping ? 0 : ui.id("tr-stop-up", std::hash<std::string>{}(a.key))))
+				{
+					app.m_queue->cancel(a.key);
+				}
 			}
 			if (active.empty())
 			{
 				empty(app.m_queue->paused() ? "Uploads are paused" : app.m_statPending > 0 ? "Waiting for a free slot…" : "Nothing is uploading");
 			}
-			if (app.m_statPending > int(active.size()))
+			const std::vector<WaitingUpload> waiting = app.waitingUploads();
+			const size_t shown = std::min(waiting.size(), kTrQueueRows);
+			if (shown > 0)
 			{
-				const int more = app.m_statPending - int(active.size());
-				g.textIn(FontWeight::Regular, 13, {x, y, w, kTrMore - 8}, "+ " + std::to_string(more) + " more waiting in the queue", t.textDim);
+				queueHead("QUEUE");
+			}
+			for (size_t i = 0; i < shown; ++i)
+			{
+				const WaitingUpload &q = waiting[i];
+				std::vector<std::string> names;
+				for (const std::string &h : q.hosts)
+				{
+					names.push_back(app.hostName(h));
+				}
+				const bool video = isVideoMime(q.mime);
+				const std::string detail = "→ " + join(names, ", ") + (video ? "  ·  " + std::to_string(q.copies) + (q.copies == 1 ? " part" : " parts") : "");
+				if (queued(q.filename, detail, ui.id("tr-drop-up", std::hash<std::string>{}(q.imageId))))
+				{
+					app.cancelUpload(q.imageId);
+				}
+			}
+			if (waiting.size() > shown)
+			{
+				g.textIn(FontWeight::Regular, 13, {x, y, w, kTrMore - 8}, "+ more waiting in the queue (" + std::to_string(app.m_statPending) + " copies left in all)", t.textDim);
 				y += kTrMore;
 			}
 			// real failures only, failed extra hosts are not listed
@@ -1817,7 +1876,10 @@ namespace cg
 				const VideoRestore &d = *videos[i];
 				const int parts = d.parts.load();
 				const std::string detail = "Part " + std::to_string(std::clamp(d.part.load(), 1, std::max(1, parts))) + "/" + std::to_string(parts) + "  ·  " + formatSize(d.received.load()) + " / " + formatSize(d.total.load());
-				row(d.name, detail, d.progress(), false);
+				if (row(d.name, detail, d.progress(), false, ui.id("tr-stop-down", uint64_t(reinterpret_cast<uintptr_t>(&d)))))
+				{
+					app.cancelDownload(&d);
+				}
 			}
 			if (photos > 0)
 			{
@@ -1829,9 +1891,21 @@ namespace cg
 			{
 				empty(waiting > 0 ? "Waiting for a free slot…" : "Nothing is downloading");
 			}
-			if (waiting > 0)
+			const auto list = app.queuedDownloads(kTrQueueRows);
+			if (!list.empty())
 			{
-				g.textIn(FontWeight::Regular, 13, {x, y, w, kTrMore - 8}, "+ " + std::to_string(waiting) + " more waiting in the queue", t.textDim);
+				queueHead("QUEUE");
+			}
+			for (const App::QueuedDownload &q : list)
+			{
+				if (queued(q.name, q.video ? "video into the cache" : "original into the cache", ui.id("tr-drop-down", std::hash<std::string>{}(q.imageId))))
+				{
+					app.dropQueuedDownload(q.imageId);
+				}
+			}
+			if (waiting > int(list.size()))
+			{
+				g.textIn(FontWeight::Regular, 13, {x, y, w, kTrMore - 8}, "+ " + std::to_string(waiting - int(list.size())) + " more waiting in the queue", t.textDim);
 				y += kTrMore;
 			}
 		}

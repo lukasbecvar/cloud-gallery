@@ -22,10 +22,16 @@ namespace cg
 	{
 		std::once_flag g_initOnce;
 		std::atomic<bool> g_abort{false}; // app shutdown: every transfer stops
+		thread_local const std::atomic<bool> *t_cancel = nullptr; // this thread's transfer was cancelled
+
+		bool stopped()
+		{
+			return g_abort || (t_cancel && t_cancel->load());
+		}
 
 		int abortCb(void *, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
 		{
-			return g_abort ? 1 : 0;
+			return stopped() ? 1 : 0;
 		}
 
 		size_t writeBody(char *ptr, size_t size, size_t n, void *userdata)
@@ -41,7 +47,7 @@ namespace cg
 
 		int progressCb(void *userdata, curl_off_t, curl_off_t, curl_off_t ultotal, curl_off_t ulnow)
 		{
-			if (g_abort)
+			if (stopped())
 			{
 				return 1;
 			}
@@ -108,7 +114,7 @@ namespace cg
 		int transferCb(void *userdata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t, curl_off_t)
 		{
 			auto *transfer = static_cast<Transfer *>(userdata);
-			if (g_abort || (transfer->cancel && transfer->cancel()))
+			if (stopped() || (transfer->cancel && transfer->cancel()))
 			{
 				return 1;
 			}
@@ -208,6 +214,11 @@ namespace cg
 	void HttpSession::abortAll()
 	{
 		g_abort = true;
+	}
+
+	void HttpSession::setThreadCancel(const std::atomic<bool> *flag)
+	{
+		t_cancel = flag;
 	}
 
 	HttpSession::HttpSession(): d(std::make_unique<Impl>())

@@ -114,6 +114,13 @@ namespace cg
 		ImageRow image; // same query, the scheduler needs it for every job
 	};
 
+	struct WaitingUpload // one photo or video with copies still to upload
+	{
+		std::string imageId, filename, mime;
+		std::vector<std::string> hosts; // photo hosts, or Catbox for a video
+		int copies = 0; // waiting copies, video parts for a video
+	};
+
 	struct StatusCounts
 	{
 		int pending = 0; // pending + uploading
@@ -187,6 +194,8 @@ namespace cg
 			void savePartHost(const PartHostRow &row);
 			std::vector<PartHostRow> openPartJobs() const;
 			std::vector<QueueJob> queueJobs() const;
+			std::vector<WaitingUpload> waitingUploads(int limit) const; // waiting (not running) uploads per photo or video, queue order
+			int cancelUploads(const std::string &imageId, const std::string &error); // waiting copies of one item, empty id = all; marked skipped
 
 			/**
 			  due pending jobs of one host in queue order, a page at a time

@@ -29,6 +29,8 @@ namespace cg
 			{
 				std::string imageId, hostId, galleryId, filename;
 				std::shared_ptr<std::atomic<int64_t>> sent, total;
+				std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false); // the user stopped it, the request aborts
+				std::string key; // for cancel()
 				double progress() const
 				{
 					const int64_t t = *total;
@@ -56,10 +58,16 @@ namespace cg
 			bool paused() const { return m_paused; }
 			void tick();
 			std::vector<Active> active() const;
+			static inline const std::string kCancelled = "Cancelled – not uploaded"; // error of copies the user took out of the queue
+			void cancel(const std::string &activeKey); // stops one running upload, its copy is marked cancelled
+			void cancelImage(const std::string &imageId); // running and waiting uploads of one photo or video
+			void cancelAll(); // every running and waiting upload
 			double progress(const std::string &imageId, const std::string &hostId) const;
 			double partProgress(const std::string &partId, const std::string &hostId) const;
 			int restoringCount() const { return int(m_restoring.size()); } // originals downloaded for upload
 			int restoreBacklog() const { return int(m_restoreBacklog.size()); } // cache restores waiting for a slot
+			const std::deque<ImageRow> &restoreQueue() const { return m_restoreBacklog; }
+			void dropRestore(const std::string &imageId); // a waiting cache restore, empty = all of them
 			bool busy() const { return m_dirty || !m_active.empty() || !m_creating.empty() || !m_compressing.empty() || !m_restoring.empty() || !m_restoreBacklog.empty(); }
 			void restoreCache(const ImageRow &img, bool verify = false); // async cache restore even without pending uploads, verify: check every host copy first
 			int verifyingLeft() const { return int(m_verifyIds.size()); } // photos whose host copies sync still checks

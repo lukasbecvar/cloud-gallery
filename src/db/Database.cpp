@@ -860,6 +860,64 @@ namespace cg
 		return out;
 	}
 
+	std::vector<WaitingUpload> Database::waitingUploads(int limit) const
+	{
+		std::vector<std::pair<int64_t, WaitingUpload>> all; // created_at, item
+		auto collect = [&](const char *sql)
+		{
+			Stmt s(m_db, sql);
+			s.bind(int64_t(limit));
+			while (s.step())
+			{
+				WaitingUpload w;
+				w.imageId = s.text(0);
+				w.filename = s.text(1);
+				w.mime = s.text(2);
+				w.hosts = split(s.text(3), ',');
+				w.copies = s.int32(4);
+				all.emplace_back(s.int64(5), std::move(w));
+			}
+		};
+		collect("SELECT i.id, i.original_filename, i.mime, GROUP_CONCAT(DISTINCT ih.host_id), COUNT(*), i.created_at FROM image_hosts ih JOIN images i ON i.id = ih.image_id "
+			"WHERE ih.status = 'pending' GROUP BY i.id ORDER BY i.created_at, i.position LIMIT ?");
+		collect("SELECT i.id, i.original_filename, i.mime, GROUP_CONCAT(DISTINCT ph.host_id), COUNT(*), i.created_at FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id "
+			"JOIN images i ON i.id = p.image_id WHERE ph.status = 'pending' GROUP BY i.id ORDER BY i.created_at, i.position LIMIT ?");
+		std::stable_sort(all.begin(), all.end(), [](const auto &a, const auto &b) { return a.first < b.first; });
+		std::vector<WaitingUpload> out;
+		for (auto &[at, w] : all)
+		{
+			if (int(out.size()) >= limit)
+			{
+				break;
+			}
+			out.push_back(std::move(w));
+		}
+		return out;
+	}
+
+	int Database::cancelUploads(const std::string &imageId, const std::string &error)
+	{
+		// running copies stay 'uploading', the queue marks them when their request has stopped
+		Transaction tx(m_db);
+		int changed = 0;
+		if (imageId.empty())
+		{
+			Stmt(m_db, "UPDATE image_hosts SET status = 'skipped', error = ?, next_attempt_at = NULL WHERE status = 'pending'").bind(error).run();
+			changed += sqlite3_changes(m_db);
+			Stmt(m_db, "UPDATE part_hosts SET status = 'skipped', error = ?, next_attempt_at = NULL WHERE status = 'pending'").bind(error).run();
+			changed += sqlite3_changes(m_db);
+		}
+		else
+		{
+			Stmt(m_db, "UPDATE image_hosts SET status = 'skipped', error = ?, next_attempt_at = NULL WHERE status = 'pending' AND image_id = ?").bind(error, imageId).run();
+			changed += sqlite3_changes(m_db);
+			Stmt(m_db, "UPDATE part_hosts SET status = 'skipped', error = ?, next_attempt_at = NULL WHERE status = 'pending' AND part_id IN (SELECT id FROM media_parts WHERE image_id = ?)").bind(error, imageId).run();
+			changed += sqlite3_changes(m_db);
+		}
+		tx.commit();
+		return changed;
+	}
+
 	std::vector<QueueJob> Database::dueJobs(const std::string &hostId, int64_t now, int limit, int64_t afterRowid, const std::vector<std::string> &skipGalleries) const
 	{
 		std::string skip;

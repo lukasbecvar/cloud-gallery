@@ -4,6 +4,7 @@
 #include "hosts/Providers.h"
 #include "media/Image.h"
 #include "media/Video.h"
+#include "net/Http.h"
 #include "sync/ImageLoader.h"
 #include "sync/VideoParts.h"
 #include <algorithm>
@@ -464,6 +465,7 @@ namespace cg
 		job.status = HostStatus::Uploading;
 		m_db.savePartHost(job);
 		Active a{img.id, job.hostId, img.galleryId, img.originalFilename + " part " + std::to_string(part.partIndex + 1), std::make_shared<std::atomic<int64_t>>(0), std::make_shared<std::atomic<int64_t>>(part.sizeBytes)};
+		a.key = k;
 		m_active[k] = a;
 		++m_activePerHost[job.hostId];
 		rest(job.hostId, nowMs()); // spaces the starts, also with 2 uploads per host
@@ -500,6 +502,7 @@ namespace cg
 				{
 					throw HostError(job.hostId, HostError::Kind::LocalFile, "cannot add the unique marker to this video part");
 				}
+				const HttpSession::CancelScope cancelScope(a.cancel.get());
 				up = p->upload(temp, nullptr, [a](int64_t sent, int64_t total)
 				{
 					*a.sent = sent;
@@ -537,6 +540,15 @@ namespace cg
 					m_db.savePartHost(r);
 					log::info("queue", "part upload ok " + job.hostId + " " + part.id + " #" + std::to_string(part.partIndex) + (unique ? " (unique bytes)" : ""));
 					maybeComplete(imageId);
+				}
+				else if (*a.cancel)
+				{
+					// stopped by the user: not a failure, not retried
+					r.status = HostStatus::Skipped;
+					r.error = kCancelled;
+					r.nextAttemptAt = 0;
+					m_db.savePartHost(r);
+					log::info("queue", "part upload cancelled " + job.hostId + " " + part.id);
 				}
 				else
 				{
@@ -917,6 +929,7 @@ namespace cg
 		job.status = HostStatus::Uploading;
 		m_db.saveImageHost(job);
 		Active a{img.id, job.hostId, img.galleryId, img.originalFilename, std::make_shared<std::atomic<int64_t>>(0), std::make_shared<std::atomic<int64_t>>(fileSize(path))};
+		a.key = k;
 		m_active[k] = a;
 		++m_activePerHost[job.hostId];
 		++m_activePerGalleryHost[gk];
@@ -967,6 +980,7 @@ namespace cg
 			}
 			try
 			{
+				const HttpSession::CancelScope cancelScope(a.cancel.get());
 				up = p->upload(sendPath, remote ? &*remote : nullptr, [a](int64_t sent, int64_t total)
 				{
 					*a.sent = sent;
@@ -1039,6 +1053,15 @@ namespace cg
 					ensureMinCopies(job.imageId);
 					maybeComplete(job.imageId);
 				}
+				else if (*a.cancel)
+				{
+					// stopped by the user: not a failure, not retried
+					r.status = HostStatus::Skipped;
+					r.error = kCancelled;
+					r.nextAttemptAt = 0;
+					m_db.saveImageHost(r);
+					log::info("queue", "upload cancelled " + job.hostId + " " + job.imageId);
+				}
 				else
 				{
 					r.error = err ? err->message() : "unknown upload error";
@@ -1089,6 +1112,54 @@ namespace cg
 				changed(galleryId, job.imageId);
 			});
 		});
+	}
+
+	void UploadQueue::dropRestore(const std::string &imageId)
+	{
+		std::erase_if(m_restoreBacklog, [&](const ImageRow &img) { return imageId.empty() || img.id == imageId; });
+		if (imageId.empty())
+		{
+			m_backlogIds.clear();
+			m_verifyIds.clear(); // a sync check of these is dropped with them
+		}
+		else
+		{
+			m_backlogIds.erase(imageId);
+			m_verifyIds.erase(imageId);
+		}
+	}
+
+	void UploadQueue::cancel(const std::string &activeKey)
+	{
+		if (auto it = m_active.find(activeKey); it != m_active.end())
+		{
+			*it->second.cancel = true; // the result arrives as cancelled
+		}
+	}
+
+	void UploadQueue::cancelImage(const std::string &imageId)
+	{
+		const int n = m_db.cancelUploads(imageId, kCancelled);
+		for (auto &[k, a] : m_active)
+		{
+			if (a.imageId == imageId)
+			{
+				*a.cancel = true;
+			}
+		}
+		log::info("queue", "cancelled " + std::to_string(n) + " waiting uploads of " + imageId);
+		m_dirty = true;
+	}
+
+	void UploadQueue::cancelAll()
+	{
+		const int n = m_db.cancelUploads({}, kCancelled);
+		for (auto &[k, a] : m_active)
+		{
+			*a.cancel = true;
+		}
+		log::info("queue", "cancelled " + std::to_string(n) + " waiting uploads and " + std::to_string(m_active.size()) + " running");
+		m_dirty = true;
 	}
 
 	void UploadQueue::finishJob(const std::string &k)

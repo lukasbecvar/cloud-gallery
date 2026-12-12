@@ -174,6 +174,7 @@ namespace cg
 			static std::string videoSource(const VideoJob &job, std::string *error, VideoRestore &progress); // worker only, no DB access
 			const VideoRestore *videoRestore(const std::string &imageId) const; // nullptr when none is running or recently finished
 			std::vector<const VideoRestore *> runningDownloads() const; // restores downloading parts now
+			std::string downloadImageId(const VideoRestore *restore) const;
 			bool videoRestoring(const std::string &imageId) const;
 			void expireVideoRestores();
 			void pumpVideoDownloads(); // download all: one video at a time
@@ -239,6 +240,21 @@ namespace cg
 			int64_t m_settingsSaveAt = 0; // ctrl+wheel bursts saved once settled
 			void clearFailedUploads(); // asks first, failed copies stop retrying
 			void setUploadsPaused(bool paused);
+			// transfer queues in the transfers panel
+			void cancelUpload(const std::string &imageId); // its running and waiting uploads
+			void cancelAllUploads(); // asks first
+			void cancelDownload(const VideoRestore *restore); // a running video download
+			void dropQueuedDownload(const std::string &imageId); // a video or original still waiting
+			void cancelAllDownloads(); // running video downloads and every waiting one
+			struct QueuedDownload
+			{
+				std::string imageId, name;
+				bool video = false;
+			};
+			std::vector<QueuedDownload> queuedDownloads(size_t limit) const;
+			const std::vector<WaitingUpload> &waitingUploads(); // first ones of the queue, re-read twice a second
+			std::vector<WaitingUpload> m_waitingUploads;
+			double m_waitingAt = -1;
 			void applyUploadPacing(); // speed limit, uploads per host, pause, unique uploads
 			std::string stagingDir() const; // upload staging folder
 			std::map<std::string, TexEntry> m_textures;

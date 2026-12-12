@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/Types.h"
+#include <atomic>
 #include <memory>
 #include <string>
 #include <utility>
@@ -49,6 +50,15 @@ namespace cg
 			static void setUploadLimit(int64_t bytesPerSec);
 			// app shutdown: running transfers stop at once, new ones fail, worker threads can be joined
 			static void abortAll();
+			// transfers started on this thread stop once *flag is true (one cancelled upload), nullptr = none
+			static void setThreadCancel(const std::atomic<bool> *flag);
+			struct CancelScope // setThreadCancel for one block, cleared again also when it throws
+			{
+				explicit CancelScope(const std::atomic<bool> *flag) { setThreadCancel(flag); }
+				~CancelScope() { setThreadCancel(nullptr); }
+				CancelScope(const CancelScope &) = delete;
+				CancelScope &operator=(const CancelScope &) = delete;
+			};
 			HttpResponse get(const std::string &url, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs);
 			HttpResponse getToFile(const std::string &url, const std::string &path, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs, std::function<bool()> cancel = {}, ProgressFn progress = {});
 			HttpResponse getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel = {}); // bytes first..last (inclusive) into memory, expects 206

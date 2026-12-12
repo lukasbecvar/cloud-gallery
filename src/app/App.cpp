@@ -437,10 +437,10 @@ namespace cg
 			{
 				return "failed";
 			}
-			int ok = 0, failed = 0, uploading = 0;
+			int ok = 0, failed = 0, uploading = 0, cancelled = 0;
 			for (const MediaPart &part : parts)
 			{
-				bool partOk = false, partFailed = false, partUploading = false;
+				bool partOk = false, partFailed = false, partUploading = false, partCancelled = false;
 				for (const PartHostRow &h : partHosts)
 				{
 					if (h.partId != part.id)
@@ -450,6 +450,7 @@ namespace cg
 					partOk = partOk || h.status == HostStatus::Ok;
 					partFailed = partFailed || h.status == HostStatus::Failed;
 					partUploading = partUploading || h.status == HostStatus::Uploading;
+					partCancelled = partCancelled || h.status == HostStatus::Skipped;
 				}
 				if (partOk)
 				{
@@ -463,6 +464,10 @@ namespace cg
 				{
 					++uploading;
 				}
+				else if (partCancelled)
+				{
+					++cancelled;
+				}
 			}
 			if (ok == total)
 			{
@@ -475,6 +480,10 @@ namespace cg
 			if (ok + failed == total)
 			{
 				return "failed"; // a video lives on one host, a missing part means not stored
+			}
+			if (cancelled > 0 && ok + failed + cancelled == total)
+			{
+				return failed > 0 ? "failed" : "cancelled"; // taken out of the queue, Sync queues it again
 			}
 			return "pending";
 		}
@@ -509,7 +518,8 @@ namespace cg
 			// 2 copies are the goal: fewer = failed, failed extra host = warning, skipped = fine
 			if (ok < std::min(UploadQueue::kMinCopies, total))
 			{
-				return "failed";
+				const bool cancelled = failed == 0 && std::any_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.status == HostStatus::Skipped && h.error == UploadQueue::kCancelled; });
+				return cancelled ? "cancelled" : "failed"; // taken out of the queue by the user is not an error
 			}
 			return failed > 0 ? "partial" : "ok";
 		}
@@ -1783,6 +1793,110 @@ namespace cg
 		m_queue->setPacing(m_settings.uploadsPerHost, m_settings.uploadPauseSec);
 		m_queue->setUniqueUploads(m_settings.uniquePhotoUploads, m_settings.uniqueVideoUploads);
 		HttpSession::setUploadLimit(int64_t(m_settings.uploadSpeedKBs) * 1024);
+	}
+
+	void App::cancelUpload(const std::string &imageId)
+	{
+		m_queue->cancelImage(imageId);
+		m_waitingAt = -1;
+		m_lastStats = 0;
+		m_galleriesDirty = true;
+		refreshImage(imageId);
+	}
+
+	void App::cancelAllUploads()
+	{
+		const int n = m_statPending;
+		confirm("Cancel " + std::to_string(n) + (n == 1 ? " upload?" : " uploads?"), "Running uploads stop and the waiting ones leave the queue. Photos and videos stay in the app "
+			"with the copies they already have; ones without any copy stay on this computer only. Sync queues them again.", "Cancel uploads", [this]
+		{
+			m_queue->cancelAll();
+			m_waitingAt = -1;
+			m_lastStats = 0;
+			m_galleriesDirty = true;
+			m_imagesDirty = true;
+			toast("Uploads cancelled");
+		}, true);
+	}
+
+	std::string App::downloadImageId(const VideoRestore *restore) const
+	{
+		for (const auto &[id, r] : m_videoRestores)
+		{
+			if (r.get() == restore)
+			{
+				return id;
+			}
+		}
+		return {};
+	}
+
+	void App::cancelDownload(const VideoRestore *restore)
+	{
+		const std::string id = downloadImageId(restore);
+		if (id.empty())
+		{
+			return;
+		}
+		m_videoRestores[id]->cancelled = true; // the worker stops and keeps its own reference
+		m_videoRestores.erase(id);
+		m_videoSourceWaiters.erase(id);
+		if (m_downloadVideo == id)
+		{
+			m_downloadVideo.clear(); // download all moves on to the next video
+		}
+	}
+
+	void App::dropQueuedDownload(const std::string &imageId)
+	{
+		std::erase(m_downloadVideos, imageId);
+		m_queue->dropRestore(imageId);
+	}
+
+	void App::cancelAllDownloads()
+	{
+		m_downloadVideos.clear();
+		m_queue->dropRestore({});
+		std::vector<const VideoRestore *> running = runningDownloads();
+		for (const VideoRestore *r : running)
+		{
+			cancelDownload(r);
+		}
+		toast("Downloads cancelled");
+	}
+
+	std::vector<App::QueuedDownload> App::queuedDownloads(size_t limit) const
+	{
+		std::vector<QueuedDownload> out;
+		for (const std::string &id : m_downloadVideos)
+		{
+			if (out.size() >= limit)
+			{
+				return out;
+			}
+			const auto img = m_db.image(id);
+			out.push_back({id, img ? img->originalFilename : id, true});
+		}
+		for (const ImageRow &img : m_queue->restoreQueue())
+		{
+			if (out.size() >= limit)
+			{
+				break;
+			}
+			out.push_back({img.id, img.originalFilename, false});
+		}
+		return out;
+	}
+
+	const std::vector<WaitingUpload> &App::waitingUploads()
+	{
+		const double now = SDL_GetTicks() / 1000.0;
+		if (m_waitingAt < 0 || now - m_waitingAt > 0.5)
+		{
+			m_waitingUploads = m_db.waitingUploads(8);
+			m_waitingAt = now;
+		}
+		return m_waitingUploads;
 	}
 
 	void App::clearFailedUploads()
