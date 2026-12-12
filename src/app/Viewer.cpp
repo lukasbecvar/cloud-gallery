@@ -137,27 +137,42 @@ namespace cg
 				}
 				if (!app.m_posterWanted.empty() && app.m_posterWanted == it.row.sha256)
 				{
-					// first frame of a streamed video becomes its poster
+					// first frame of a streamed video that is not mostly black or white becomes its poster,
+					// a blank one stands in until a better frame plays (looked for up to 20 s in)
 					Bitmap frame;
 					frame.w = w;
 					frame.h = h;
 					frame.rgba = rgba;
-					app.m_posterWanted.clear();
-					ImageLoader *loader = app.m_loader.get();
-					auto alive = app.m_alive;
-					const std::string sha = it.row.sha256, id = it.row.id;
-					app.m_preparePool->submit([loader, alive, sha, id, &app, frame = std::move(frame)]
+					const double until = std::min(20.0, player->duration() > 0 ? player->duration() * 0.5 : 20.0);
+					const bool last = !isBlankFrame(frame) || player->position() >= until;
+					const bool save = last || app.m_posterFallback != it.row.sha256;
+					if (last)
 					{
-						loader->savePoster(sha, frame);
-						MainQueue::post([alive, id, &app]
+						app.m_posterWanted.clear();
+						app.m_posterFallback.clear();
+					}
+					else
+					{
+						app.m_posterFallback = it.row.sha256;
+					}
+					if (save)
+					{
+						ImageLoader *loader = app.m_loader.get();
+						auto alive = app.m_alive;
+						const std::string sha = it.row.sha256, id = it.row.id;
+						app.m_preparePool->submit([loader, alive, sha, id, &app, frame = std::move(frame)]
 						{
-							if (*alive)
+							loader->savePoster(sha, frame);
+							MainQueue::post([alive, id, &app]
 							{
-								app.retryTexture(id, 256);
-								app.retryTexture(id, 512);
-							}
+								if (*alive)
+								{
+									app.retryTexture(id, 256);
+									app.retryTexture(id, 512);
+								}
+							});
 						});
-					});
+					}
 				}
 			}
 		}

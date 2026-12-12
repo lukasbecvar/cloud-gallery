@@ -579,22 +579,32 @@ namespace cg
 						bmp = decodeImage(*cached);
 					}
 				}
+				std::string source;
+				if (!src.stagedPath.empty() && fileExists(src.stagedPath))
+				{
+					source = src.stagedPath;
+				}
+				else if (fileExists(fullPath(sha)))
+				{
+					source = fullPath(sha);
+				}
+				if (bmp.valid() && !source.empty() && isBlankFrame(bmp))
+				{
+					// older poster that is mostly black or white, look for a better frame
+					Bitmap better;
+					if (videoPoster(source, maxSide, better) && frameInterest(better) > frameInterest(bmp) + 0.05f)
+					{
+						bmp = std::move(better);
+						writeFileAtomic(tp, encodeJpeg(bmp, 85));
+					}
+				}
 				if (!bmp.valid())
 				{
-					std::string source;
-					if (!src.stagedPath.empty() && fileExists(src.stagedPath))
-					{
-						source = src.stagedPath;
-					}
-					else if (fileExists(fullPath(sha)))
-					{
-						source = fullPath(sha);
-					}
 					if (source.empty())
 					{
 						error = "video original is not available locally yet";
 					}
-					else if (!videoFrameAt(source, 0.1, maxSide, bmp, &error) && !videoFrameAt(source, 0.0, maxSide, bmp, &error))
+					else if (!videoPoster(source, maxSide, bmp, &error))
 					{
 						error = error.empty() ? "cannot decode video frame" : error;
 					}

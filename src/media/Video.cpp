@@ -489,6 +489,107 @@ namespace cg
 		return out.valid();
 	}
 
+	float frameInterest(const Bitmap &bmp)
+	{
+		if (!bmp.valid())
+		{
+			return 0.f;
+		}
+		// sample about 64x64 points: share of near-black / near-white pixels and the luma spread
+		const int stepX = std::max(1, bmp.w / 64), stepY = std::max(1, bmp.h / 64);
+		int n = 0, extreme = 0;
+		double sum = 0, sum2 = 0;
+		for (int y = stepY / 2; y < bmp.h; y += stepY)
+		{
+			for (int x = stepX / 2; x < bmp.w; x += stepX)
+			{
+				const uint8_t *px = &bmp.rgba[(size_t(y) * bmp.w + x) * 4];
+				const double l = 0.299 * px[0] + 0.587 * px[1] + 0.114 * px[2];
+				if (l < 28 || l > 228)
+				{
+					++extreme;
+				}
+				sum += l;
+				sum2 += l * l;
+				++n;
+			}
+		}
+		if (n == 0)
+		{
+			return 0.f;
+		}
+		const double mean = sum / n;
+		const double spread = std::sqrt(std::max(0.0, sum2 / n - mean * mean));
+		const double content = 1.0 - double(extreme) / n;
+		return float(content * std::min(1.0, spread / 40.0));
+	}
+
+	bool isBlankFrame(const Bitmap &bmp)
+	{
+		return frameInterest(bmp) < 0.2f;
+	}
+
+	bool videoPoster(const std::string &path, int maxSide, Bitmap &out, std::string *error)
+	{
+		Reader r;
+		std::string why;
+		if (!r.open(path, false, &why))
+		{
+			if (error)
+			{
+				*error = why;
+			}
+			return false;
+		}
+		// a few points spread over the video, intros and fades are usually at the very start
+		std::vector<double> at{0.1};
+		const double duration = r.fmt->duration > 0 ? double(r.fmt->duration) / AV_TIME_BASE : 0.0;
+		if (duration > 0)
+		{
+			for (double f : {0.05, 0.1, 0.2, 0.33, 0.5})
+			{
+				if (f * duration > at.back() + 0.5)
+				{
+					at.push_back(f * duration);
+				}
+			}
+		}
+		else
+		{
+			at.insert(at.end(), {1.0, 3.0, 6.0, 10.0});
+		}
+		Bitmap best;
+		float bestScore = -1.f;
+		for (double t : at)
+		{
+			Picture pic;
+			if (!r.readAt(t, maxSide, pic, nullptr, &why))
+			{
+				continue;
+			}
+			Bitmap bmp;
+			bmp.w = pic.w;
+			bmp.h = pic.h;
+			bmp.rgba = std::move(pic.rgba);
+			const float score = frameInterest(bmp);
+			if (score > bestScore)
+			{
+				bestScore = score;
+				best = std::move(bmp);
+			}
+			if (!isBlankFrame(best))
+			{
+				break;
+			}
+		}
+		if (!best.valid())
+		{
+			return videoFrameAt(path, 0.0, maxSide, out, error);
+		}
+		out = std::move(best);
+		return true;
+	}
+
 	struct VideoPlayer::Impl
 	{
 		VideoInfo info;

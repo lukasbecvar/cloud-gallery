@@ -208,6 +208,7 @@ namespace cg
 			SDL_Texture *m_videoTex = nullptr;
 			std::string m_videoImageId, m_videoSource, m_videoError;
 			std::string m_posterWanted;
+			std::string m_posterFallback; // sha whose blank stand-in poster is already saved
 			std::string m_videoTempFile; // full download with the video cache off, removed on close
 			std::string videoDownloadPath(const ImageRow &img) const; // restore target, cache or temporary file
 			void setVideoCache(bool on); // streamed video without a poster, its first frame becomes one

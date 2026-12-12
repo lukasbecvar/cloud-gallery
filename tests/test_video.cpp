@@ -12,6 +12,7 @@
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <set>
@@ -317,6 +318,48 @@ TEST_CASE("video frames and thumbnails")
 	CHECK(bmp.h == 32);
 	CHECK(bmp.valid());
 	CHECK_FALSE(videoFrameAt(clip(), 60.0, 0, bmp, &err));
+	REQUIRE_MESSAGE(videoPoster(clip(), 48, bmp, &err), err);
+	CHECK(bmp.w == 48);
+	CHECK(bmp.valid());
+}
+
+TEST_CASE("blank video frames are recognised")
+{
+	auto solid = [](uint8_t v)
+	{
+		Bitmap b;
+		b.w = 80;
+		b.h = 60;
+		b.rgba.assign(size_t(b.w) * b.h * 4, v);
+		return b;
+	};
+	CHECK(isBlankFrame(solid(0)));
+	CHECK(isBlankFrame(solid(255)));
+	CHECK(isBlankFrame(solid(128))); // one flat colour
+	Bitmap varied = solid(0);
+	for (int y = 0; y < varied.h; ++y)
+	{
+		for (int x = 0; x < varied.w; ++x)
+		{
+			uint8_t *px = &varied.rgba[(size_t(y) * varied.w + x) * 4];
+			px[0] = uint8_t(40 + x * 2);
+			px[1] = uint8_t(40 + y * 2);
+			px[2] = uint8_t(60 + (x + y) % 100);
+			px[3] = 255;
+		}
+	}
+	CHECK_FALSE(isBlankFrame(varied));
+	// mostly black with a small bright corner is still blank
+	Bitmap letterbox = solid(0);
+	for (int y = 0; y < 10; ++y)
+	{
+		for (int x = 0; x < 10; ++x)
+		{
+			std::memset(&letterbox.rgba[(size_t(y) * letterbox.w + x) * 4], 150, 3);
+		}
+	}
+	CHECK(isBlankFrame(letterbox));
+	CHECK(frameInterest(varied) > frameInterest(letterbox));
 }
 
 TEST_CASE("video player decodes and seeks")

@@ -30,6 +30,9 @@ namespace cg
 	std::vector<std::string> listMediaFiles(const std::string &dir); // images and videos in dir, natural name order
 	VideoInfo probeVideo(const std::string &path);
 	bool videoFrameAt(const std::string &path, double seconds, int maxSide, Bitmap &out, std::string *error = nullptr);
+	bool videoPoster(const std::string &path, int maxSide, Bitmap &out, std::string *error = nullptr); // first frame that is not mostly black, white or flat
+	float frameInterest(const Bitmap &bmp); // 0 = blank (black, white, one colour) .. 1 = varied picture
+	bool isBlankFrame(const Bitmap &bmp);
 
 	// random-access bytes of a non-local video, read() runs on the player thread
 	class MediaSource
