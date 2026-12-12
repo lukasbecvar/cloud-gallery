@@ -150,6 +150,8 @@ namespace cg
 			void setGalleryOrder(const std::vector<std::string> &ids);
 			std::vector<std::string> galleryHostIds(const std::string &galleryId) const;
 			std::vector<GalleryHostRow> galleryHosts(const std::string &galleryId) const;
+			std::vector<std::string> storedHosts(const std::string &galleryId) const; // hosts holding at least one finished copy of the gallery's photos or video parts
+			bool hasFailedUploads(const std::string &galleryId) const;
 			std::optional<GalleryHostRow> galleryHost(const std::string &galleryId, const std::string &hostId) const;
 			void saveGalleryHost(const GalleryHostRow &row);
 

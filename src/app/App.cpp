@@ -1879,10 +1879,12 @@ namespace cg
 
 	std::vector<std::pair<std::string, std::string>> App::galleryLinks(const std::string &galleryId) const
 	{
+		// only hosts with a finished copy: an empty gallery (Imgbox next to Catbox-only videos) is no use to share
 		std::vector<std::pair<std::string, std::string>> out;
+		const std::vector<std::string> stored = m_db.storedHosts(galleryId);
 		for (const auto &gh : m_db.galleryHosts(galleryId))
 		{
-			if (!gh.galleryUrl.empty())
+			if (!gh.galleryUrl.empty() && std::find(stored.begin(), stored.end(), gh.hostId) != stored.end())
 			{
 				out.emplace_back(hostName(gh.hostId), gh.galleryUrl);
 			}

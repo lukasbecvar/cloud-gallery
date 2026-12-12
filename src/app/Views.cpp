@@ -342,7 +342,10 @@ namespace cg
 		}
 		items.push_back({"Copy direct links of all images", "copy", [&app, id] { app.copy(app.galleryCode(id, "links"), "direct links"); }});
 		items.push_back({"Hosts…", "cloud-upload", [&app, id] { app.openGalleryHosts(id); }});
-		items.push_back({"Retry failed uploads", "refresh", [&app, id] { app.retryFailed(id); }});
+		if (app.m_db.hasFailedUploads(id))
+		{
+			items.push_back({"Retry failed uploads", "refresh", [&app, id] { app.retryFailed(id); }});
+		}
 		items.push_back(MenuItem::sep());
 		MenuItem del{"Delete from app…", "trash", [&app, id]
 		{
@@ -711,34 +714,58 @@ namespace cg
 			x += 40;
 		}
 		float right = r.right() - padX + 6;
-		// more
+		// more: sharing and gallery actions, each item only when it can do something
 		const Rect moreR{right - 40, hy, 40, hh};
-		if (!all && ui.iconButton(ui.id("more"), moreR, "more", "More"))
+		const bool hasMore = !all || !app.m_images.empty(); // All images and search: copy items only
+		if (hasMore && ui.iconButton(ui.id("more"), moreR, "more", "More"))
 		{
 			std::vector<MenuItem> items;
-			items.push_back({"Rename", "edit", [&app, gid]
+			if (!all)
 			{
-				app.m_dialog.targetId = gid;
-				if (auto gg = app.m_db.gallery(gid))
+				for (const auto &[host, url] : app.galleryLinks(gid))
 				{
-					app.m_dialog.text = gg->name;
+					items.push_back({"Copy gallery link – " + host, "link", [&app, url = url, host = host] { app.copy(url, "gallery link (" + host + ")"); }});
 				}
-				app.openDialog(App::Dialog::Rename);
-			}});
-			items.push_back({"Hosts…", "cloud-upload", [&app, gid] { app.openGalleryHosts(gid); }});
-			items.push_back({"Retry failed uploads", "refresh", [&app, gid] { app.retryFailed(gid); }});
-			items.push_back(MenuItem::sep());
-			MenuItem del{"Delete from app…", "trash", [&app, gid]
+			}
+			if (!app.m_images.empty())
 			{
-				const auto gg = app.m_db.gallery(gid);
-				app.confirm("Delete gallery?", "“" + (gg ? gg->name : std::string()) + "” will be removed from this app together with its image links. "
-					"Copies on the image hosts are not touched, but without the links you won't find them again.", "Delete", [&app, gid] { app.deleteGallery(gid); });
-			}};
-			del.danger = true;
-			items.push_back(del);
-			ui.openMenu(moreR.right() - 240, moreR.bottom() + 4, items);
+				items.push_back({"Copy direct links of all images", "copy", [&app, gid] { app.copy(app.galleryCode(gid, "links"), "direct links"); }});
+				items.push_back({"Copy BBCode", "", [&app, gid] { app.copy(app.galleryCode(gid, "bbcode"), "BBCode"); }});
+				items.push_back({"Copy HTML", "", [&app, gid] { app.copy(app.galleryCode(gid, "html"), "HTML"); }});
+			}
+			if (!all)
+			{
+				if (!items.empty())
+				{
+					items.push_back(MenuItem::sep());
+				}
+				items.push_back({"Rename", "edit", [&app, gid]
+				{
+					app.m_dialog.targetId = gid;
+					if (auto gg = app.m_db.gallery(gid))
+					{
+						app.m_dialog.text = gg->name;
+					}
+					app.openDialog(App::Dialog::Rename);
+				}});
+				items.push_back({"Hosts…", "cloud-upload", [&app, gid] { app.openGalleryHosts(gid); }});
+				if (app.m_db.hasFailedUploads(gid))
+				{
+					items.push_back({"Retry failed uploads", "refresh", [&app, gid] { app.retryFailed(gid); }});
+				}
+				items.push_back(MenuItem::sep());
+				MenuItem del{"Delete from app…", "trash", [&app, gid]
+				{
+					const auto gg = app.m_db.gallery(gid);
+					app.confirm("Delete gallery?", "“" + (gg ? gg->name : std::string()) + "” will be removed from this app together with its image links. "
+						"Copies on the image hosts are not touched, but without the links you won't find them again.", "Delete", [&app, gid] { app.deleteGallery(gid); });
+				}};
+				del.danger = true;
+				items.push_back(del);
+			}
+			ui.openMenu(moreR.right() - 290, moreR.bottom() + 4, items, 290);
 		}
-		right = all ? moreR.right() : moreR.x - 6;
+		right = hasMore ? moreR.x - 6 : moreR.right();
 		if (!all) // new images always go into a real gallery
 		{
 			const float addW = narrow ? 44 : iconOnly ? 92 : 150;
@@ -752,29 +779,6 @@ namespace cg
 			}
 			right -= addW + 6;
 		}
-		const float shareW = iconOnly ? 44 : 100;
-		const Rect shareR{right - shareW, hy, shareW, hh};
-		if (ui.button(ui.id("share"), shareR, iconOnly ? "" : "Share", "share", ButtonStyle::Flat))
-		{
-			std::vector<MenuItem> items;
-			const auto links = all ? std::vector<std::pair<std::string, std::string>>{} : app.galleryLinks(gid);
-			for (const auto &[host, url] : links)
-			{
-				items.push_back({"Copy gallery link – " + host, "link", [&app, url = url, host = host] { app.copy(url, "gallery link (" + host + ")"); }});
-			}
-			if (links.empty() && !all)
-			{
-				MenuItem none{"Gallery links appear after the first upload"};
-				none.enabled = false;
-				items.push_back(none);
-			}
-			items.push_back(MenuItem::sep());
-			items.push_back({"Copy direct links of all images", "copy", [&app, gid] { app.copy(app.galleryCode(gid, "links"), "direct links"); }});
-			items.push_back({"Copy BBCode", "", [&app, gid] { app.copy(app.galleryCode(gid, "bbcode"), "BBCode"); }});
-			items.push_back({"Copy HTML", "", [&app, gid] { app.copy(app.galleryCode(gid, "html"), "HTML"); }});
-			ui.openMenu(shareR.x, shareR.bottom() + 4, items, 290);
-		}
-		right -= shareW + 4;
 		const float syncW = iconOnly ? 44 : 84;
 		const Rect syncR{right - syncW, hy, syncW, hh};
 		if (ui.button(ui.id("sync"), syncR, iconOnly ? "" : "Sync", "cloud-upload", ButtonStyle::Ghost))
@@ -784,10 +788,6 @@ namespace cg
 		if (iconOnly && ui.hovering(syncR))
 		{
 			ui.tooltip("Sync: check every photo and video on the hosts");
-		}
-		if (iconOnly && ui.hovering(shareR))
-		{
-			ui.tooltip("Share links");
 		}
 		right -= syncW + 4;
 		const float downloadW = iconOnly ? 44 : 120;
@@ -812,15 +812,6 @@ namespace cg
 			ui.tooltip("Refresh (F5)");
 		}
 		right -= refreshW + 4;
-		if (!app.m_images.empty())
-		{
-			const float slideW = iconOnly ? 44 : 124;
-			if (ui.button(ui.id("slideshow"), {right - slideW, hy, slideW, hh}, iconOnly ? "" : "Slideshow", "presentation", ButtonStyle::Flat))
-			{
-				app.openViewer(0, true);
-			}
-			right -= slideW + 4;
-		}
 		const Rect titleR{x, hy, right - x - 8, hh};
 		const Ui::Hit th = ui.interact(ui.id("title"), titleR);
 		g.textIn(FontWeight::SemiBold, narrow ? 20 : 26, titleR, title, t.text);

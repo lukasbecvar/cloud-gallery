@@ -428,6 +428,27 @@ namespace cg
 		return out;
 	}
 
+	std::vector<std::string> Database::storedHosts(const std::string &galleryId) const
+	{
+		Stmt s(m_db, "SELECT h.host_id FROM image_hosts h JOIN images i ON i.id = h.image_id WHERE i.gallery_id = ? AND h.status = 'ok' "
+			"UNION SELECT ph.host_id FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id JOIN images i ON i.id = p.image_id WHERE i.gallery_id = ? AND ph.status = 'ok'");
+		s.bind(galleryId, galleryId);
+		std::vector<std::string> out;
+		while (s.step())
+		{
+			out.push_back(s.text(0));
+		}
+		return out;
+	}
+
+	bool Database::hasFailedUploads(const std::string &galleryId) const
+	{
+		Stmt s(m_db, "SELECT EXISTS (SELECT 1 FROM image_hosts h JOIN images i ON i.id = h.image_id WHERE i.gallery_id = ? AND h.status = 'failed') "
+			"OR EXISTS (SELECT 1 FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id JOIN images i ON i.id = p.image_id WHERE i.gallery_id = ? AND ph.status = 'failed')");
+		s.bind(galleryId, galleryId);
+		return s.step() && s.int64(0) != 0;
+	}
+
 	std::optional<GalleryHostRow> Database::galleryHost(const std::string &galleryId, const std::string &hostId) const
 	{
 		for (auto &h : galleryHosts(galleryId))
