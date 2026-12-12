@@ -59,6 +59,10 @@ cmake -S sdl -B /tmp/b-sdl-$t $common "$@" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSD
     -DSDL_EXAMPLES=OFF -DSDL_TESTS=OFF -DSDL_JOYSTICK=OFF -DSDL_HAPTIC=OFF \
     -DSDL_CAMERA=OFF -DSDL_SENSOR=OFF -DSDL_HIDAPI=OFF -DSDL_WAYLAND_LIBDECOR=OFF
 nice -n 15 cmake --build /tmp/b-sdl-$t --parallel "$JOBS" && cmake --install /tmp/b-sdl-$t
+# TLS handshakes run on many workers at once: the PSA keystore (TLS 1.3) is thread-safe only with threading on,
+# without it parallel handshakes corrupt the heap; src/net/Http.cpp refuses to compile against a config without it
+python3 mbedtls/scripts/config.py -f mbedtls/include/mbedtls/mbedtls_config.h set MBEDTLS_THREADING_C
+python3 mbedtls/scripts/config.py -f mbedtls/include/mbedtls/mbedtls_config.h set MBEDTLS_THREADING_PTHREAD
 cmake -S mbedtls -B /tmp/b-tls-$t $common "$@" -DENABLE_PROGRAMS=OFF -DENABLE_TESTING=OFF \
     -DUSE_SHARED_MBEDTLS_LIBRARY=OFF -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DMBEDTLS_FATAL_WARNINGS=OFF
 nice -n 15 cmake --build /tmp/b-tls-$t --parallel "$JOBS" && cmake --install /tmp/b-tls-$t

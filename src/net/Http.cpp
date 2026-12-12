@@ -3,10 +3,16 @@
 #include "core/Log.h"
 #include "core/Util.h"
 #include <curl/curl.h>
+#include <mbedtls/build_info.h>
 #include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <mutex>
+
+// curl handshakes run on several threads, the PSA keystore of TLS 1.3 needs the Mbed TLS mutexes (see Dockerfile)
+#if !defined(MBEDTLS_THREADING_C) || !defined(MBEDTLS_THREADING_PTHREAD)
+#error "Mbed TLS must be built with MBEDTLS_THREADING_C and MBEDTLS_THREADING_PTHREAD"
+#endif
 
 namespace cg
 {
