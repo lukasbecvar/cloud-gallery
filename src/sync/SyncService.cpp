@@ -106,6 +106,12 @@ namespace cg
 		return true;
 	}
 
+	bool SyncService::linkOnly(const std::string &imageId) const
+	{
+		const std::vector<ImageHostRow> hosts = m_db.imageHosts(imageId);
+		return std::any_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.hostId == kLinkHostId; });
+	}
+
 	std::vector<std::string> SyncService::targetHosts() const
 	{
 		// only enabled hosts get new copies, disabled ones keep theirs
@@ -127,6 +133,10 @@ namespace cg
 		const std::vector<std::string> photoHosts = targetHosts();
 		for (const ImageRow &img : m_db.allImages())
 		{
+			if (linkOnly(img.id))
+			{
+				continue; // kept at its link by choice, no host copies to check or add
+			}
 			if (isVideoMime(img.mime))
 			{
 				checkVideo(img, report);
@@ -147,7 +157,7 @@ namespace cg
 		const std::vector<std::string> photoHosts = targetHosts();
 		for (const ImageRow &img : m_db.allImages())
 		{
-			if (isVideoMime(img.mime))
+			if (isVideoMime(img.mime) || linkOnly(img.id))
 			{
 				continue;
 			}

@@ -46,6 +46,7 @@ namespace cg
 		std::vector<PartHostRow> partHosts;
 		int okHosts() const;
 		std::string state() const;
+		bool linkOnly() const; // kept only at its source link (kLinkHostId), never uploaded
 		std::string errors() const;
 	};
 
@@ -101,7 +102,7 @@ namespace cg
 			Chrome &chrome() { return m_chrome; }
 			Settings &settings() { return m_settings; }
 			std::string createGallery(const std::string &name, std::vector<std::string> hosts);
-			void addFiles(const std::string &galleryId, const std::vector<std::string> &paths);
+			void addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly = false); // linkOnly: links stay at their source, nothing is uploaded
 			bool exportLibrary(const std::string &path, bool secrets, std::string *message);
 			bool importLibrary(const std::string &path, std::string *message);
 			void openViewer(int index, bool present = false);
@@ -153,6 +154,7 @@ namespace cg
 			std::string imageCode(const ImageItem &it, const std::string &format) const;
 			std::string galleryCode(const std::string &galleryId, const std::string &format);
 			std::string hostName(const std::string &id) const;
+			std::vector<std::string> hostsInOrder() const; // photo hosts in the user's order, then the source link of link-only media
 			void toast(const std::string &msg);
 			void copy(const std::string &text, const std::string &what);
 			void openUrl(const std::string &url);
@@ -167,6 +169,7 @@ namespace cg
 				std::vector<MediaPart> parts;
 				std::vector<PartHostRow> links;
 				std::string cachedPath;
+				std::string sourceUrl; // link-only video: its file at the source link
 			};
 			static std::string videoSource(const VideoJob &job, std::string *error, VideoRestore &progress); // worker only, no DB access
 			const VideoRestore *videoRestore(const std::string &imageId) const; // nullptr when none is running or recently finished
@@ -297,6 +300,7 @@ namespace cg
 				std::string suffix; // RenameImage: kept extension with the dot
 				std::vector<std::string> pendingFiles;
 				std::vector<std::string> links; // AddLinks: collected links
+				bool linkOnly = false; // AddLinks: keep the media at the links, upload nothing
 				std::vector<std::string> hosts;
 				std::vector<std::string> hostsBefore; // GalleryHosts: hosts when the dialog opened
 				bool useExisting = true;

@@ -491,7 +491,9 @@ namespace cg
 			}
 			Stmt(m_db, "INSERT OR IGNORE INTO gallery_hosts(gallery_id, host_id) VALUES(?,?)").bind(galleryId, h).run();
 			// photos only, videos go to Catbox
-			Stmt(m_db, "INSERT OR IGNORE INTO image_hosts(image_id, host_id, status) SELECT id, ?, 'pending' FROM images WHERE gallery_id = ? AND (mime IS NULL OR mime NOT LIKE 'video/%')").bind(h, galleryId).run();
+			// link-only media stays at its link, it gets no host copies
+			Stmt(m_db, "INSERT OR IGNORE INTO image_hosts(image_id, host_id, status) SELECT id, ?, 'pending' FROM images WHERE gallery_id = ? AND (mime IS NULL OR mime NOT LIKE 'video/%') "
+				"AND id NOT IN (SELECT image_id FROM image_hosts WHERE host_id = ?)").bind(h, galleryId, std::string(kLinkHostId)).run();
 			queued += sqlite3_changes(m_db);
 		}
 		tx.commit();

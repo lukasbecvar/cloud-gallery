@@ -321,10 +321,15 @@ namespace cg
 			app.selectGallery(id);
 			app.openViewer(0, true);
 		}});
-		items.push_back({"Add images…", "image-plus", [&app, id]
+		items.push_back({"Upload files…", "images", [&app, id]
 		{
 			app.selectGallery(id);
 			app.chooseFilesToAdd(id);
+		}});
+		items.push_back({"Upload from links…", "link", [&app, id]
+		{
+			app.selectGallery(id);
+			app.openAddLinks(id);
 		}});
 		items.push_back({"Rename…", "edit", [&app, id]
 		{
@@ -768,9 +773,9 @@ namespace cg
 		right = hasMore ? moreR.x - 6 : moreR.right();
 		if (!all) // new images always go into a real gallery
 		{
-			const float addW = narrow ? 44 : iconOnly ? 92 : 150;
+			const float addW = narrow ? 44 : iconOnly ? 104 : 120;
 			const Rect addR{right - addW, hy, addW, hh};
-			if (ui.button(ui.id("add"), addR, narrow ? "" : iconOnly ? "Add" : "Add images", "image-plus", ButtonStyle::Primary))
+			if (ui.button(ui.id("add"), addR, narrow ? "" : "Upload", "cloud-upload", ButtonStyle::Primary))
 			{
 				std::vector<MenuItem> items;
 				items.push_back({"From files…", "images", [&app, gid] { app.chooseFilesToAdd(gid); }});
@@ -1022,7 +1027,7 @@ namespace cg
 		std::vector<MenuItem> items;
 		items.push_back({"Open", "external", [&app, index] { app.openViewer(index); }});
 		items.push_back({"Copy direct link", "link", [&app, it] { app.copy(app.imageCode(it, "links"), "direct link"); }});
-		for (const auto &hostId : app.m_settings.hostOrder)
+		for (const auto &hostId : app.hostsInOrder())
 		{
 			for (const auto &h : it.hosts)
 			{
@@ -1133,7 +1138,7 @@ namespace cg
 		const std::string st = it.state();
 		if (st != "ok")
 		{
-			const size_t total = isVideoMime(it.row.mime) ? it.parts.size() : it.hosts.size();
+			const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
 			const std::string label = std::to_string(it.okHosts()) + "/" + std::to_string(total);
 			const float bw = g.textWidth(FontWeight::SemiBold, 12, label) + 30;
 			const Rect badge{card.x + 8, card.y + 8, bw, 22};
@@ -1143,7 +1148,7 @@ namespace cg
 			g.textIn(FontWeight::SemiBold, 12, {badge.x + 24, badge.y, bw - 26, badge.h}, label, Color::rgb(0xffffff));
 			if (ui.hovering(badge))
 			{
-				const size_t total = isVideoMime(it.row.mime) ? it.parts.size() : it.hosts.size();
+				const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
 				ui.tooltip(it.errors().empty() ? "Uploaded to " + std::to_string(it.okHosts()) + " of " + std::to_string(total) + (isVideoMime(it.row.mime) ? " video parts" : " hosts") : it.errors());
 			}
 			if (st == "uploading" || st == "pending")
@@ -1181,7 +1186,7 @@ namespace cg
 						sum += hh.status == HostStatus::Ok || hh.status == HostStatus::Failed || hh.status == HostStatus::Skipped ? 1.0 : hh.status == HostStatus::Uploading ? app.m_queue->progress(hh.imageId, hh.hostId) : 0.0;
 					}
 				}
-				const size_t total = isVideoMime(it.row.mime) ? it.parts.size() : it.hosts.size();
+				const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
 				const float p = float(sum / std::max<size_t>(1, total));
 				const Rect bar{card.x + 8, card.bottom() - 12, card.w - 16, 4};
 				g.fillRect(bar, Color::rgb(0x000000, 0x60), 2);
@@ -1437,7 +1442,7 @@ namespace cg
 			}
 			const std::string st = it.state();
 			const Color dot = st == "ok" ? t.success : st == "failed" ? t.danger : st == "partial" ? t.warning : t.accent;
-			const size_t total = isVideoMime(it.row.mime) ? it.parts.size() : it.hosts.size();
+			const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
 			const std::string cnt = std::to_string(it.okHosts()) + "/" + std::to_string(total);
 			const std::string label = st == "ok" ? "Backed up " + cnt : st == "failed" ? "Failed" : st == "partial" ? "Partial " + cnt : "Uploading " + cnt;
 			g.fillRect({rx, row.cy() - 4, 8, 8}, dot, 4);

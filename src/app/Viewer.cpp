@@ -996,7 +996,7 @@ namespace cg
 			y += 36;
 			g.text(FontWeight::SemiBold, 11, px, y, "BACKUPS ON HOSTS", Color::rgb(0xa3abbb));
 			y += 26;
-			for (const auto &hostId : app.m_settings.hostOrder)
+			for (const auto &hostId : app.hostsInOrder())
 			{
 				for (const auto &h : it.hosts)
 				{

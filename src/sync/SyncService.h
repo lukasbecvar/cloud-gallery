@@ -44,6 +44,8 @@ namespace cg
 			void checkVideo(const ImageRow &img, SyncReport &report);
 			void finish(const char *what, const SyncReport &report);
 			std::vector<std::string> targetHosts() const;
+			bool linkOnly(const std::string &imageId) const; // added from a link with "keep at the link"
+
 			Database &m_db;
 			ProviderRegistry &m_registry;
 			ImageLoader &m_loader;

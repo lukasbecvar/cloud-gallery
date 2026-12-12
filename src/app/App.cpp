@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <atomic>
 #include <ctime>
+#include <limits>
 #include <filesystem>
 #include <mutex>
 
@@ -23,6 +24,7 @@ namespace cg
 		PreparedImage p;
 		std::string id, source;
 		std::vector<MediaPart> parts; // video upload parts, hashed on the import worker
+		std::string mediaUrl, rawSha; // link-only: the file at the link and its checksum (differs when the import converted it)
 	};
 
 	namespace
@@ -278,6 +280,7 @@ namespace cg
 		struct LinkDownload
 		{
 			std::string path, name, type, error; // type: content type without parameters
+			std::string url; // the file's own link (a page link resolves to it)
 		};
 
 		// downloads a link for import; a web page is followed once to the image or video it shares (og:video, og:image)
@@ -338,6 +341,7 @@ namespace cg
 				}
 				d.path = tmp;
 				d.type = type;
+				d.url = current;
 				std::string name = pageName.empty() ? linkFileName(current) : pageName;
 				if (name.empty())
 				{
@@ -363,6 +367,7 @@ namespace cg
 	struct ImportBatch
 	{
 		std::string galleryId;
+		bool linkOnly = false; // kept at the links, nothing uploaded
 		std::vector<std::string> hosts;
 		int total = 0, done = 0, added = 0, converted = 0; // inserted on the main thread
 		int alreadyThere = 0; // skipped, name already in the gallery
@@ -374,9 +379,14 @@ namespace cg
 		std::vector<ImportResult> ready; // prepared, waiting for flushImports()
 	};
 
+	bool ImageItem::linkOnly() const
+	{
+		return std::any_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.hostId == kLinkHostId; });
+	}
+
 	int ImageItem::okHosts() const
 	{
-		if (isVideoMime(row.mime))
+		if (isVideoMime(row.mime) && !linkOnly())
 		{
 			int ok = 0;
 			for (const MediaPart &part : parts)
@@ -397,7 +407,7 @@ namespace cg
 
 	std::string ImageItem::state() const
 	{
-		if (isVideoMime(row.mime))
+		if (isVideoMime(row.mime) && !linkOnly()) // a link-only video has its link like a photo has hosts
 		{
 			const int total = int(parts.size());
 			if (total == 0)
@@ -756,7 +766,7 @@ namespace cg
 		};
 		for (int wanted = 0; wanted < 3; ++wanted)
 		{
-			for (const auto &hostId : m_settings.hostOrder)
+			for (const auto &hostId : hostsInOrder())
 			{
 				for (const auto &h : hosts)
 				{
@@ -1013,8 +1023,19 @@ namespace cg
 		return nullptr;
 	}
 
+	std::vector<std::string> App::hostsInOrder() const
+	{
+		std::vector<std::string> out = m_settings.hostOrder;
+		out.push_back(kLinkHostId);
+		return out;
+	}
+
 	std::string App::hostName(const std::string &id) const
 	{
+		if (id == kLinkHostId)
+		{
+			return "Source link";
+		}
 		const auto *p = m_registry->get(id);
 		return p ? p->displayName() : id;
 	}
@@ -1040,7 +1061,7 @@ namespace cg
 		return g.id;
 	}
 
-	void App::addFiles(const std::string &galleryId, const std::vector<std::string> &paths)
+	void App::addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly)
 	{
 		if (galleryId.empty() || paths.empty())
 		{
@@ -1068,11 +1089,11 @@ namespace cg
 			{
 				// read the gallery off the UI thread, its images come back as a new import
 				++m_importing;
-				m_importPool->submit([this, alive = m_alive, path, galleryId]
+				m_importPool->submit([this, alive = m_alive, path, galleryId, linkOnly]
 				{
 					std::string error;
 					std::vector<std::string> pages = expandGallery(path, error);
-					MainQueue::post([this, alive, path, galleryId, pages = std::move(pages), error]
+					MainQueue::post([this, alive, path, galleryId, linkOnly, pages = std::move(pages), error]
 					{
 						if (!*alive)
 						{
@@ -1085,7 +1106,7 @@ namespace cg
 							return;
 						}
 						log::info("import", "imgbox gallery " + path + " has " + std::to_string(pages.size()) + " images");
-						addFiles(galleryId, pages);
+						addFiles(galleryId, pages, linkOnly);
 					});
 				});
 				continue;
@@ -1116,15 +1137,16 @@ namespace cg
 			toast(paths.size() == 1 ? "“" + displayName(paths.front()) + "” is already in the gallery – skipped" : "All " + std::to_string(paths.size()) + " files are already in the gallery – skipped");
 			return;
 		}
-		const auto hosts = m_db.galleryHostIds(galleryId);
+		const auto hosts = linkOnly ? std::vector<std::string>{kLinkHostId} : m_db.galleryHostIds(galleryId);
 		ImportOptions opts;
 		// keep the original if any host takes it, compressed copies only when needed for 2 copies
-		opts.maxBytes = m_registry->largestLimit(hosts);
-		opts.stripMetadata = m_settings.stripMetadata;
+		opts.maxBytes = linkOnly ? std::numeric_limits<int64_t>::max() : m_registry->largestLimit(hosts);
+		opts.stripMetadata = m_settings.stripMetadata && !linkOnly; // link-only: the bytes stay those at the link
 		const std::string staging = stagingDir();
 		m_importing += int(fresh.size());
 		auto batch = std::make_shared<ImportBatch>();
 		batch->galleryId = galleryId;
+		batch->linkOnly = linkOnly;
 		batch->hosts = hosts;
 		batch->total = int(fresh.size());
 		batch->alreadyThere = skipped;
@@ -1138,7 +1160,7 @@ namespace cg
 			const bool video = isVideoFile(startsWith(path, "content:") ? percentDecode(display) : path);
 			m_importPool->submit([=]
 			{
-				ImportResult r{{}, id, path, {}};
+				ImportResult r{{}, id, path, {}, {}, {}};
 				std::string source = path, name = display, downloaded;
 				bool isVideo = video;
 				if (isLink(path))
@@ -1155,6 +1177,11 @@ namespace cg
 					source = downloaded = dl.path;
 					name = dl.name;
 					isVideo = startsWith(dl.type, "video/") || isVideoFile(name);
+					if (linkOnly)
+					{
+						r.mediaUrl = dl.url;
+						r.rawSha = sha256FileRange(dl.path, 0, fileSize(dl.path));
+					}
 				}
 				r.p = isVideo ? prepareVideo(source, name, staging, id) : prepareImage(source, name, staging, id, opts);
 				if (!isVideo && !downloaded.empty() && !r.p.ok && r.p.error == "Not a supported image")
@@ -1171,7 +1198,7 @@ namespace cg
 				{
 					removeFile(downloaded);
 				}
-				if (isVideo && r.p.ok)
+				if (isVideo && r.p.ok && !linkOnly) // link-only videos are not split, nothing is uploaded
 				{
 					// hashing big videos takes seconds, never on the UI thread
 					r.parts = splitFileParts(id, r.p.stagedPath, kVideoPartSize);
@@ -1204,6 +1231,11 @@ namespace cg
 				std::vector<ImageRow> rows;
 				std::vector<ImageRow> videoRows;
 				std::vector<std::vector<MediaPart>> videoParts; // parallel to videoRows
+				struct Source
+				{
+					std::string mediaUrl, pageUrl, rawSha;
+				};
+				std::map<std::string, Source> links; // link-only: image id -> where it stays
 				for (ImportResult &r : ready)
 				{
 					if (!r.p.ok)
@@ -1239,7 +1271,11 @@ namespace cg
 					row.height = r.p.height;
 					row.sizeBytes = r.p.sizeBytes;
 					row.stagedPath = r.p.stagedPath;
-					if (isVideoMime(row.mime))
+					if (b.linkOnly)
+					{
+						links[row.id] = {r.mediaUrl, r.source, r.rawSha};
+					}
+					if (isVideoMime(row.mime) && !b.linkOnly) // link-only videos have no upload parts
 					{
 						videoRows.push_back(std::move(row));
 						videoParts.push_back(std::move(r.parts));
@@ -1261,10 +1297,28 @@ namespace cg
 						ImageHostRow h;
 						h.imageId = row.id;
 						h.hostId = hostId;
-						it.hosts.push_back(std::move(h)); // inserted as pending
+						if (const auto src = links.find(row.id); src != links.end())
+						{
+							// the one copy is the link itself, finished at once
+							h.status = HostStatus::Ok;
+							h.attempts = 1;
+							h.imageUrl = src->second.mediaUrl;
+							h.pageUrl = src->second.pageUrl != src->second.mediaUrl ? src->second.pageUrl : std::string();
+							if (!src->second.rawSha.empty() && src->second.rawSha != row.sha256)
+							{
+								h.variantSha = src->second.rawSha; // converted on import: the link serves other bytes of the same picture
+								h.extra["full_size"] = true;
+							}
+							m_db.saveImageHost(h);
+						}
+						it.hosts.push_back(std::move(h)); // otherwise inserted as pending
 					}
 					refreshSource(row, it.hosts);
 					items.push_back(std::move(it));
+					if (b.linkOnly)
+					{
+						m_queue->onImageComplete(row); // nothing to upload: the staged file goes to the cache like after an upload
+					}
 				}
 				for (size_t i = 0; i < videoRows.size(); ++i)
 				{
@@ -1297,7 +1351,7 @@ namespace cg
 			{
 				m_imagesDirty = true; // one full reload when the import is done
 			}
-			std::string msg = "Added " + std::to_string(b.added) + (b.added == 1 ? " image" : " images") + ", uploading to " + std::to_string(b.hosts.size()) + " hosts";
+			std::string msg = "Added " + std::to_string(b.added) + (b.added == 1 ? " image" : " images") + (b.linkOnly ? ", kept at their links (not uploaded)" : ", uploading to " + std::to_string(b.hosts.size()) + " hosts");
 			if (b.converted)
 			{
 				msg += " (" + std::to_string(b.converted) + " converted)";
@@ -1894,7 +1948,7 @@ namespace cg
 
 	std::string App::imageCode(const ImageItem &it, const std::string &format) const
 	{
-		if (isVideoMime(it.row.mime))
+		if (isVideoMime(it.row.mime) && !it.linkOnly())
 		{
 			std::vector<std::string> links;
 			for (const MediaPart &part : it.parts)
@@ -1910,7 +1964,7 @@ namespace cg
 			}
 			return join(links, "\n");
 		}
-		for (const auto &hostId : m_settings.hostOrder)
+		for (const auto &hostId : hostsInOrder())
 		{
 			for (const auto &h : it.hosts)
 			{
@@ -2696,6 +2750,13 @@ namespace cg
 			job.parts = m_db.mediaParts(imageId);
 			job.links = m_db.partHostsForImage(imageId);
 			job.cachedPath = videoDownloadPath(*img);
+			for (const ImageHostRow &h : m_db.imageHosts(imageId))
+			{
+				if (h.hostId == kLinkHostId && h.status == HostStatus::Ok)
+				{
+					job.sourceUrl = h.imageUrl;
+				}
+			}
 			restore->name = img->originalFilename;
 		}
 		auto alive = m_alive;
@@ -2896,6 +2957,41 @@ namespace cg
 		}
 		if (fileExists(job.cachedPath))
 		{
+			return job.cachedPath;
+		}
+		if (job.parts.empty() && !job.sourceUrl.empty())
+		{
+			// link-only video: fetched again from its link, checked against the imported original
+			makeDirs(parentDir(job.cachedPath));
+			const std::string temp = job.cachedPath + ".link";
+			progress.received = 0;
+			progress.total = img.sizeBytes;
+			progress.part = 1;
+			progress.parts = 1;
+			HttpSession http;
+			const HttpResponse r = http.getToFile(job.sourceUrl, temp, {}, 0, [&progress] { return progress.cancelled.load(); }, [&progress](int64_t got, int64_t) { progress.received = got; });
+			if (progress.cancelled.load())
+			{
+				removeFile(temp);
+				return {};
+			}
+			if (!r.ok())
+			{
+				removeFile(temp);
+				return fail("Downloading the video from its link failed: " + (r.networkFailed() ? r.error : "HTTP " + std::to_string(r.status)));
+			}
+			if (sha256FileRange(temp, 0, fileSize(temp)) != img.sha256)
+			{
+				removeFile(temp);
+				return fail("The video at its link has changed or is gone: " + job.sourceUrl);
+			}
+			std::error_code ec;
+			std::filesystem::rename(u8path(temp), u8path(job.cachedPath), ec);
+			if (ec)
+			{
+				removeFile(temp);
+				return fail("Cannot store the downloaded video: " + ec.message());
+			}
 			return job.cachedPath;
 		}
 		if (job.parts.empty())

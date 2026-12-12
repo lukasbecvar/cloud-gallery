@@ -14,6 +14,8 @@ namespace cg
 
 	// only host for video parts, never photos
 	inline constexpr const char *kVideoHostId = "catbox";
+	// media added from a link and kept only there: one finished copy, never uploaded anywhere
+	inline constexpr const char *kLinkHostId = "link";
 
 	struct UploadedImage
 	{
