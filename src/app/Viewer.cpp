@@ -45,8 +45,9 @@ namespace cg
 		const bool inputOk = ui.inputOk();
 		const Color white = Color::rgb(0xffffff), dimWhite = Color::rgb(0xcfd5e2);
 		const float infoW = v.info ? std::min(360.f, ui.W * 0.45f) : 0.f;
-		const Rect stage{0, 0, ui.W - infoW, ui.H};
-		g.fillRect({0, 0, ui.W, ui.H}, Color::rgb(0x000000));
+		const float top0 = app.m_chrome.titleH; // below the title bar, over it only in full screen
+		const Rect stage{0, top0, ui.W - infoW, ui.H - top0};
+		g.fillRect({0, top0, ui.W, ui.H - top0}, Color::rgb(0x000000));
 
 		if (app.m_videoImageId != it.row.id)
 		{
@@ -241,7 +242,7 @@ namespace cg
 
 		// controls shown while paused or loading, hidden during playback
 		const Rect controlsR{stage.x, stage.bottom() - 96, stage.w, 96};
-		const bool overControls = controlsR.contains(ui.in.mx, ui.in.my) || ui.in.my < 56;
+		const bool overControls = controlsR.contains(ui.in.mx, ui.in.my) || ui.in.my < top0 + 56;
 		if (!v.playing || !active || overControls || ui.menuOpen())
 		{
 			v.uiVisible = true;
@@ -440,14 +441,14 @@ namespace cg
 			}
 
 			// top bar
-			const Rect top{stage.x, 0, stage.w, 56};
+			const Rect top{stage.x, stage.y, stage.w, 56};
 			g.gradientV(top, Color::rgb(0x000000, uint8_t(0xb0 * ua)), Color::rgb(0x000000, 0));
-			if (ui.iconButton(ui.id("video-close"), {top.right() - 48, 9, 38, 38}, "close", "Close (Esc)", white.alpha(ua), Color::rgb(0xffffff, 0x26)))
+			if (ui.iconButton(ui.id("video-close"), {top.right() - 48, top.y + 9, 38, 38}, "close", "Close (Esc)", white.alpha(ua), Color::rgb(0xffffff, 0x26)))
 			{
 				close();
 				return;
 			}
-			g.textIn(FontWeight::Regular, 14, {top.x + 18, 14, top.w - 90, 26}, it.row.originalFilename, Color::rgb(0xeef0f5).alpha(ua), 0, true);
+			g.textIn(FontWeight::Regular, 14, {top.x + 18, top.y + 14, top.w - 90, 26}, it.row.originalFilename, Color::rgb(0xeef0f5).alpha(ua), 0, true);
 		}
 
 		if (inputOk && !ui.menuOpen())
@@ -496,9 +497,9 @@ namespace cg
 
 		if (v.info)
 		{
-			const Rect p{ui.W - infoW, 0, infoW, ui.H};
+			const Rect p{ui.W - infoW, top0, infoW, ui.H - top0};
 			g.fillRect(p, Color::rgb(0x14171e));
-			float py = 22;
+			float py = p.y + 22;
 			const float px = p.x + 20, pw = infoW - 40;
 			py += g.textBlock(FontWeight::SemiBold, 17, {px, py, pw, 80}, it.row.originalFilename, white) + 6;
 			g.text(FontWeight::Regular, 13, px, py, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + "  ·  " + formatSize(it.row.sizeBytes), Color::rgb(0xb7becc));
@@ -559,9 +560,13 @@ namespace cg
 			return;
 		}
 		v.index = std::clamp(v.index, 0, int(app.m_images.size()) - 1);
-		app.m_chrome.titleH = 0; // viewer covers the title bar, its buttons must stay clickable
 		const double now = SDL_GetTicks() / 1000.0;
 		const bool fullscreen = (SDL_GetWindowFlags(app.m_window) & SDL_WINDOW_FULLSCREEN) != 0;
+		if (fullscreen)
+		{
+			app.m_chrome.titleH = 0; // full screen covers the title bar, its buttons must stay clickable
+		}
+		const float top0 = app.m_chrome.titleH; // in a window the viewer sits below the title bar
 		const bool inputOk = ui.inputOk();
 		const Color white = Color::rgb(0xffffff), dimWhite = Color::rgb(0xcfd5e2);
 
@@ -667,8 +672,8 @@ namespace cg
 			return;
 		}
 		const float infoW = v.info ? std::min(340.f, ui.W * 0.8f) : 0.f;
-		const Rect stage{0, 0, ui.W - infoW, ui.H};
-		g.fillRect({0, 0, ui.W, ui.H}, Color::rgb(0x000000));
+		const Rect stage{0, top0, ui.W - infoW, ui.H - top0};
+		g.fillRect({0, top0, ui.W, ui.H - top0}, Color::rgb(0x000000));
 		TexEntry *full = app.texture(it.row.id, 0);
 		TexEntry *thumb = full->tex ? nullptr : app.texture(it.row.id, 512);
 		const float iw = float(std::max(1, it.row.width)), ih = float(std::max(1, it.row.height));
@@ -712,7 +717,7 @@ namespace cg
 			{
 				return true;
 			}
-			if (my < 64)
+			if (my < stage.y + 64)
 			{
 				return true; // top bar
 			}
@@ -878,13 +883,13 @@ namespace cg
 				}
 			}
 			// top bar
-			const Rect bar{stage.x, 0, stage.w, 64};
+			const Rect bar{stage.x, stage.y, stage.w, 64};
 			g.gradientV(bar, Color::rgb(0x000000, uint8_t(0xc0 * ua)), Color::rgb(0x000000, 0));
 			float x = bar.right() - 10;
 			auto btn = [&](const char *icon, const char *tip, const char *idName)
 			{
 				x -= 40;
-				return ui.iconButton(ui.id(idName), {x, 12, 38, 38}, icon, tip, white.alpha(ua), hb);
+				return ui.iconButton(ui.id(idName), {x, bar.y + 12, 38, 38}, icon, tip, white.alpha(ua), hb);
 			};
 			if (btn("close", "Close (Esc)", "v-close"))
 			{
@@ -892,7 +897,7 @@ namespace cg
 			}
 			if (btn("more", "More", "v-more"))
 			{
-				Views::openImageMenu(app, ui, v.index, x - 220, 52);
+				Views::openImageMenu(app, ui, v.index, x - 220, bar.y + 52);
 			}
 			if (btn("info", "Info (I)", "v-info"))
 			{
@@ -922,7 +927,7 @@ namespace cg
 					m.checked = v.interval == s;
 					items.push_back(m);
 				}
-				ui.openMenu(speedX - 120, 52, items, 160);
+				ui.openMenu(speedX - 120, bar.y + 52, items, 160);
 			}
 			if (btn(v.slideshow ? "pause" : "play", v.slideshow ? "Pause slideshow (Space)" : "Play slideshow (Space)", "v-play"))
 			{
@@ -932,10 +937,10 @@ namespace cg
 			if (v.zoom > 1.01f)
 			{
 				const std::string pct = std::to_string(int(std::lround(base * v.zoom * 100))) + " %";
-				g.textIn(FontWeight::Regular, 13, {x - 70, 12, 64, 38}, pct, dimWhite.alpha(ua), 2);
+				g.textIn(FontWeight::Regular, 13, {x - 70, bar.y + 12, 64, 38}, pct, dimWhite.alpha(ua), 2);
 				x -= 70;
 			}
-			g.textIn(FontWeight::Regular, 14, {bar.x + 18, 12, x - bar.x - 30, 38}, it.row.originalFilename + "    " + std::to_string(v.index + 1) + " / " + std::to_string(app.m_images.size()), Color::rgb(0xeef0f5).alpha(ua), 0, true);
+			g.textIn(FontWeight::Regular, 14, {bar.x + 18, bar.y + 12, x - bar.x - 30, 38}, it.row.originalFilename + "    " + std::to_string(v.index + 1) + " / " + std::to_string(app.m_images.size()), Color::rgb(0xeef0f5).alpha(ua), 0, true);
 
 			// image dock
 			const int n = count;
@@ -980,9 +985,9 @@ namespace cg
 
 		if (v.info)
 		{
-			const Rect p{ui.W - infoW, 0, infoW, ui.H};
+			const Rect p{ui.W - infoW, top0, infoW, ui.H - top0};
 			g.fillRect(p, Color::rgb(0x14171e));
-			float y = 22;
+			float y = p.y + 22;
 			const float px = p.x + 20, pw = infoW - 40;
 			y += g.textBlock(FontWeight::SemiBold, 17, {px, y, pw, 200}, it.row.originalFilename, white) + 6;
 			g.text(FontWeight::Regular, 13, px, y, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + " px  ·  " + formatSize(it.row.sizeBytes), Color::rgb(0xb7becc));

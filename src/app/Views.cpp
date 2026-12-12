@@ -197,7 +197,11 @@ namespace cg
 		if (!mobile)
 		{
 			app.m_chrome.titleH = kTitleH;
+			// a windowed viewer sits below the title bar, which keeps working over it
+			const bool overViewer = app.m_viewer.open && app.m_dialog.kind == App::Dialog::None && !(SDL_GetWindowFlags(app.m_window) & SDL_WINDOW_FULLSCREEN);
+			ui.setLayer(overViewer ? 1 : 0);
 			titleBar(app, ui, {0, 0, ui.W, kTitleH});
+			ui.setLayer(0);
 			top = kTitleH;
 		}
 		const bool narrow = ui.W < kNarrow;
@@ -823,7 +827,10 @@ namespace cg
 			app.openDialog(App::Dialog::Rename);
 		}
 
-		const float ty = hy + hh + 6, tbh = 34;
+		const float ty = hy + hh + 14, tbh = 34;
+		// toolbar row framed by a line above and below, search and buttons sit centred in it
+		g.fillRect({r.x + padX - 6, ty - 7, r.w - 2 * padX + 12, 1}, t.border);
+		g.fillRect({r.x + padX - 6, ty + tbh + 7, r.w - 2 * padX + 12, 1}, t.border);
 		std::vector<std::string> hostNames;
 		if (!all)
 		{
@@ -975,7 +982,7 @@ namespace cg
 		}
 
 		// content
-		const Rect content{r.x, ty + tbh + 8, r.w, r.bottom() - (ty + tbh + 8)};
+		const Rect content{r.x, ty + tbh + 8, r.w, r.bottom() - (ty + tbh + 8)}; // starts just under the lower line
 		if (app.m_images.empty() && all)
 		{
 			g.textIn(FontWeight::Regular, 15, {content.x, content.cy() - 40, content.w, 24}, app.searchMode() ? "No photo or video name contains “" + app.m_shownSearch + "”" : "No images yet – add some to a gallery", t.textDim, 1);
