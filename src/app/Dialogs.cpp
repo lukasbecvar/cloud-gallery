@@ -270,7 +270,7 @@ namespace cg
 				constexpr size_t maxRows = 6;
 				const size_t shown = std::min(d.links.size(), maxRows);
 				const float listH = d.links.empty() ? 0.f : shown * rowH + (d.links.size() > maxRows ? 22.f : 0.f) + 10;
-				const Rect c = frame(ui, title.c_str(), 560, 64 + 40 + 10 + listH + 50 + 72, d.openedAt, uint64_t(d.kind), closeReq);
+				const Rect c = frame(ui, title.c_str(), 560, 64 + 40 + 10 + listH + 66 + 72, d.openedAt, uint64_t(d.kind), closeReq);
 				const Ui::Id field = ui.id("al-links");
 				if (SDL_GetTicks() / 1000.0 - d.openedAt < 0.05)
 				{
@@ -317,7 +317,7 @@ namespace cg
 				{
 					y += 10;
 				}
-				g.textBlock(FontWeight::Regular, 12, {c.x, y, c.w, 46}, "Direct links to JPG, PNG, GIF or videos from any site; a page link works when the page shares its picture or video. "
+				g.textBlock(FontWeight::Regular, 12, {c.x, y, c.w, 62}, "Direct links to JPG, PNG, GIF or videos from any site; a page link works when the page shares its picture or video, an Imgbox gallery link adds all its images. "
 					"Each file is downloaded, added like one from disk and uploaded to the gallery's hosts.", t.textDim);
 				const size_t count = d.links.size() + (typed ? findLinks(d.text).size() : 0);
 				const std::string label = count > 1 ? "Add " + std::to_string(count) + " links" : "Add";

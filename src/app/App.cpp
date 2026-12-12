@@ -3,6 +3,7 @@
 #include "core/Log.h"
 #include "core/Tasks.h"
 #include "core/Util.h"
+#include "hosts/Providers.h"
 #include "media/Video.h"
 #include "net/Html.h"
 #include "net/Http.h"
@@ -243,6 +244,37 @@ namespace cg
 			return {};
 		}
 
+		bool isImgboxGallery(const std::string &url)
+		{
+			const std::string host = urlHost(url);
+			return (host == "imgbox.com" || host == "www.imgbox.com") && startsWith(urlPath(url), "/g/") && urlPath(url).size() > 3;
+		}
+
+		// the image pages of a gallery link, imported one by one like page links
+		std::vector<std::string> expandGallery(const std::string &url, std::string &error)
+		{
+			HttpSession http;
+			const HttpResponse r = http.get(url);
+			if (!r.ok())
+			{
+				error = r.networkFailed() ? "cannot open the gallery: " + r.error : "cannot open the gallery: HTTP " + std::to_string(r.status);
+				return {};
+			}
+			std::vector<std::string> pages;
+			for (const auto &[page, thumb] : ImgboxProvider::parseGalleryPage(r.body))
+			{
+				if (std::find(pages.begin(), pages.end(), page) == pages.end())
+				{
+					pages.push_back(page);
+				}
+			}
+			if (pages.empty())
+			{
+				error = "the gallery is empty or no longer exists";
+			}
+			return pages;
+		}
+
 		struct LinkDownload
 		{
 			std::string path, name, type, error; // type: content type without parameters
@@ -254,7 +286,7 @@ namespace cg
 			LinkDownload d;
 			makeDirs(dir);
 			HttpSession http;
-			std::string current = url;
+			std::string current = url, pageName;
 			for (int hop = 0; hop < 2; ++hop)
 			{
 				const std::string tmp = joinPath(dir, id + ".link");
@@ -282,6 +314,16 @@ namespace cg
 									break;
 								}
 							}
+							// the original file name, when the page shows it on the picture (imgbox: title="photo.jpg")
+							const auto shown = doc.root().findFirst([&media](const HtmlDocument::Node &n) { return (n.tag() == "img" || n.tag() == "video") && n.attr("src") == media && !n.attr("title").empty(); });
+							if (!shown.isNull())
+							{
+								const std::string title = linkFileName("https://x/" + shown.attr("title"));
+								if (isImageFile(title) || isVideoFile(title))
+								{
+									pageName = title;
+								}
+							}
 						}
 					}
 					removeFile(tmp);
@@ -296,7 +338,7 @@ namespace cg
 				}
 				d.path = tmp;
 				d.type = type;
-				std::string name = linkFileName(current);
+				std::string name = pageName.empty() ? linkFileName(current) : pageName;
 				if (name.empty())
 				{
 					name = linkFileName(r.url);
@@ -1022,6 +1064,32 @@ namespace cg
 		std::set<std::string> names;
 		for (const std::string &path : paths)
 		{
+			if (isImgboxGallery(path))
+			{
+				// read the gallery off the UI thread, its images come back as a new import
+				++m_importing;
+				m_importPool->submit([this, alive = m_alive, path, galleryId]
+				{
+					std::string error;
+					std::vector<std::string> pages = expandGallery(path, error);
+					MainQueue::post([this, alive, path, galleryId, pages = std::move(pages), error]
+					{
+						if (!*alive)
+						{
+							return;
+						}
+						--m_importing;
+						if (!error.empty())
+						{
+							toast("Imgbox gallery " + path + ": " + error);
+							return;
+						}
+						log::info("import", "imgbox gallery " + path + " has " + std::to_string(pages.size()) + " images");
+						addFiles(galleryId, pages);
+					});
+				});
+				continue;
+			}
 			if (isLink(path))
 			{
 				// links: many share a name (image.jpg, ?id=…), only the same link twice is skipped
@@ -1037,7 +1105,12 @@ namespace cg
 				fresh.push_back(path);
 			}
 		}
-		const int skipped = int(paths.size() - fresh.size());
+		const int galleries = int(std::count_if(paths.begin(), paths.end(), [](const std::string &p) { return isImgboxGallery(p); }));
+		const int skipped = int(paths.size() - fresh.size()) - galleries;
+		if (fresh.empty() && galleries > 0 && skipped == 0)
+		{
+			return; // only gallery links, their images follow
+		}
 		if (fresh.empty())
 		{
 			toast(paths.size() == 1 ? "“" + displayName(paths.front()) + "” is already in the gallery – skipped" : "All " + std::to_string(paths.size()) + " files are already in the gallery – skipped");
