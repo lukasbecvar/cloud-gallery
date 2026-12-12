@@ -19,6 +19,12 @@ namespace cg
 	namespace
 	{
 		std::once_flag g_initOnce;
+		std::atomic<bool> g_abort{false}; // app shutdown: every transfer stops
+
+		int abortCb(void *, curl_off_t, curl_off_t, curl_off_t, curl_off_t)
+		{
+			return g_abort ? 1 : 0;
+		}
 
 		size_t writeBody(char *ptr, size_t size, size_t n, void *userdata)
 		{
@@ -33,6 +39,10 @@ namespace cg
 
 		int progressCb(void *userdata, curl_off_t, curl_off_t, curl_off_t ultotal, curl_off_t ulnow)
 		{
+			if (g_abort)
+			{
+				return 1;
+			}
 			auto *fn = static_cast<ProgressFn *>(userdata);
 			if (fn && *fn && ultotal > 0)
 			{
@@ -50,7 +60,7 @@ namespace cg
 		int transferCb(void *userdata, curl_off_t dltotal, curl_off_t dlnow, curl_off_t, curl_off_t)
 		{
 			auto *transfer = static_cast<Transfer *>(userdata);
-			if (transfer->cancel && transfer->cancel())
+			if (g_abort || (transfer->cancel && transfer->cancel()))
 			{
 				return 1;
 			}
@@ -89,6 +99,9 @@ namespace cg
 			}
 			curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
 			curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);
+			// lets abortAll() stop the transfer, calls with own callbacks replace it and check the flag too
+			curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &abortCb);
+			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
 			const Asset ca = asset("cacert.pem");
 			curl_blob blob{const_cast<uint8_t *>(ca.data), ca.size, CURL_BLOB_NOCOPY};
 			curl_easy_setopt(c, CURLOPT_CAINFO_BLOB, &blob);
@@ -142,6 +155,11 @@ namespace cg
 	void HttpSession::globalInit()
 	{
 		std::call_once(g_initOnce, [] { curl_global_init(CURL_GLOBAL_DEFAULT); });
+	}
+
+	void HttpSession::abortAll()
+	{
+		g_abort = true;
 	}
 
 	HttpSession::HttpSession(): d(std::make_unique<Impl>())
@@ -339,12 +357,8 @@ namespace cg
 		{
 			curl_easy_setopt(c, CURLOPT_MAX_SEND_SPEED_LARGE, curl_off_t(std::max<int64_t>(16 * 1024, limit / std::max(1, active.count))));
 		}
-		if (progress)
-		{
-			curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progressCb);
-			curl_easy_setopt(c, CURLOPT_XFERINFODATA, &progress);
-			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
-		}
+		curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progressCb);
+		curl_easy_setopt(c, CURLOPT_XFERINFODATA, &progress);
 		HttpResponse r = d->perform(c, body, hdrs);
 		curl_mime_free(mime);
 		return r;

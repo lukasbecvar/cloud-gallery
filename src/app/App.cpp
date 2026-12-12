@@ -325,6 +325,7 @@ namespace cg
 	App::~App()
 	{
 		*m_alive = false;
+		HttpSession::abortAll(); // running uploads and downloads stop, the worker pools below can join
 		if (m_settingsSaveAt)
 		{
 			m_settings.save();

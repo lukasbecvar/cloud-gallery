@@ -672,6 +672,7 @@ int main(int argc, char **argv)
 	{
 		s.save();
 	}
+	SDL_HideWindow(window); // the shutdown below must not look like a frozen window
 	for (auto &[k, c] : cursors)
 	{
 		SDL_DestroyCursor(c);

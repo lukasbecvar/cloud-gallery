@@ -47,6 +47,8 @@ namespace cg
 			static void globalInit();
 			// total upload speed for all uploads in bytes/s, 0 = unlimited, split equally at start
 			static void setUploadLimit(int64_t bytesPerSec);
+			// app shutdown: running transfers stop at once, new ones fail, worker threads can be joined
+			static void abortAll();
 			HttpResponse get(const std::string &url, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs);
 			HttpResponse getToFile(const std::string &url, const std::string &path, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs, std::function<bool()> cancel = {}, ProgressFn progress = {});
 			HttpResponse getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel = {}); // bytes first..last (inclusive) into memory, expects 206
