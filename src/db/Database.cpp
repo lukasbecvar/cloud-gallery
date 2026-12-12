@@ -296,6 +296,7 @@ namespace cg
 		Stmt s(m_db,
 			"SELECT g.id, g.name, g.created_at, g.updated_at, g.cover_image_id, g.position,"
 			" (SELECT COUNT(*) FROM images i WHERE i.gallery_id = g.id),"
+			" (SELECT COUNT(*) FROM images i WHERE i.gallery_id = g.id AND COALESCE(i.mime, '') LIKE 'video/%'),"
 			" (SELECT COUNT(*) FROM image_hosts ih JOIN images i ON i.id = ih.image_id"
 			"   WHERE i.gallery_id = g.id AND ih.status IN ('pending','uploading')) +"
 			" (SELECT COUNT(*) FROM part_hosts ph JOIN media_parts p ON p.id = ph.part_id JOIN images i ON i.id = p.image_id"
@@ -313,7 +314,8 @@ namespace cg
 			r.coverImageId = s.text(4);
 			r.position = s.int32(5);
 			r.imageCount = s.int32(6);
-			r.pendingCount = s.int32(7);
+			r.videoCount = s.int32(7);
+			r.pendingCount = s.int32(8);
 			out.push_back(std::move(r));
 		}
 		// failed copies per gallery: problem when below minimum (photo 2, video part 1), else warning

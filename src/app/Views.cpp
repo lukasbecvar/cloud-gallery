@@ -71,6 +71,20 @@ namespace cg
 		return n == 1 ? "1 image" : std::to_string(n) + " images";
 	}
 
+	std::string Views::mediaCounts(int images, int videos)
+	{
+		const std::string v = videos == 1 ? "1 video" : std::to_string(videos) + " videos";
+		if (videos == 0)
+		{
+			return Views::images(images);
+		}
+		if (images == 0)
+		{
+			return v;
+		}
+		return Views::images(images) + "  ·  " + v;
+	}
+
 	void Views::spinner(Ui &ui, float cx, float cy, float r, Color c)
 	{
 		const int n = 8;
@@ -556,7 +570,7 @@ namespace cg
 				}
 			}
 			g.textIn(selected ? FontWeight::SemiBold : FontWeight::Regular, 14, {tx, row.y + 11, row.right() - tx - rightPad, 20}, gal.name, t.text);
-			g.textIn(FontWeight::Regular, 12, {tx, row.y + 32, row.right() - tx - rightPad, 18}, images(gal.imageCount), t.textDim);
+			g.textIn(FontWeight::Regular, 12, {tx, row.y + 32, row.right() - tx - rightPad, 18}, mediaCounts(gal.imageCount - gal.videoCount, gal.videoCount), t.textDim);
 			if (h.hovered)
 			{
 				ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);

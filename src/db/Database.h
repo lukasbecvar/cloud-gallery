@@ -31,7 +31,8 @@ namespace cg
 		int64_t updatedAt = 0;
 		std::string coverImageId;
 		int position = 0;
-		int imageCount = 0;
+		int imageCount = 0; // all items, videos included
+		int videoCount = 0;
 		int pendingCount = 0;
 		int failedCount = 0; // failed copies of items below their minimum (red)
 		int warningCount = 0; // failed copies of items still at the minimum (yellow)
