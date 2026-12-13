@@ -129,26 +129,36 @@ namespace
 		int ww, wh;
 		SDL_GetWindowSize(win, &ww, &wh);
 		const float W = ww * k, H = wh * k;
-		const bool maximized = (SDL_GetWindowFlags(win) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) != 0;
+		bool maximized = (SDL_GetWindowFlags(win) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) != 0;
 		if (!maximized)
 		{
-			// over an edge scrollbar only the outermost pixels resize the window
+			// a window that covers its display has no edges to drag (flags can lag behind on Wayland)
+			SDL_Rect db;
+			if (SDL_GetDisplayBounds(SDL_GetDisplayForWindow(win), &db) && ww >= db.w && wh >= db.h)
+			{
+				maximized = true;
+			}
+		}
+		if (!maximized)
+		{
+			// thin edges so buttons near them stay clickable, larger corners so they are easy to hit
 			const bool overScrollbar = std::any_of(c.scrollbars.begin(), c.scrollbars.end(), [&](const Rect &sb) { return sb.contains(x, y); });
-			const float b = 12, side = overScrollbar ? 4.f : b;
+			const float b = 5, side = overScrollbar ? 3.f : b, corner = 16;
 			const bool l = x < side, r = x >= W - side, t = y < b, bo = y >= H - b;
-			if (t && l)
+			const bool nearL = x < corner, nearR = x >= W - corner, nearT = y < corner, nearB = y >= H - corner;
+			if ((t && nearL) || (l && nearT))
 			{
 				return SDL_HITTEST_RESIZE_TOPLEFT;
 			}
-			if (t && r)
+			if ((t && nearR) || (r && nearT))
 			{
 				return SDL_HITTEST_RESIZE_TOPRIGHT;
 			}
-			if (bo && l)
+			if ((bo && nearL) || (l && nearB))
 			{
 				return SDL_HITTEST_RESIZE_BOTTOMLEFT;
 			}
-			if (bo && r)
+			if ((bo && nearR) || (r && nearB))
 			{
 				return SDL_HITTEST_RESIZE_BOTTOMRIGHT;
 			}
@@ -181,22 +191,6 @@ namespace
 			return SDL_HITTEST_DRAGGABLE;
 		}
 		return SDL_HITTEST_NORMAL;
-	}
-
-	SDL_SystemCursor resizeCursor(SDL_HitTestResult hit)
-	{
-		switch (hit)
-		{
-			case SDL_HITTEST_RESIZE_TOPLEFT: return SDL_SYSTEM_CURSOR_NW_RESIZE;
-			case SDL_HITTEST_RESIZE_TOP: return SDL_SYSTEM_CURSOR_N_RESIZE;
-			case SDL_HITTEST_RESIZE_TOPRIGHT: return SDL_SYSTEM_CURSOR_NE_RESIZE;
-			case SDL_HITTEST_RESIZE_RIGHT: return SDL_SYSTEM_CURSOR_E_RESIZE;
-			case SDL_HITTEST_RESIZE_BOTTOMRIGHT: return SDL_SYSTEM_CURSOR_SE_RESIZE;
-			case SDL_HITTEST_RESIZE_BOTTOM: return SDL_SYSTEM_CURSOR_S_RESIZE;
-			case SDL_HITTEST_RESIZE_BOTTOMLEFT: return SDL_SYSTEM_CURSOR_SW_RESIZE;
-			case SDL_HITTEST_RESIZE_LEFT: return SDL_SYSTEM_CURSOR_W_RESIZE;
-			default: return SDL_SYSTEM_CURSOR_COUNT;
-		}
 	}
 
 	bool saveScreenshot(SDL_Renderer *r, const std::string &path)
@@ -623,23 +617,25 @@ int main(int argc, char **argv)
 				SDL_ShowCursor();
 				cursorHidden = false;
 			}
+			bool onEdge = false;
 #ifndef SDL_PLATFORM_ANDROID
 			{
+				// on a window edge SDL shows its own resize cursor (it knows tiled and maximized states), leave it alone
 				float mx = 0, my = 0;
 				SDL_GetMouseState(&mx, &my);
 				const SDL_Point p{int(mx), int(my)};
-				const SDL_SystemCursor rc = resizeCursor(hitTest(window, &p, &hit));
-				if (rc != SDL_SYSTEM_CURSOR_COUNT)
-				{
-					c = rc;
-				}
+				const SDL_HitTestResult rc = hitTest(window, &p, &hit);
+				onEdge = rc >= SDL_HITTEST_RESIZE_TOPLEFT && rc <= SDL_HITTEST_RESIZE_LEFT;
 			}
 #endif
-			if (!cursors.count(c))
+			if (!onEdge)
 			{
-				cursors[c] = SDL_CreateSystemCursor(c);
+				if (!cursors.count(c))
+				{
+					cursors[c] = SDL_CreateSystemCursor(c);
+				}
+				SDL_SetCursor(cursors[c]);
 			}
-			SDL_SetCursor(cursors[c]);
 		}
 
 		// text input (IME, on-screen keyboard)
