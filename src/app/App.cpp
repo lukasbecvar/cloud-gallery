@@ -16,6 +16,9 @@
 #include <limits>
 #include <filesystem>
 #include <mutex>
+#ifdef SDL_PLATFORM_ANDROID
+#include <jni.h>
+#endif
 
 namespace cg
 {
@@ -2388,6 +2391,234 @@ namespace cg
 		SDL_ShowOpenFileDialog(dialogCallback, ctx, m_window, kLibraryFilters, 2, nullptr, false);
 	}
 
+	namespace
+	{
+		// file name of a saved original: its own name, extension from the stored type
+		std::string originalName(const ImageRow &img)
+		{
+			const bool video = isVideoMime(img.mime);
+			std::string ext;
+			if (video)
+			{
+				ext = toLower(fileSuffix(img.originalFilename));
+			}
+			else if (img.mime == "image/jpeg")
+			{
+				ext = "jpg";
+			}
+			else
+			{
+				ext = split(img.mime, '/').back();
+			}
+			if (ext.empty())
+			{
+				ext = video ? "video" : "img";
+			}
+			std::string base = fileBaseName(img.originalFilename);
+			if (base.empty())
+			{
+				base = img.id;
+			}
+			return base + "." + ext;
+		}
+
+		// gallery name usable as a folder name
+		std::string folderName(const std::string &name)
+		{
+			std::string out;
+			for (char c : name)
+			{
+				out += std::string_view("/\\:*?\"<>|").find(c) != std::string_view::npos || uint8_t(c) < 0x20 ? '_' : c;
+			}
+			while (!out.empty() && (out.back() == ' ' || out.back() == '.'))
+			{
+				out.pop_back();
+			}
+			while (!out.empty() && (out.front() == ' ' || out.front() == '.'))
+			{
+				out.erase(out.begin());
+			}
+			return out.empty() ? std::string("Gallery") : out;
+		}
+
+#ifdef SDL_PLATFORM_ANDROID
+		jstring javaString(JNIEnv *env, const std::string &s)
+		{
+			std::u16string u;
+			for (uint32_t cp : utf8Decode(s))
+			{
+				if (cp >= 0x10000)
+				{
+					cp -= 0x10000;
+					u += char16_t(0xd800 + (cp >> 10));
+					u += char16_t(0xdc00 + (cp & 0x3ff));
+				}
+				else
+				{
+					u += char16_t(cp);
+				}
+			}
+			return env->NewString(reinterpret_cast<const jchar *>(u.data()), jsize(u.size()));
+		}
+#endif
+
+		/** copies a finished file into the user's Downloads, into folder when given; any thread
+		   android: the public Download collection (MediaStore), elsewhere SDL's downloads folder, a taken name gets " (2)" */
+		bool saveToDownloads(const std::string &source, const std::string &folder, const std::string &name, const std::string &mime)
+		{
+#ifdef SDL_PLATFORM_ANDROID
+			auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+			auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+			if (!env || !activity)
+			{
+				return false;
+			}
+			bool ok = false;
+			jclass cls = env->GetObjectClass(activity);
+			const jmethodID m = env->GetStaticMethodID(cls, "saveToDownloads", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z");
+			if (m)
+			{
+				jstring a = javaString(env, source), b = javaString(env, folder), c = javaString(env, name), d = javaString(env, mime);
+				ok = env->CallStaticBooleanMethod(cls, m, a, b, c, d);
+				env->DeleteLocalRef(a);
+				env->DeleteLocalRef(b);
+				env->DeleteLocalRef(c);
+				env->DeleteLocalRef(d);
+			}
+			if (env->ExceptionCheck())
+			{
+				env->ExceptionClear();
+				ok = false;
+			}
+			env->DeleteLocalRef(cls);
+			env->DeleteLocalRef(activity);
+			return ok;
+#else
+			(void)mime;
+			const char *downloads = SDL_GetUserFolder(SDL_FOLDER_DOWNLOADS);
+			const char *home = SDL_GetUserFolder(SDL_FOLDER_HOME);
+			std::string dir = downloads ? downloads : home ? joinPath(home, "Downloads") : std::string(".");
+			if (!folder.empty())
+			{
+				dir = joinPath(dir, folder);
+			}
+			if (!makeDirs(dir))
+			{
+				return false;
+			}
+			std::string target = joinPath(dir, name);
+			const std::string base = fileBaseName(name), ext = fileSuffix(name);
+			for (int i = 2; fileExists(target); ++i)
+			{
+				target = joinPath(dir, base + " (" + std::to_string(i) + ")" + (ext.empty() ? "" : "." + ext));
+			}
+			return copySourceFile(source, target);
+#endif
+		}
+	}
+
+	void App::downloadImages(std::vector<std::string> imageIds, const std::string &folder)
+	{
+		if (imageIds.empty())
+		{
+			toast("Nothing to download");
+			return;
+		}
+		auto job = std::make_shared<DownloadJob>();
+		job->ids = std::move(imageIds);
+		job->folder = folder.empty() ? std::string() : folderName(folder);
+		if (job->ids.size() > 1)
+		{
+			toast("Downloading " + std::to_string(job->ids.size()) + " files…");
+		}
+		downloadNext(job);
+	}
+
+	void App::downloadGallery(const std::string &galleryId)
+	{
+		std::vector<std::string> ids;
+		for (const ImageRow &img : m_db.images(galleryId))
+		{
+			ids.push_back(img.id);
+		}
+		std::string name;
+		for (const GalleryRow &g : m_galleries)
+		{
+			if (g.id == galleryId)
+			{
+				name = g.name;
+			}
+		}
+		downloadImages(std::move(ids), name.empty() ? std::string("Gallery") : name);
+	}
+
+	void App::downloadNext(std::shared_ptr<DownloadJob> job)
+	{
+		std::optional<ImageRow> img;
+		while (!img && job->next < job->ids.size())
+		{
+			img = m_db.image(job->ids[job->next++]); // removed meanwhile: skipped
+		}
+		if (!img)
+		{
+			const int n = int(job->ids.size());
+			const std::string where = job->folder.empty() ? "Downloads" : "Downloads/" + job->folder;
+			if (job->ok == n)
+			{
+				toast(n == 1 ? "Saved to " + where : "Saved " + std::to_string(n) + " files to " + where);
+			}
+			else
+			{
+				toast("Saved " + std::to_string(job->ok) + " of " + std::to_string(n) + " to " + where + " · the rest is not available right now");
+			}
+			return;
+		}
+		auto alive = m_alive;
+		const std::string name = originalName(*img), mime = img->mime, folder = job->folder;
+		auto finish = [this, job, alive](bool ok)
+		{
+			MainQueue::post([this, job, alive, ok]
+			{
+				if (*alive)
+				{
+					job->ok += ok ? 1 : 0;
+					downloadNext(job);
+				}
+			});
+		};
+		if (isVideoMime(img->mime))
+		{
+			requestVideoSource(img->id, [this, name, mime, folder, finish](std::string source, std::string)
+			{
+				if (source.empty())
+				{
+					finish(false);
+					return;
+				}
+				m_preparePool->submit([source, name, mime, folder, finish]
+				{
+					const bool ok = saveToDownloads(source, folder, name, mime); // large copy off the UI thread
+					if (endsWith(source, ".download"))
+					{
+						removeFile(source); // video cache off, the download was only for this copy
+					}
+					finish(ok);
+				});
+			});
+			return;
+		}
+		ImageLoader *loader = m_loader.get();
+		const std::string temp = joinPath(stagingDir(), img->id + ".save");
+		m_preparePool->submit([loader, id = img->id, temp, name, mime, folder, finish]
+		{
+			std::string err;
+			const Bytes b = loader->originalBytes(id, &err);
+			const bool ok = !b.empty() && writeFileAtomic(temp, b) && saveToDownloads(temp, folder, name, mime);
+			removeFile(temp);
+			finish(ok);
+		});
+	}
+
 	void App::chooseSaveOriginal(const std::string &imageId)
 	{
 		const auto img = m_db.image(imageId);
@@ -2396,24 +2627,7 @@ namespace cg
 			return;
 		}
 		const bool video = isVideoMime(img->mime);
-		std::string ext;
-		if (video)
-		{
-			ext = toLower(fileSuffix(img->originalFilename));
-		}
-		else if (img->mime == "image/jpeg")
-		{
-			ext = "jpg";
-		}
-		else
-		{
-			ext = split(img->mime, '/').back();
-		}
-		if (ext.empty())
-		{
-			ext = video ? "video" : "img";
-		}
-		const std::string name = joinPath(m_settings.lastDir, fileBaseName(img->originalFilename) + "." + ext);
+		const std::string name = joinPath(m_settings.lastDir, originalName(*img));
 		auto *ctx = new DialogCtx{this, [imageId, video](App &app, std::vector<std::string> files)
 		{
 			const std::string target = files.front();

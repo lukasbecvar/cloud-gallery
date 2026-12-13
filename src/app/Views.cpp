@@ -348,6 +348,10 @@ namespace cg
 			app.selectGallery(id);
 			app.openAddLinks(id);
 		}});
+		MenuItem download{"Download", "download", [&app, id] { app.downloadGallery(id); }};
+		const auto gal = app.m_db.gallery(id);
+		download.enabled = gal && gal->imageCount > 0;
+		items.push_back(download);
 		items.push_back({"Rename…", "edit", [&app, id]
 		{
 			app.m_dialog.targetId = id;
@@ -749,6 +753,10 @@ namespace cg
 				{
 					items.push_back(MenuItem::sep());
 				}
+				if (!app.m_images.empty())
+				{
+					items.push_back({"Download", "download", [&app, gid] { app.downloadGallery(gid); }});
+				}
 				items.push_back({"Rename", "edit", [&app, gid]
 				{
 					app.m_dialog.targetId = gid;
@@ -1058,7 +1066,10 @@ namespace cg
 			items.push_back({app.m_selected.count(id) ? "Unselect" : "Select", "check", [&app, index] { app.toggleSelected(index, false); }});
 		}
 		items.push_back({"Set as gallery cover", "star", [&app, id] { app.setCover(id); }});
-		items.push_back({"Save original…", "download", [&app, id] { app.chooseSaveOriginal(id); }});
+		items.push_back({"Download", "download", [&app, id] { app.downloadImages({id}); }});
+#ifndef SDL_PLATFORM_ANDROID
+		items.push_back({"Save original as…", "download", [&app, id] { app.chooseSaveOriginal(id); }}); // pick the place, a desktop file dialog
+#endif
 		items.push_back(MenuItem::sep());
 		MenuItem rm{"Remove from gallery", "trash", [&app, id] { app.confirm("Remove image?", "The image will be removed from the gallery in the app. Copies on the hosts remain.", "Remove", [&app, id] { app.removeImage(id); }); }};
 		rm.danger = true;

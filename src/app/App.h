@@ -150,6 +150,8 @@ namespace cg
 			void chooseExport(bool secrets);
 			void chooseImport();
 			void chooseSaveOriginal(const std::string &imageId);
+			void downloadImages(std::vector<std::string> imageIds, const std::string &folder = {}); // originals into Downloads (folder: a subfolder), one by one
+			void downloadGallery(const std::string &galleryId); // whole gallery into Downloads/<gallery name>
 			std::vector<std::pair<std::string, std::string>> galleryLinks(const std::string &galleryId) const;
 			std::string imageCode(const ImageItem &it, const std::string &format) const;
 			std::string galleryCode(const std::string &galleryId, const std::string &format);
@@ -194,6 +196,14 @@ namespace cg
 			void flushImports();
 			void showImported(const std::string &galleryId, std::vector<ImageItem> items); // append new items without a full reload
 			void addFolderFiles(const std::string &name, const std::vector<std::string> &files); // after a background folder listing
+			struct DownloadJob
+			{
+				std::vector<std::string> ids;
+				size_t next = 0;
+				int ok = 0;
+				std::string folder;
+			};
+			void downloadNext(std::shared_ptr<DownloadJob> job);
 			SDL_Window *m_window;
 			SDL_Renderer *m_renderer;
 			std::string m_dataDir, m_cacheDir;
