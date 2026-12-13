@@ -611,6 +611,9 @@ namespace cg
 				v.playing = false; // video of the previous item, the slideshow keeps running
 				v.index = idx;
 				v.zoom = 1;
+				v.zoomTo = 0;
+				v.dragZoom = false;
+				v.tapAt = -1;
 				v.panX = v.panY = 0;
 				v.lastSlide = now; // every slide gets its full time
 			}
@@ -758,13 +761,61 @@ namespace cg
 				v.pinchStartZoom = v.zoom;
 			}
 			zoomAt(v.pinchStartZoom * ui.in.pinchScale, ui.in.pinchX, ui.in.pinchY);
+			v.zoomTo = 0;
+			v.dragZoom = false;
 		}
 		else
 		{
 			v.pinchStartZoom = 0;
 		}
+		// double tap / double click: zoom in at that point, again back to the whole photo; held and dragged: down zooms in, up out
+		if (sh.doubleClicked && inputOk)
+		{
+			v.tapAt = -1; // the first tap does not toggle the controls
+			v.zoomTo = 0;
+			v.dragZoom = true;
+			v.dragZoomMoved = false;
+			v.dragZoomStart = v.zoom;
+			v.dragZoomX = ui.in.mx;
+			v.dragZoomY = ui.in.my;
+		}
+		const bool doubleTapEnds = v.dragZoom && !(sh.held && ui.in.down[0]);
+		if (v.dragZoom)
+		{
+			if (!doubleTapEnds)
+			{
+				if (std::abs(sh.dy) > 10)
+				{
+					v.dragZoomMoved = true;
+				}
+				if (v.dragZoomMoved)
+				{
+					zoomAt(v.dragZoomStart * std::exp(sh.dy / 180.f), v.dragZoomX, v.dragZoomY);
+				}
+			}
+			else
+			{
+				if (!v.dragZoomMoved && ui.in.released[0])
+				{
+					v.zoomTo = v.zoom > 1.05f ? 1.f : std::min(2.5f, maxZoom);
+					v.zoomToX = v.dragZoomX;
+					v.zoomToY = v.dragZoomY;
+				}
+				v.dragZoom = false;
+			}
+		}
+		if (v.zoomTo > 0)
+		{
+			const float nz = std::abs(v.zoomTo - v.zoom) < 0.01f ? v.zoomTo : v.zoom + (v.zoomTo - v.zoom) * (1.f - std::exp(-16.f * ui.dt));
+			zoomAt(nz, v.zoomToX, v.zoomToY);
+			if (nz == v.zoomTo)
+			{
+				v.zoomTo = 0;
+			}
+			ui.redraw();
+		}
 		static float lastDx = 0, lastDy = 0;
-		if (sh.held && ui.in.down[0])
+		if (sh.held && ui.in.down[0] && !v.dragZoom)
 		{
 			if (v.zoom > 1.01f)
 			{
@@ -795,9 +846,19 @@ namespace cg
 			}
 			v.slideX = 0;
 		}
-		if (sh.clicked && ui.in.touch)
+		// a tap (not a swipe, not the end of a double tap) toggles the controls, after the double tap window
+		if (sh.clicked && ui.in.touch && !doubleTapEnds && std::hypot(sh.dx, sh.dy) < 12)
 		{
-			v.uiVisible = !v.uiVisible;
+			v.tapAt = ui.time;
+		}
+		if (v.tapAt >= 0)
+		{
+			if (ui.time - v.tapAt > 0.3)
+			{
+				v.uiVisible = !v.uiVisible;
+				v.tapAt = -1;
+			}
+			ui.redraw();
 		}
 		if (sh.rightClicked)
 		{

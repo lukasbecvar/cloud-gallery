@@ -306,6 +306,10 @@ namespace cg
 				bool flashPlay = false;
 				float pinchStartZoom = 1;
 				float slideX = 0;
+				bool dragZoom = false, dragZoomMoved = false; // double tap held: vertical drag zooms
+				float dragZoomStart = 1, dragZoomX = 0, dragZoomY = 0;
+				float zoomTo = 0, zoomToX = 0, zoomToY = 0; // animated zoom after a double tap, 0 = none
+				double tapAt = -1; // single tap toggles the controls once no second tap follows
 			} m_viewer;
 
 			enum class Dialog { None, NewGallery, GalleryHosts, Rename, RenameImage, Confirm, UploadTarget, Settings, Info, AddLinks };

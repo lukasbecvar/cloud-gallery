@@ -336,6 +336,11 @@ int main(int argc, char **argv)
 	}
 	SDL_SetAppMetadata(kAppName, kAppVersion, "app.cloudgallery");
 	SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_PREFER_LIBDECOR, "0");
+#ifdef SDL_PLATFORM_ANDROID
+	// double tap: fingers land less precisely than a mouse (radius in pixels), same window as the viewer's single tap delay
+	SDL_SetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS, "90");
+	SDL_SetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_TIME, "300");
+#endif
 	if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
 	{
 		std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
