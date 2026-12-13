@@ -3280,11 +3280,19 @@ namespace cg
 		m_viewer.dragZoom = false;
 		m_viewer.tapAt = -1;
 		m_viewer.panX = m_viewer.panY = 0;
+		m_viewer.slideX = 0;
+		m_viewer.sliding = m_viewer.slideAnim = false;
+		m_viewer.slideDir = 0;
 		m_viewer.uiVisible = true;
 		m_viewer.lastMove = SDL_GetTicks() / 1000.0;
 		m_viewer.playing = false;
 		m_viewer.slideshow = present;
 		m_viewer.lastSlide = m_viewer.lastMove;
+#ifdef SDL_PLATFORM_ANDROID
+		// phone: the photo alone on the whole screen, a tap brings the controls and the system bars stay hidden
+		present = true;
+		m_viewer.uiVisible = false;
+#endif
 		if (present && !(SDL_GetWindowFlags(m_window) & SDL_WINDOW_FULLSCREEN))
 		{
 			SDL_SetWindowFullscreen(m_window, true);

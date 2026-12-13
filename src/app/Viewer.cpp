@@ -619,12 +619,13 @@ namespace cg
 			}
 		};
 
-		if (inputOk && (ui.in.moved || ui.in.pressed[0] || !ui.in.keys.empty()))
+		// mouse and keys show the controls, a finger only by a tap (below)
+		if (inputOk && ((!ui.in.touch && (ui.in.moved || ui.in.pressed[0])) || !ui.in.keys.empty()))
 		{
 			v.lastMove = now;
 			v.uiVisible = true;
 		}
-		if (now - v.lastMove > 2.5 && !v.info && !ui.menuOpen())
+		if (now - v.lastMove > 2.5 && !v.info && !ui.menuOpen() && !ui.in.touch)
 		{
 			v.uiVisible = false;
 		}
@@ -680,6 +681,28 @@ namespace cg
 		}
 		if (v.playing)
 		{
+			ui.redraw();
+		}
+
+		// swipe glide, the next photo takes over before anything of this frame is drawn
+		auto finishSlide = [&]
+		{
+			const int dir = v.slideDir;
+			v.slideAnim = false;
+			v.slideX = 0;
+			v.slideDir = 0;
+			if (dir != 0)
+			{
+				go(v.index + dir);
+			}
+		};
+		if (v.slideAnim)
+		{
+			v.slideX += (v.slideTarget - v.slideX) * (1.f - std::exp(-16.f * ui.dt));
+			if (std::abs(v.slideTarget - v.slideX) < 1.f || (inputOk && ui.in.pressed[0]))
+			{
+				finishSlide(); // done, or a new touch: jump to the end
+			}
 			ui.redraw();
 		}
 
@@ -823,9 +846,17 @@ namespace cg
 				v.panY += sh.dy - lastDy;
 				clampPan();
 			}
-			else
+			else if (count > 1)
 			{
+				// the photo follows the finger 1:1, speed smoothed for the flick
+				if (ui.dt > 0 && sh.dx != v.slideX)
+				{
+					const float vel = (sh.dx - v.slideX) / ui.dt;
+					v.slideVel = ui.time - v.slideMoveAt < 0.1 ? v.slideVel * 0.3f + vel * 0.7f : vel;
+					v.slideMoveAt = ui.time;
+				}
 				v.slideX = sh.dx;
+				v.sliding = true;
 			}
 			lastDx = sh.dx;
 			lastDy = sh.dy;
@@ -834,17 +865,25 @@ namespace cg
 		{
 			lastDx = lastDy = 0;
 		}
-		if (ui.in.released[0] && std::abs(v.slideX) > 0)
+		const float slideGap = 24, travel = stage.w + slideGap;
+		if (v.sliding && !(sh.held && ui.in.down[0]))
 		{
-			if (v.slideX < -80)
+			// released: a third of the width or a flick goes on, otherwise back
+			v.sliding = false;
+			const float vel = ui.time - v.slideMoveAt < 0.1 ? v.slideVel : 0.f;
+			int dir = 0;
+			if (v.slideX < -stage.w * 0.3f || (vel < -500.f && v.slideX < -16.f))
 			{
-				go(v.index + 1);
+				dir = 1;
 			}
-			else if (v.slideX > 80)
+			else if (v.slideX > stage.w * 0.3f || (vel > 500.f && v.slideX > 16.f))
 			{
-				go(v.index - 1);
+				dir = -1;
 			}
-			v.slideX = 0;
+			v.slideDir = dir;
+			v.slideTarget = -float(dir) * travel;
+			v.slideAnim = true;
+			ui.redraw();
 		}
 		// a tap (not a swipe, not the end of a double tap) toggles the controls, after the double tap window
 		if (sh.clicked && ui.in.touch && !doubleTapEnds && std::hypot(sh.dx, sh.dy) < 12)
@@ -865,9 +904,28 @@ namespace cg
 			Views::openImageMenu(app, ui, v.index, ui.in.mx, ui.in.my);
 		}
 
-		const float slide = ui.anim(ui.id("viewer-slide"), v.slideX, 30.f);
+		const float slide = v.slideX;
 		const Rect img{stage.cx() - dispW / 2 + v.panX + slide, stage.cy() - dispH / 2 + v.panY, dispW, dispH};
 		g.pushClip(stage);
+		// the neighbour slides in beside the photo, fitted like it will be once current
+		if (std::abs(slide) > 0.5f && count > 1)
+		{
+			const ImageItem &n = app.m_images[size_t((v.index + (slide < 0 ? 1 : -1) + count) % count)];
+			TexEntry *nf = app.texture(n.row.id, 0);
+			TexEntry *nt = nf->tex ? nullptr : app.texture(n.row.id, 512);
+			SDL_Texture *tex = nf->tex ? nf->tex : nt ? nt->tex : nullptr;
+			if (tex)
+			{
+				const float nw = float(std::max(1, n.row.width)), nh = float(std::max(1, n.row.height));
+				const float nb = std::min({stage.w / nw, stage.h / nh, 1.f});
+				const float nx = slide + (slide < 0 ? travel : -travel);
+				g.imageExact(tex, {stage.cx() - nw * nb / 2 + nx, stage.cy() - nh * nb / 2, nw * nb, nh * nb}, nf->tex ? 1.f : 0.7f);
+				if (nf->tex)
+				{
+					ui.anim(ui.id("viewer-fade", std::hash<std::string>{}(n.row.id)), 1.f, 12.f, 1.f); // already visible, no fade in once current
+				}
+			}
+		}
 		if (full->tex)
 		{
 			g.imageExact(full->tex, img, ui.anim(ui.id("viewer-fade", std::hash<std::string>{}(it.row.id)), 1.f, 12.f, 0.f));

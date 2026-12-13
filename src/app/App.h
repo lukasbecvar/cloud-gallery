@@ -305,7 +305,12 @@ namespace cg
 				double flashAt = -10; // play/pause feedback in the middle
 				bool flashPlay = false;
 				float pinchStartZoom = 1;
-				float slideX = 0;
+				float slideX = 0; // swipe offset of the current photo, the neighbour comes in beside it
+				bool sliding = false; // finger moving the photo sideways
+				bool slideAnim = false; // released: gliding to slideTarget
+				float slideTarget = 0, slideVel = 0;
+				int slideDir = 0; // +1 next, -1 previous once the glide ends
+				double slideMoveAt = 0;
 				bool dragZoom = false, dragZoomMoved = false; // double tap held: vertical drag zooms
 				float dragZoomStart = 1, dragZoomX = 0, dragZoomY = 0;
 				float zoomTo = 0, zoomToX = 0, zoomToY = 0; // animated zoom after a double tap, 0 = none
