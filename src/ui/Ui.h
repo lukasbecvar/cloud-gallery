@@ -76,12 +76,14 @@ namespace cg
 			Theme t;
 			Input in;
 			float W = 0, H = 0;
+			Rect safe{}; // visible part without the notch and system bars, whole window when empty
 			float dt = 0;
 			double time = 0;
 			void begin(const Input &input, float w, float h, float dtSeconds);
 			void end();
 			bool wantsRedraw() const { return m_redraw; }
 			void redraw() { m_redraw = true; }
+			Rect safeArea() const { return safe.empty() ? Rect{0, 0, W, H} : safe; }
 			SDL_SystemCursor cursor() const { return m_cursor; }
 			void setCursor(SDL_SystemCursor c) { m_cursor = c; }
 			Id id(std::string_view s) const;

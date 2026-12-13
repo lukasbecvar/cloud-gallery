@@ -193,6 +193,19 @@ namespace
 		return SDL_HITTEST_NORMAL;
 	}
 
+	// window safe area (notch, status and navigation bars) in ui units, empty when it covers the window
+	Rect safeArea(SDL_Window *win, float uw, float uh)
+	{
+		int ww, wh;
+		SDL_Rect sa;
+		if (!SDL_GetWindowSize(win, &ww, &wh) || ww <= 0 || wh <= 0 || !SDL_GetWindowSafeArea(win, &sa) || sa.w <= 0 || sa.h <= 0)
+		{
+			return {};
+		}
+		const float kx = uw / ww, ky = uh / wh;
+		return {sa.x * kx, sa.y * ky, sa.w * kx, sa.h * ky};
+	}
+
 	bool saveScreenshot(SDL_Renderer *r, const std::string &path)
 	{
 		SDL_Surface *s = SDL_RenderReadPixels(r, nullptr);
@@ -582,6 +595,7 @@ int main(int argc, char **argv)
 
 		in.mods = SDL_GetModState(); // ctrl/shift held while clicking, also when pressed before focus
 		const Uint64 frameStart = SDL_GetTicksNS();
+		ui.safe = safeArea(window, pw / scale, ph / scale);
 		ui.begin(in, pw / scale, ph / scale, dt);
 		app.frame(ui);
 		ui.end();

@@ -206,7 +206,7 @@ namespace cg
 		const Theme &t = ui.t;
 		g.clear(t.bg);
 		const bool mobile = app.m_chrome.titleH == 0 && !(SDL_GetWindowFlags(app.m_window) & SDL_WINDOW_BORDERLESS);
-		float top = 0;
+		float top = mobile ? ui.safeArea().y : 0.f; // below the notch / status bar
 		app.m_chrome.noDrag.clear();
 		if (!mobile)
 		{
@@ -222,7 +222,9 @@ namespace cg
 		const Rect body{0, top, ui.W, ui.H - top - kStatusH};
 		const Rect statusR{0, ui.H - kStatusH, ui.W, kStatusH};
 		const Rect popupR = transfersRect(app, ui);
-		ui.setPointerBlocked(!popupR.empty() && popupR.contains(ui.in.mx, ui.in.my)); // transfers popup is rendered on top
+		const bool overPopup = !popupR.empty() && popupR.contains(ui.in.mx, ui.in.my); // transfers popup is rendered on top
+		const bool drawer = narrow && app.m_drawerOpen;
+		ui.setPointerBlocked(overPopup || drawer); // an open drawer covers the gallery, taps must not reach it
 		if (!narrow)
 		{
 			sidebar(app, ui, {0, top, kSidebarW, body.h});
@@ -237,8 +239,9 @@ namespace cg
 		{
 			galleryView(app, ui, main, narrow);
 		}
-		if (narrow && app.m_drawerOpen)
+		if (drawer)
 		{
+			ui.setPointerBlocked(overPopup);
 			const float a = ui.anim(ui.id("drawer"), 1.f, 18.f, 0.f);
 			g.fillRect(body, t.scrim.alpha(0.6f * a));
 			if (ui.in.pressed[0] && ui.in.mx > std::min(320.f, ui.W * 0.86f))
