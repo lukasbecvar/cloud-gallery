@@ -1275,7 +1275,7 @@ namespace cg
 		const int n = int(app.m_images.size());
 		const int rows = (n + cols - 1) / cols;
 		const Ui::Id sid = ui.id("grid-scroll");
-		const float off = ui.beginScroll(sid, r, rows * cell + 100, 3 * cell);
+		const float off = ui.beginScroll(sid, r, rows * cell, 3 * cell);
 		auto &drag = app.m_drag;
 		const bool dragging = drag.active && !drag.gallery;
 		if (dragging)
@@ -1346,7 +1346,7 @@ namespace cg
 		const float padX = narrow ? 6 : 20, rowH = 68;
 		const int n = int(app.m_images.size());
 		const Ui::Id sid = ui.id("list-scroll");
-		const float off = ui.beginScroll(sid, r, n * rowH + 100, 4 * rowH);
+		const float off = ui.beginScroll(sid, r, n * rowH, 4 * rowH);
 		auto &drag = app.m_drag;
 		const bool dragging = drag.active && !drag.gallery;
 		if (dragging)
