@@ -206,7 +206,7 @@ namespace cg
 		const Theme &t = ui.t;
 		g.clear(t.bg);
 		const bool mobile = app.m_chrome.titleH == 0 && !(SDL_GetWindowFlags(app.m_window) & SDL_WINDOW_BORDERLESS);
-		float top = mobile ? ui.safeArea().y : 0.f; // below the notch / status bar
+		float top = 0;
 		app.m_chrome.noDrag.clear();
 		if (!mobile)
 		{

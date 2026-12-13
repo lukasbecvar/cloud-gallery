@@ -18,14 +18,13 @@ namespace cg
 			const bool mobile = ui.W < 600;
 			const float pad = mobile ? 12 : 24;
 			const float margin = mobile ? 8 : 12;
-			const Rect sa = ui.safeArea(); // stays clear of the notch and system bars
-			w = std::clamp(w, 1.f, std::max(1.f, sa.w - 2 * margin));
-			h = std::clamp(h, 1.f, std::max(1.f, sa.h - 2 * margin));
+			w = std::clamp(w, 1.f, std::max(1.f, ui.W - 2 * margin));
+			h = std::clamp(h, 1.f, std::max(1.f, ui.H - 2 * margin));
 			const float header = mobile ? 52 : 64;
 			const float footerH = mobile ? 108 : 72;
 			const float a = ui.anim(ui.id("dlg-anim", animKey), 1.f, 18.f, 0.f);
 			g.fillRect({0, 0, ui.W, ui.H}, t.scrim.alpha(a));
-			const Rect r{sa.cx() - w / 2, sa.cy() - h / 2 + (1 - a) * 16, w, h};
+			const Rect r{ui.W / 2 - w / 2, ui.H / 2 - h / 2 + (1 - a) * 16, w, h};
 			g.shadow(r, 8, 24, Color::rgb(0x000000, uint8_t(0x70 * a)));
 			g.fillRect(r, t.surface, 8);
 			g.strokeRect(r, t.border, 8);

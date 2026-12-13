@@ -664,11 +664,14 @@ namespace cg
 				s.target = std::clamp(s.target - in.wheelY * step, 0.f, maxOff);
 			}
 			in.wheelY = 0; // consumed by the innermost area
+			s.flinging = false;
 		}
 		// touch: drag content with inertia
 		if (in.touch && in.pressed[0] && hovering(view) && !m_touchScroll)
 		{
 			s.grabY = in.my, s.grabOffset = s.offset, s.velocity = 0;
+			s.flinging = false; // a touch stops the coasting list
+			s.target = s.offset;
 		}
 		if (in.touch && in.down[0] && !m_touchScroll && hovering(view) && std::abs(in.my - m_pressY) > 12 && !m_longFired && s.grabOffset >= 0)
 		{
@@ -678,14 +681,31 @@ namespace cg
 		if (m_touchScroll == id)
 		{
 			const float off = std::clamp(s.grabOffset - (in.my - s.grabY), 0.f, maxOff);
-			s.velocity = dt > 0 ? (off - s.offset) / dt : 0;
+			if (off != s.offset && dt > 0)
+			{
+				// smoothed speed, a single frame is too noisy
+				const float v = (off - s.offset) / dt;
+				s.velocity = time - s.lastMove < 0.1 ? s.velocity * 0.3f + v * 0.7f : v;
+				s.lastMove = time;
+			}
 			s.offset = s.target = off;
 			m_consumed = true;
 			if (in.released[0])
 			{
-				s.target = std::clamp(s.offset + s.velocity * 0.25f, 0.f, maxOff);
+				s.flinging = time - s.lastMove < 0.1 && std::abs(s.velocity) > 60.f; // finger stopped before lifting: no fling
 				m_touchScroll = 0;
 			}
+		}
+		else if (s.flinging)
+		{
+			// coast and slow down
+			s.offset = s.target = std::clamp(s.offset + s.velocity * dt, 0.f, maxOff);
+			s.velocity *= std::exp(-2.2f * dt);
+			if (std::abs(s.velocity) < 30.f || s.offset <= 0.f || s.offset >= maxOff)
+			{
+				s.flinging = false;
+			}
+			redraw();
 		}
 		s.target = std::clamp(s.target, 0.f, maxOff);
 		if (std::abs(s.target - s.offset) > 0.5f)
@@ -750,6 +770,7 @@ namespace cg
 	void Ui::scrollTo(Id id, float offset, bool animate)
 	{
 		Scroll &s = m_scrolls[id];
+		s.flinging = false;
 		s.target = std::max(0.f, offset);
 		if (!animate)
 		{

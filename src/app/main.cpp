@@ -13,6 +13,9 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#ifdef SDL_PLATFORM_ANDROID
+#include <jni.h>
+#endif
 
 using namespace cg;
 
@@ -193,18 +196,68 @@ namespace
 		return SDL_HITTEST_NORMAL;
 	}
 
-	// window safe area (notch, status and navigation bars) in ui units, empty when it covers the window
-	Rect safeArea(SDL_Window *win, float uw, float uh)
+	/** part of the window the ui draws into, in ui units: on android the space between the status and navigation bars
+	   (full screen viewer: the whole window), elsewhere the whole window */
+	SDL_Rect uiArea(SDL_Window *win, float uw, float uh)
 	{
+		const SDL_Rect all{0, 0, int(std::floor(uw)), int(std::floor(uh))};
+#ifdef SDL_PLATFORM_ANDROID
 		int ww, wh;
 		SDL_Rect sa;
-		if (!SDL_GetWindowSize(win, &ww, &wh) || ww <= 0 || wh <= 0 || !SDL_GetWindowSafeArea(win, &sa) || sa.w <= 0 || sa.h <= 0)
+		if ((SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) || !SDL_GetWindowSize(win, &ww, &wh) || ww <= 0 || wh <= 0 || !SDL_GetWindowSafeArea(win, &sa) || sa.w <= 0 || sa.h <= 0)
 		{
-			return {};
+			return all;
 		}
 		const float kx = uw / ww, ky = uh / wh;
-		return {sa.x * kx, sa.y * ky, sa.w * kx, sa.h * ky};
+		const int x = int(std::ceil(sa.x * kx)), y = int(std::ceil(sa.y * ky));
+		return {x, y, std::max(1, int(std::floor((sa.x + sa.w) * kx)) - x), std::max(1, int(std::floor((sa.y + sa.h) * ky)) - y)};
+#else
+		(void)win;
+		return all;
+#endif
 	}
+
+	/** draws one frame into the ui area, the pointer moved into its coordinates */
+	void runFrame(SDL_Renderer *r, App &app, Ui &ui, const Input &in, SDL_Window *win, float uw, float uh, float dt)
+	{
+		const SDL_Rect area = uiArea(win, uw, uh);
+		const bool whole = area.x == 0 && area.y == 0 && area.w == int(std::floor(uw)) && area.h == int(std::floor(uh));
+		SDL_SetRenderViewport(r, whole ? nullptr : &area);
+		Input local = in;
+		local.mx -= area.x;
+		local.my -= area.y;
+		local.pinchX -= area.x;
+		local.pinchY -= area.y;
+		ui.begin(local, whole ? uw : float(area.w), whole ? uh : float(area.h), dt);
+		app.frame(ui);
+		ui.end();
+	}
+
+#ifdef SDL_PLATFORM_ANDROID
+	// status and navigation bars take the app background, dark icons on the light theme
+	void setSystemBars(const Theme &t)
+	{
+		auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+		auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+		if (!env || !activity)
+		{
+			return;
+		}
+		jclass cls = env->GetObjectClass(activity);
+		const jmethodID m = env->GetStaticMethodID(cls, "setSystemBars", "(IZ)V");
+		if (m)
+		{
+			const jint argb = jint(0xff000000u | uint32_t(t.bg.r) << 16 | uint32_t(t.bg.g) << 8 | uint32_t(t.bg.b));
+			env->CallStaticVoidMethod(cls, m, argb, jboolean(!t.dark));
+		}
+		if (env->ExceptionCheck())
+		{
+			env->ExceptionClear();
+		}
+		env->DeleteLocalRef(cls);
+		env->DeleteLocalRef(activity);
+	}
+#endif
 
 	bool saveScreenshot(SDL_Renderer *r, const std::string &path)
 	{
@@ -294,7 +347,7 @@ int main(int argc, char **argv)
 	log::setDebug(SDL_getenv("CG_DEBUG") != nullptr);
 	HttpSession::globalInit();
 #ifdef SDL_PLATFORM_ANDROID
-	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_FULLSCREEN;
+	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY; // not full screen: status and navigation bars stay visible
 #else
 	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIDDEN;
 #endif
@@ -410,6 +463,9 @@ int main(int argc, char **argv)
 	float edgeSwipeStartX = 0, edgeSwipeStartY = 0;
 	float pinchStartDist = 0;
 	std::vector<std::string> dropped;
+#ifdef SDL_PLATFORM_ANDROID
+	int barsDark = -1; // theme the system bars were last colored for
+#endif
 
 	while (running)
 	{
@@ -595,10 +651,14 @@ int main(int argc, char **argv)
 
 		in.mods = SDL_GetModState(); // ctrl/shift held while clicking, also when pressed before focus
 		const Uint64 frameStart = SDL_GetTicksNS();
-		ui.safe = safeArea(window, pw / scale, ph / scale);
-		ui.begin(in, pw / scale, ph / scale, dt);
-		app.frame(ui);
-		ui.end();
+		runFrame(renderer, app, ui, in, window, pw / scale, ph / scale, dt);
+#ifdef SDL_PLATFORM_ANDROID
+		if (int(ui.t.dark) != barsDark)
+		{
+			barsDark = int(ui.t.dark);
+			setSystemBars(ui.t);
+		}
+#endif
 		app.chrome().scrollbars = ui.scrollbars();
 		const Uint64 frameNs = SDL_GetTicksNS() - frameStart; // own work, without vsync
 		SDL_RenderPresent(renderer);
@@ -675,9 +735,7 @@ int main(int argc, char **argv)
 		if (!opt.screenshot.empty() && !screenshotTaken && elapsedMs > opt.delayMs)
 		{
 			screenshotTaken = true;
-			ui.begin(in, pw / scale, ph / scale, 0.f);
-			app.frame(ui);
-			ui.end();
+			runFrame(renderer, app, ui, in, window, pw / scale, ph / scale, 0.f);
 			saveScreenshot(renderer, opt.screenshot);
 			SDL_RenderPresent(renderer);
 			running = false;

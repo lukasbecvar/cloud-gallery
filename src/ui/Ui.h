@@ -76,14 +76,12 @@ namespace cg
 			Theme t;
 			Input in;
 			float W = 0, H = 0;
-			Rect safe{}; // visible part without the notch and system bars, whole window when empty
 			float dt = 0;
 			double time = 0;
 			void begin(const Input &input, float w, float h, float dtSeconds);
 			void end();
 			bool wantsRedraw() const { return m_redraw; }
 			void redraw() { m_redraw = true; }
-			Rect safeArea() const { return safe.empty() ? Rect{0, 0, W, H} : safe; }
 			SDL_SystemCursor cursor() const { return m_cursor; }
 			void setCursor(SDL_SystemCursor c) { m_cursor = c; }
 			Id id(std::string_view s) const;
@@ -151,6 +149,8 @@ namespace cg
 			{
 				float offset = 0, target = 0, contentH = 0, viewH = 0;
 				float velocity = 0;
+				bool flinging = false; // finger released with speed, coasting
+				double lastMove = 0; // last finger movement, stale speed is not flung
 				bool dragging = false;
 				float grabY = 0, grabOffset = 0;
 				double lastWheel = 0;
