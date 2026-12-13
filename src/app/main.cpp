@@ -435,6 +435,14 @@ int main(int argc, char **argv)
 						in.moved = true;
 						in.touch = e.motion.which == SDL_TOUCH_MOUSEID;
 						break;
+					case SDL_EVENT_WINDOW_MOUSE_LEAVE:
+						// pointer left the window, nothing stays hovered (kept while dragging)
+						if (!in.down[0] && !in.down[1] && !in.down[2])
+						{
+							in.mx = in.my = -1e6f;
+							in.moved = true;
+						}
+						break;
 					case SDL_EVENT_MOUSE_BUTTON_DOWN:
 					case SDL_EVENT_MOUSE_BUTTON_UP:
 					{

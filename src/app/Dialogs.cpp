@@ -505,10 +505,6 @@ namespace cg
 						g.fillRect(b, i == tab ? t.accentSoft : t.hover.alpha(hv), t.radius);
 						g.icon(tabs[i].icon, {b.x + 12, b.cy() - 9, 18, 18}, i == tab ? t.accent : t.textDim);
 						g.textIn(i == tab ? FontWeight::SemiBold : FontWeight::Regular, 14, {b.x + 42, b.y, b.w - 48, b.h}, tabs[i].label, i == tab ? t.text : t.textDim.mix(t.text, hv));
-						if (hh.hovered)
-						{
-							ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
-						}
 						if (hh.clicked)
 						{
 							tab = i;

@@ -443,10 +443,6 @@ namespace cg
 			}
 			g.textIn(selected ? FontWeight::SemiBold : FontWeight::Regular, 14, {row.x + 72, row.y, row.w - 140, row.h}, "All images", t.text);
 			g.textIn(FontWeight::Regular, 12, {row.right() - 90, row.y, 74, row.h}, std::to_string(total), t.textDim, 2);
-			if (h.hovered)
-			{
-				ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
-			}
 			if (h.clicked)
 			{
 				app.selectGallery(kAllImagesId);
@@ -571,10 +567,6 @@ namespace cg
 			}
 			g.textIn(selected ? FontWeight::SemiBold : FontWeight::Regular, 14, {tx, row.y + 11, row.right() - tx - rightPad, 20}, gal.name, t.text);
 			g.textIn(FontWeight::Regular, 12, {tx, row.y + 32, row.right() - tx - rightPad, 18}, mediaCounts(gal.imageCount - gal.videoCount, gal.videoCount), t.textDim);
-			if (h.hovered)
-			{
-				ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
-			}
 			if (h.clicked)
 			{
 				app.selectGallery(gal.id);
@@ -648,10 +640,6 @@ namespace cg
 			g.fillRect(row, t.hover.alpha(hv), t.radius);
 			g.icon("settings", {row.x + 10, row.cy() - 10, 20, 20}, t.textDim.mix(t.text, hv));
 			g.textIn(FontWeight::Regular, 13, {row.x + 40, row.y, row.w - 48, row.h}, "Settings", t.textDim.mix(t.text, hv));
-			if (h.hovered)
-			{
-				ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
-			}
 			if (h.clicked)
 			{
 				openSettings();
@@ -1238,10 +1226,6 @@ namespace cg
 			}
 		}
 
-		if (h.hovered)
-		{
-			ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
-		}
 		if (h.clicked)
 		{
 			if (ui.in.ctrl() || ui.in.shift() || !app.m_selected.empty())
@@ -1471,10 +1455,6 @@ namespace cg
 				{
 					openImageMenu(app, ui, i, row.right() - 260, row.cy() + 18);
 				}
-			}
-			if (h.hovered)
-			{
-				ui.setCursor(SDL_SYSTEM_CURSOR_POINTER);
 			}
 			if (h.clicked)
 			{
