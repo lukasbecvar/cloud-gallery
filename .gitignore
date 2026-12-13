@@ -1,4 +1,5 @@
 build/
 dist/
 *.jks
+!packaging/android/release.jks
 *.state.json

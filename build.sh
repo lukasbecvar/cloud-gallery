@@ -15,7 +15,7 @@
 #   JOBS=2 CPUS=1.5 MEM=4g   resource limits (defaults keep the machine usable)
 #   VERSION=1.2.0            version for the app and packages (default: CMakeLists.txt)
 #   ANDROID_KEYSTORE=path ANDROID_KEYSTORE_PASSWORD=… ANDROID_KEY_ALIAS=…   release signing key
-#                            (default: a local key generated once in build/android-keystore.jks)
+#                            (default: packaging/android/release.jks from the repo)
 set -eu
 cd "$(dirname "$0")"
 . ./scripts/lib.sh
@@ -124,10 +124,9 @@ if [ "${1:-}" = "--inside" ]; then
         "$ANDROID_NDK_ROOT"/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded "$p/lib/arm64-v8a/libmain.so"
         (cd "$p" && cp base.apk unsigned.apk && zip -q unsigned.apk classes.dex && zip -q -0 -r unsigned.apk lib)
         "$bt/zipalign" -p -f 4 "$p/unsigned.apk" "$p/aligned.apk"
-        ks=${ANDROID_KEYSTORE:-build/android-keystore.jks}
+        ks=${ANDROID_KEYSTORE:-packaging/android/release.jks} # in the repo: every build has the same signature, updates install over each other
         pass=${ANDROID_KEYSTORE_PASSWORD:-cloud-gallery}
         alias=${ANDROID_KEY_ALIAS:-cloudgallery}
-        [ -f "$ks" ] || keytool -genkeypair -keystore "$ks" -storepass "$pass" -keypass "$pass" -alias "$alias" -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Cloud Gallery" >/dev/null 2>&1
         out="dist/CloudGallery-$VERSION-android-arm64.apk"
         "$bt/apksigner" sign --ks "$ks" --ks-pass "pass:$pass" --ks-key-alias "$alias" --out "$out" "$p/aligned.apk"
         rm -f "$out.idsig"

@@ -122,7 +122,7 @@ jobs:
               echo "ANDROID_KEY_ALIAS=$KEY_ALIAS"
             } >> "$GITHUB_ENV"
           else
-            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with a throw-away key."
+            echo "No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with packaging/android/release.jks."
           fi
       - run: JOBS=$(nproc) CPUS=$(nproc) MEM=6g ./build.sh android
       - uses: ./.github/actions/publish
