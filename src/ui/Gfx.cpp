@@ -634,10 +634,15 @@ namespace cg
 	{
 		Rect c = m_clips.empty() ? r : m_clips.back().intersect(r);
 		m_clips.push_back(c);
-		const SDL_Rect pr{int(std::floor(c.x * m_scale)), int(std::floor(c.y * m_scale)), int(std::ceil(c.w * m_scale)), int(std::ceil(c.h * m_scale))};
-		SDL_SetRenderScale(m_r, 1, 1); // clip rect in output pixels
-		SDL_SetRenderClipRect(m_r, &pr);
-		SDL_SetRenderScale(m_r, m_scale, m_scale);
+		applyClip(c);
+	}
+
+	// sdl keeps the clip in logical units and multiplies it by the render scale itself, also on every SDL_SetRenderScale
+	void Gfx::applyClip(const Rect &c)
+	{
+		const int x = int(std::floor(c.x)), y = int(std::floor(c.y));
+		const SDL_Rect lr{x, y, std::max(0, int(std::ceil(c.right())) - x), std::max(0, int(std::ceil(c.bottom())) - y)};
+		SDL_SetRenderClipRect(m_r, &lr);
 	}
 
 	void Gfx::popClip()
@@ -652,11 +657,7 @@ namespace cg
 		}
 		else
 		{
-			const Rect &c = m_clips.back();
-			const SDL_Rect pr{int(std::floor(c.x * m_scale)), int(std::floor(c.y * m_scale)), int(std::ceil(c.w * m_scale)), int(std::ceil(c.h * m_scale))};
-			SDL_SetRenderScale(m_r, 1, 1);
-			SDL_SetRenderClipRect(m_r, &pr);
-			SDL_SetRenderScale(m_r, m_scale, m_scale);
+			applyClip(m_clips.back());
 		}
 	}
 

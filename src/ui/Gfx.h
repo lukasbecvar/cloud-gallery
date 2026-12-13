@@ -84,6 +84,7 @@ namespace cg
 			SDL_Texture *cornerTexture(int radiusPx, int thicknessPx, bool inverse);
 			SDL_Texture *svgTexture(std::string_view name, int px, bool white);
 			void drawCorners(const Rect &r, float radius, Color c, int thicknessPx, bool inverse);
+			void applyClip(const Rect &c);
 			Font *font(FontWeight w);
 			SDL_Renderer *m_r = nullptr;
 			float m_scale = 1.f;
