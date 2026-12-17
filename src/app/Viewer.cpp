@@ -1018,6 +1018,7 @@ namespace cg
 			}
 			// top bar
 			const Rect bar{stage.x, stage.y, stage.w, 64};
+			const bool phone = stage.w < 520; // fewer buttons, the name gets the room
 			g.gradientV(bar, Color::rgb(0x000000, uint8_t(0xc0 * ua)), Color::rgb(0x000000, 0));
 			float x = bar.right() - 10;
 			auto btn = [&](const char *icon, const char *tip, const char *idName)
@@ -1037,17 +1038,17 @@ namespace cg
 			{
 				v.info = !v.info;
 			}
-			if (btn("link", "Copy direct link", "v-link"))
+			if (!phone && btn("link", "Copy direct link", "v-link"))
 			{
 				app.copy(app.imageCode(it, "links"), "direct link");
 			}
-			if (btn(fullscreen ? "minimize" : "maximize", fullscreen ? "Exit full screen (F)" : "Full screen (F)", "v-fs"))
+			if (!phone && btn(fullscreen ? "minimize" : "maximize", fullscreen ? "Exit full screen (F)" : "Full screen (F)", "v-fs"))
 			{
 				setFullscreen(app, app.m_window, !fullscreen);
 				v.enteredFullscreen = !fullscreen;
 			}
 			const float speedX = x - 40;
-			if (btn("clock", "Slideshow speed", "v-speed"))
+			if (!phone && btn("clock", "Slideshow speed", "v-speed"))
 			{
 				std::vector<MenuItem> items;
 				for (int s : {3, 5, 8, 12, 20})
@@ -1074,7 +1075,16 @@ namespace cg
 				g.textIn(FontWeight::Regular, 13, {x - 70, bar.y + 12, 64, 38}, pct, dimWhite.alpha(ua), 2);
 				x -= 70;
 			}
-			g.textIn(FontWeight::Regular, 14, {bar.x + 18, bar.y + 12, x - bar.x - 30, 38}, it.row.originalFilename + "    " + std::to_string(v.index + 1) + " / " + std::to_string(app.m_images.size()), Color::rgb(0xeef0f5).alpha(ua), 0, true);
+			const std::string position = std::to_string(v.index + 1) + " / " + std::to_string(app.m_images.size());
+			if (phone)
+			{
+				g.textIn(FontWeight::SemiBold, 14, {bar.x + 14, bar.y + 11, x - bar.x - 22, 22}, it.row.originalFilename, Color::rgb(0xeef0f5).alpha(ua), 0, true);
+				g.textIn(FontWeight::Regular, 12, {bar.x + 14, bar.y + 33, x - bar.x - 22, 18}, position, dimWhite.alpha(ua));
+			}
+			else
+			{
+				g.textIn(FontWeight::Regular, 14, {bar.x + 18, bar.y + 12, x - bar.x - 30, 38}, it.row.originalFilename + "    " + position, Color::rgb(0xeef0f5).alpha(ua), 0, true);
+			}
 
 			// image dock
 			const int n = count;

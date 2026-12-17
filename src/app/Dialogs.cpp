@@ -391,9 +391,9 @@ namespace cg
 				const Rect c = frame(ui, "Settings", fullScreen ? ui.W - 16 : std::min(960.f, ui.W - 48), fullScreen ? ui.H - 16 : std::min(740.f, ui.H - 48), d.openedAt, uint64_t(d.kind), closeReq);
 				struct Tab
 				{
-					const char *icon, *label;
+					const char *icon, *label, *shortLabel;
 				};
-				static const Tab tabs[] = {{"cloud-upload", "Hosts"}, {"image-plus", "Uploads"}, {"sun", "Appearance"}, {"download", "Storage"}, {"share", "Backup"}, {"info", "About"}};
+				static const Tab tabs[] = {{"cloud-upload", "Hosts", "Hosts"}, {"image-plus", "Uploads", "Uploads"}, {"sun", "Appearance", "Look"}, {"download", "Storage", "Storage"}, {"share", "Backup", "Backup"}, {"info", "About", "About"}};
 				constexpr int nTabs = int(std::size(tabs));
 				int &tab = d.settingsTab;
 				tab = std::clamp(tab, 0, nTabs - 1);
@@ -405,16 +405,19 @@ namespace cg
 					const float bw = c.w / nTabs;
 					for (int i = 0; i < nTabs; ++i)
 					{
-						const Rect b{c.x + i * bw, c.y, bw, 44};
+						// icon with a short label under it
+						const Rect b{c.x + i * bw, c.y, bw, 54};
 						const Ui::Hit hh = ui.interact(ui.id("set-tab", uint64_t(i)), b);
 						g.fillRect(b.inset(2), i == tab ? t.accentSoft : t.hover.alpha(hh.hovered ? 1.f : 0.f), t.radius);
-						g.icon(tabs[i].icon, {b.cx() - 10, b.cy() - 10, 20, 20}, i == tab ? t.accent : t.textDim);
+						g.icon(tabs[i].icon, {b.cx() - 10, b.y + 8, 20, 20}, i == tab ? t.accent : t.textDim);
+						g.textIn(i == tab ? FontWeight::SemiBold : FontWeight::Regular, 10, {b.x + 2, b.y + 31, b.w - 4, 16}, tabs[i].shortLabel, i == tab ? t.accent : t.textDim, 1);
 						if (hh.clicked)
 						{
 							tab = i;
 						}
 					}
-					panel = {c.x, c.y + 54, c.w, std::max(0.f, c.h - 54)};
+					g.fillRect({c.x, c.y + 59, c.w, 1}, t.border);
+					panel = {c.x, c.y + 72, c.w, std::max(0.f, c.h - 72)};
 				}
 				else
 				{
@@ -549,7 +552,8 @@ namespace cg
 						const Ui::Id hid = ui.id("set-host", std::hash<std::string>{}(id));
 						char mb[32];
 						std::snprintf(mb, sizeof mb, "%.0f MB", p ? p->maxFileSize() / 1e6 : 0.0);
-						const std::string meta = std::string(p && p->supportsGalleries() ? "Gallery with a link" : "Images only, no gallery link") + "  ·  up to " + mb;
+						const std::string meta = mobile ? std::string(p && p->supportsGalleries() ? "Gallery link" : "Images only") + "  ·  " + mb
+							: std::string(p && p->supportsGalleries() ? "Gallery with a link" : "Images only, no gallery link") + "  ·  up to " + mb;
 						const float h = 64;
 						if (rowNo > 0)
 						{
