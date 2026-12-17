@@ -312,7 +312,11 @@ namespace cg
 				bool suppressClick = false; // release after a double click
 				double flashAt = -10; // play/pause feedback in the middle
 				bool flashPlay = false;
-				float pinchStartZoom = 1;
+				float pinchStartZoom = 1, pinchStartPanX = 0, pinchStartPanY = 0, pinchStartX = 0, pinchStartY = 0; // pinch anchored to its start
+				bool pinchedThisTouch = false; // the finger left after a pinch pans, it does not swipe
+				bool panning = false, panFling = false; // zoomed photo dragged, then gliding on after the release
+				float panVelX = 0, panVelY = 0;
+				double panMoveAt = 0;
 				float slideX = 0; // swipe offset of the current photo, the neighbour comes in beside it
 				bool sliding = false; // finger moving the photo sideways
 				bool slideAnim = false; // released: gliding to slideTarget
@@ -321,7 +325,8 @@ namespace cg
 				double slideMoveAt = 0;
 				bool dragZoom = false, dragZoomMoved = false; // double tap held: vertical drag zooms
 				float dragZoomStart = 1, dragZoomX = 0, dragZoomY = 0;
-				float zoomTo = 0, zoomToX = 0, zoomToY = 0; // animated zoom after a double tap, 0 = none
+				float zoomTo = 0, zoomFrom = 1, panFromX = 0, panFromY = 0, panToX = 0, panToY = 0; // animated zoom after a double tap, 0 = none
+				double zoomAnimAt = 0;
 				double tapAt = -1; // single tap toggles the controls once no second tap follows
 			} m_viewer;
 

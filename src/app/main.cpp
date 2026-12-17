@@ -391,7 +391,7 @@ int main(int argc, char **argv)
 		log::error("app", std::string("cannot create renderer: ") + SDL_GetError());
 		return 1;
 	}
-	SDL_SetRenderVSync(renderer, 1);
+	const bool vsync = SDL_SetRenderVSync(renderer, 1);
 	log::info("app", std::string("renderer: ") + SDL_GetRendererName(renderer));
 
 	Gfx gfx;
@@ -487,8 +487,11 @@ int main(int argc, char **argv)
 	while (running)
 	{
 		SDL_Event e;
-		const bool needFrame = dirty || ui.wantsRedraw() || app.busy();
-		if (SDL_WaitEventTimeout(&e, needFrame ? 16 : 1000))
+		// an animation renders right away and vsync paces it (waiting for an event first made frames uneven), busy work keeps ~60 fps
+		const bool animating = dirty || ui.wantsRedraw();
+		const int sinceMs = int((SDL_GetTicksNS() - last) / 1'000'000);
+		const int waitMs = animating ? std::max(0, (vsync ? 4 : 16) - sinceMs) : app.busy() ? 16 : 1000;
+		if (SDL_WaitEventTimeout(&e, waitMs))
 		{
 			const float scale = std::max(0.1f, SDL_GetWindowDisplayScale(window));
 			const float k = SDL_GetWindowPixelDensity(window) / scale;

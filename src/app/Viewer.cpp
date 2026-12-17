@@ -612,6 +612,7 @@ namespace cg
 				v.index = idx;
 				v.zoom = 1;
 				v.zoomTo = 0;
+				v.panFling = v.panning = false;
 				v.dragZoom = false;
 				v.tapAt = -1;
 				v.panX = v.panY = 0;
@@ -740,6 +741,20 @@ namespace cg
 			}
 			clampPan();
 		};
+		// double tap zoom: the target is worked out once, then zoom and pan glide there together (no clamp jumps on the way)
+		auto animateZoom = [&](float nz, float px, float py)
+		{
+			const float z0 = v.zoom, x0 = v.panX, y0 = v.panY;
+			zoomAt(nz, px, py);
+			v.zoomTo = v.zoom;
+			v.panToX = v.panX;
+			v.panToY = v.panY;
+			v.zoom = v.zoomFrom = z0;
+			v.panX = v.panFromX = x0;
+			v.panY = v.panFromY = y0;
+			v.zoomAnimAt = ui.time;
+			v.panFling = false;
+		};
 
 		// overlay controls are drawn later, the stage must not take their clicks
 		const int count = int(app.m_images.size());
@@ -782,10 +797,34 @@ namespace cg
 			if (v.pinchStartZoom <= 0)
 			{
 				v.pinchStartZoom = v.zoom;
+				v.pinchStartPanX = v.panX;
+				v.pinchStartPanY = v.panY;
+				v.pinchStartX = ui.in.pinchX;
+				v.pinchStartY = ui.in.pinchY;
+				if (v.sliding)
+				{
+					// a started swipe goes back
+					v.sliding = false;
+					v.slideDir = 0;
+					v.slideTarget = 0;
+					v.slideAnim = true;
+				}
 			}
-			zoomAt(v.pinchStartZoom * ui.in.pinchScale, ui.in.pinchX, ui.in.pinchY);
+			// the point between the fingers stays under them: zooms and moves together
+			const float nz = std::clamp(v.pinchStartZoom * ui.in.pinchScale, 1.f, maxZoom), k = nz / v.pinchStartZoom;
+			v.panX = ui.in.pinchX - stage.cx() - (v.pinchStartX - stage.cx() - v.pinchStartPanX) * k;
+			v.panY = ui.in.pinchY - stage.cy() - (v.pinchStartY - stage.cy() - v.pinchStartPanY) * k;
+			v.zoom = nz;
+			if (nz <= 1.001f)
+			{
+				v.panX = v.panY = 0;
+			}
+			clampPan();
+			v.pinchedThisTouch = true;
 			v.zoomTo = 0;
 			v.dragZoom = false;
+			v.panFling = false;
+			ui.redraw();
 		}
 		else
 		{
@@ -796,6 +835,7 @@ namespace cg
 		{
 			v.tapAt = -1; // the first tap does not toggle the controls
 			v.zoomTo = 0;
+			v.panFling = false;
 			v.dragZoom = true;
 			v.dragZoomMoved = false;
 			v.dragZoomStart = v.zoom;
@@ -813,40 +853,61 @@ namespace cg
 				}
 				if (v.dragZoomMoved)
 				{
-					zoomAt(v.dragZoomStart * std::exp(sh.dy / 180.f), v.dragZoomX, v.dragZoomY);
+					zoomAt(v.dragZoomStart * std::exp(sh.dy / 150.f), v.dragZoomX, v.dragZoomY);
 				}
 			}
 			else
 			{
 				if (!v.dragZoomMoved && ui.in.released[0])
 				{
-					v.zoomTo = v.zoom > 1.05f ? 1.f : std::min(2.5f, maxZoom);
-					v.zoomToX = v.dragZoomX;
-					v.zoomToY = v.dragZoomY;
+					animateZoom(v.zoom > 1.05f ? 1.f : std::min(2.5f, maxZoom), v.dragZoomX, v.dragZoomY);
 				}
 				v.dragZoom = false;
 			}
 		}
 		if (v.zoomTo > 0)
 		{
-			const float nz = std::abs(v.zoomTo - v.zoom) < 0.01f ? v.zoomTo : v.zoom + (v.zoomTo - v.zoom) * (1.f - std::exp(-16.f * ui.dt));
-			zoomAt(nz, v.zoomToX, v.zoomToY);
-			if (nz == v.zoomTo)
+			// ease out over a fixed time, the photo edges move in straight lines
+			const float t = std::min(1.f, float((ui.time - v.zoomAnimAt) / 0.26)), e = 1.f - (1.f - t) * (1.f - t) * (1.f - t);
+			v.zoom = v.zoomFrom + (v.zoomTo - v.zoomFrom) * e;
+			v.panX = v.panFromX + (v.panToX - v.panFromX) * e;
+			v.panY = v.panFromY + (v.panToY - v.panFromY) * e;
+			if (t >= 1.f)
 			{
 				v.zoomTo = 0;
 			}
 			ui.redraw();
 		}
 		static float lastDx = 0, lastDy = 0;
-		if (sh.held && ui.in.down[0] && !v.dragZoom)
+		const bool dragging = sh.held && ui.in.down[0] && !v.dragZoom;
+		if (dragging && ui.in.pinching)
+		{
+			// the pinch moves the photo, the first finger must not add to it or jump once the other lifts
+			lastDx = sh.dx;
+			lastDy = sh.dy;
+			v.panning = false;
+		}
+		else if (dragging)
 		{
 			if (v.zoom > 1.01f)
 			{
-				v.panX += sh.dx - lastDx;
-				v.panY += sh.dy - lastDy;
+				const float mdx = sh.dx - lastDx, mdy = sh.dy - lastDy;
+				v.panX += mdx;
+				v.panY += mdy;
 				clampPan();
+				// speed smoothed over the last moves for the glide after the release
+				if (ui.dt > 0 && (mdx != 0 || mdy != 0))
+				{
+					const float vx = mdx / ui.dt, vy = mdy / ui.dt;
+					const bool recent = ui.time - v.panMoveAt < 0.1;
+					v.panVelX = recent ? v.panVelX * 0.4f + vx * 0.6f : vx;
+					v.panVelY = recent ? v.panVelY * 0.4f + vy * 0.6f : vy;
+					v.panMoveAt = ui.time;
+				}
+				v.panning = true;
+				v.panFling = false;
 			}
-			else if (count > 1)
+			else if (count > 1 && !v.pinchedThisTouch)
 			{
 				// the photo follows the finger 1:1, speed smoothed for the flick
 				if (ui.dt > 0 && sh.dx != v.slideX)
@@ -864,6 +925,53 @@ namespace cg
 		else
 		{
 			lastDx = lastDy = 0;
+			if (!ui.in.down[0])
+			{
+				v.pinchedThisTouch = false;
+			}
+		}
+		if (v.panning && !dragging)
+		{
+			// released while moving: glide on and slow down, a pause before the release stops it
+			v.panning = false;
+			const float speed = std::hypot(v.panVelX, v.panVelY);
+			if (ui.time - v.panMoveAt < 0.06 && speed > 120.f && v.zoom > 1.01f)
+			{
+				const float cap = std::min(1.f, 5000.f / speed);
+				v.panVelX *= cap;
+				v.panVelY *= cap;
+				v.panFling = true;
+			}
+		}
+		if (v.panFling)
+		{
+			if ((inputOk && ui.in.pressed[0]) || v.zoom <= 1.01f)
+			{
+				v.panFling = false; // a new touch catches the photo
+			}
+			else
+			{
+				const float wantX = v.panX + v.panVelX * ui.dt, wantY = v.panY + v.panVelY * ui.dt;
+				v.panX = wantX;
+				v.panY = wantY;
+				clampPan();
+				if (v.panX != wantX)
+				{
+					v.panVelX = 0; // hit the edge
+				}
+				if (v.panY != wantY)
+				{
+					v.panVelY = 0;
+				}
+				const float decay = std::exp(-4.5f * ui.dt);
+				v.panVelX *= decay;
+				v.panVelY *= decay;
+				if (std::hypot(v.panVelX, v.panVelY) < 15.f)
+				{
+					v.panFling = false;
+				}
+				ui.redraw();
+			}
 		}
 		const float slideGap = 24, travel = stage.w + slideGap;
 		if (v.sliding && !(sh.held && ui.in.down[0]))

@@ -3455,6 +3455,7 @@ namespace cg
 		m_viewer.index = std::clamp(index, 0, int(m_images.size()) - 1);
 		m_viewer.zoom = 1;
 		m_viewer.zoomTo = 0;
+		m_viewer.panFling = m_viewer.panning = false;
 		m_viewer.dragZoom = false;
 		m_viewer.tapAt = -1;
 		m_viewer.panX = m_viewer.panY = 0;
