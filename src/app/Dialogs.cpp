@@ -105,8 +105,7 @@ namespace cg
 		{
 			case App::Dialog::NewGallery:
 			{
-				const auto &all = app.m_settings.hostOrder;
-				const float h = 64 + 50 + (d.pendingFiles.empty() ? 0 : 26) + 34 + all.size() * 36 + 50 + 72;
+				const float h = 64 + 50 + (d.pendingFiles.empty() ? 0 : 26) + 44 + 72;
 				const Rect c = frame(ui, "New gallery", 460, h, d.openedAt, uint64_t(d.kind), closeReq);
 				float y = c.y;
 				const Ui::Id field = ui.id("ng-name");
@@ -121,37 +120,16 @@ namespace cg
 					g.text(FontWeight::Regular, 13, c.x, y, "Uploading " + Views::images(int(d.pendingFiles.size())), t.textDim);
 					y += 26;
 				}
-				g.text(FontWeight::SemiBold, 14, c.x, y, "Back up to hosts:", t.text);
-				y += 30;
-				for (const auto &id : all)
+				std::vector<std::string> names;
+				for (const auto &id : app.m_settings.enabledInOrder())
 				{
-					bool on = std::find(d.hosts.begin(), d.hosts.end(), id) != d.hosts.end();
-					const auto *p = app.m_registry->get(id);
-					const std::string label = app.hostName(id) + (p && !p->supportsGalleries() ? "  · images only, no gallery link" : "");
-					if (ui.checkbox(ui.id("ng-host", std::hash<std::string>{}(id)), {c.x, y, c.w, 32}, label, on))
-					{
-						std::erase(d.hosts, id);
-						if (on)
-						{
-							d.hosts.push_back(id);
-						}
-					}
-					y += 36;
+					names.push_back(app.hostName(id));
 				}
-				const bool ok = d.hosts.size() >= 2;
-				g.textBlock(FontWeight::Regular, 12, {c.x, y + 4, c.w, 40}, ok ? "If a host deletes an image or goes down, it's loaded from the next one." : "Pick at least 2 hosts.", ok ? t.textDim : t.danger);
-				const int f = footer(ui, c, "Create", ok, false);
-				if ((f == 1 || (submit && ok)))
+				g.textBlock(FontWeight::Regular, 12, {c.x, y + 4, c.w, 40}, "Photos go to " + join(names, ", ") + ", videos to Catbox. Hosts are set in Settings.", t.textDim);
+				const int f = footer(ui, c, "Create", true, false);
+				if (f == 1 || submit)
 				{
-					std::vector<std::string> ordered;
-					for (const auto &id : all)
-					{
-						if (std::find(d.hosts.begin(), d.hosts.end(), id) != d.hosts.end())
-						{
-							ordered.push_back(id);
-						}
-					}
-					const std::string gid = app.createGallery(d.text, ordered);
+					const std::string gid = app.createGallery(d.text);
 					if (!d.pendingFiles.empty())
 					{
 						app.addFiles(gid, d.pendingFiles);
@@ -164,61 +142,6 @@ namespace cg
 				{
 					app.closeDialog();
 					ui.blur();
-				}
-				break;
-			}
-			case App::Dialog::GalleryHosts:
-			{
-				const auto &all = app.m_settings.hostOrder;
-				const float h = 64 + 44 + all.size() * 36 + 64 + 72;
-				const Rect c = frame(ui, "Gallery hosts", 480, h, d.openedAt, uint64_t(d.kind), closeReq);
-				float y = c.y;
-				g.textIn(FontWeight::Regular, 14, {c.x, y, c.w, 22}, "“" + d.text + "” is backed up to:", t.textDim, 0, true);
-				y += 38;
-				const std::vector<std::string> &before = d.hostsBefore;
-				bool adds = false, removes = false;
-				for (const auto &id : all)
-				{
-					bool on = std::find(d.hosts.begin(), d.hosts.end(), id) != d.hosts.end();
-					const bool was = std::find(before.begin(), before.end(), id) != before.end();
-					const auto *p = app.m_registry->get(id);
-					const std::string label = app.hostName(id) + (p && !p->supportsGalleries() ? "  · images only, no gallery link" : "");
-					if (ui.checkbox(ui.id("gh-host", std::hash<std::string>{}(id)), {c.x, y, c.w, 32}, label, on))
-					{
-						std::erase(d.hosts, id);
-						if (on)
-						{
-							d.hosts.push_back(id);
-						}
-					}
-					adds = adds || (on && !was);
-					removes = removes || (!on && was);
-					y += 36;
-				}
-				const bool ok = d.hosts.size() >= 2;
-				std::string note = "Pick at least 2 hosts.";
-				if (ok)
-				{
-					note = adds ? "Photos already in the gallery are uploaded to the added host too." : "";
-					if (removes)
-					{
-						note += std::string(note.empty() ? "" : " ") + "A removed host gets no new photos; copies already there stay as a download source.";
-					}
-					if (note.empty())
-					{
-						note = "New photos of this gallery go to these hosts.";
-					}
-				}
-				g.textBlock(FontWeight::Regular, 13, {c.x, y + 4, c.w, 56}, note, ok ? t.textDim : t.danger);
-				const int f = footer(ui, c, "Save", ok && (adds || removes), false);
-				if (f == 1)
-				{
-					app.setGalleryHosts(d.targetId, d.hosts);
-					app.closeDialog();
-				}
-				else if (f == -1 || closeReq)
-				{
-					app.closeDialog();
 				}
 				break;
 			}
@@ -445,7 +368,6 @@ namespace cg
 					else
 					{
 						d.text.clear();
-						d.hosts = app.m_settings.enabledInOrder();
 						app.openDialog(App::Dialog::NewGallery);
 					}
 				}
@@ -617,8 +539,8 @@ namespace cg
 
 				if (tab == 0)
 				{
-					heading("Hosts", "Photos are uploaded to every enabled host, at least 2. The order decides where photos are loaded from first. Videos are always stored as parts on Catbox.");
-					beginGroup("hosts", "PHOTO HOSTS");
+					heading("Hosts", "Used by every gallery. Photos are uploaded to every enabled image host, at least 2, videos to the enabled video host. The order decides where photos are loaded from first.");
+					beginGroup("hosts", "IMAGE HOSTS");
 					for (size_t i = 0; i < s.hostOrder.size(); ++i)
 					{
 						const std::string id = s.hostOrder[i];
@@ -639,9 +561,9 @@ namespace cg
 						const float tx = badge.right() + 14, tw = w - (tx - x) - pad - 140;
 						g.textIn(FontWeight::SemiBold, 14, {tx, y + 13, tw, 20}, app.hostName(id), on ? t.text : t.textDim, 0, true);
 						g.textIn(FontWeight::Regular, 12, {tx, y + 34, tw, 18}, meta, t.textDim, 0, true);
-						if (ui.toggle(hid, {x + w - pad - 40, y + h / 2 - 20, 44, 40}, on) && !s.setHostEnabled(id, on))
+						if (ui.toggle(hid, {x + w - pad - 40, y + h / 2 - 20, 44, 40}, on))
 						{
-							app.toast("At least 2 photo hosts must stay enabled");
+							app.setImageHostEnabled(id, on);
 						}
 						if (i > 0 && ui.iconButton(hid ^ 1, {x + w - pad - 128, y + h / 2 - 17, 34, 34}, "arrow-up", "Load from it earlier"))
 						{
@@ -655,11 +577,18 @@ namespace cg
 						++rowNo;
 					}
 					endGroup();
-					beginGroup("video-host", "VIDEO HOST");
+					// only Catbox for now, it cannot be switched off while it is the only one
+					beginGroup("video-hosts", "VIDEO HOSTS");
+					for (const std::string &id : s.videoHostOrder)
 					{
-						const auto *catbox = app.m_registry->videoHost();
-						y += rowText(catbox ? catbox->displayName() : std::string("Catbox"), "Every video is split into parts of up to 190 MiB and each part is stored once. Anonymous files are deleted after 2 years without access.", 0);
-						++rowNo;
+						bool on = std::find(s.enabledVideoHosts.begin(), s.enabledVideoHosts.end(), id) != s.enabledVideoHosts.end();
+						const bool locked = on && int(s.enabledVideoHosts.size()) <= Settings::kMinVideoHosts;
+						const std::string desc = "Videos are split into parts of up to 190 MiB, each part is stored once. Anonymous files are deleted after 2 years without access."
+							+ std::string(locked ? " Always on: at least one video host is needed." : "");
+						if (toggleRow(("set-vhost-" + id).c_str(), app.hostName(id), desc, on) && !s.setVideoHostEnabled(id, on))
+						{
+							app.toast("At least 1 video host must stay enabled");
+						}
 					}
 					endGroup();
 				}

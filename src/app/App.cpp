@@ -591,7 +591,7 @@ namespace cg
 	{
 		makeDirs(m_dataDir);
 		m_registry = std::make_unique<ProviderRegistry>();
-		m_settings.load(joinPath(m_dataDir, "settings.json"), m_registry->photoHostIds());
+		m_settings.load(joinPath(m_dataDir, "settings.json"), m_registry->photoHostIds(), m_registry->videoHost() ? std::vector<std::string>{kVideoHostId} : std::vector<std::string>{});
 		m_registry->setRating(m_settings.adultContent ? ContentRating::Adult : ContentRating::Family);
 		const std::string dbPath = joinPath(m_dataDir, "cloud-gallery.sqlite");
 		if (!m_db.open(dbPath, error))
@@ -824,7 +824,6 @@ namespace cg
 			before.push_back(g.id);
 		}
 		m_galleries = m_db.galleries();
-		m_currentHosts = virtualView() || m_current.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(m_current);
 		applySortToGalleries();
 		m_galleriesDirty = false;
 		m_lastGalleriesReload = nowMs();
@@ -1016,7 +1015,6 @@ namespace cg
 			m_viewer.open = false;
 			m_current = kSearchId;
 			m_selected.clear();
-			m_currentHosts.clear();
 		}
 		if (q != m_shownSearch)
 		{
@@ -1034,7 +1032,6 @@ namespace cg
 		m_selected.clear();
 		m_selectAnchor = -1;
 		m_current = id;
-		m_currentHosts = id == kAllImagesId || id == kSearchId || id.empty() ? std::vector<std::string>{} : m_db.galleryHostIds(id);
 		m_viewer.open = false;
 		reloadImages();
 		m_loader->cancelPending(); // drop thumbnails of the previous gallery
@@ -1076,22 +1073,10 @@ namespace cg
 		return p ? p->displayName() : id;
 	}
 
-	std::string App::createGallery(const std::string &name, std::vector<std::string> hosts)
+	std::string App::createGallery(const std::string &name)
 	{
-		std::vector<std::string> valid;
-		for (const auto &h : hosts)
-		{
-			if (m_registry->photoHost(h) && std::find(valid.begin(), valid.end(), h) == valid.end())
-			{
-				valid.push_back(h);
-			}
-		}
-		if (int(valid.size()) < Settings::kMinHosts)
-		{
-			valid = m_settings.enabledInOrder();
-		}
 		const std::string n = trim(name).empty() ? "New gallery" : trim(name);
-		const GalleryRow g = m_db.createGallery(n, valid);
+		const GalleryRow g = m_db.createGallery(n, {}); // remote galleries are made on the first upload to a host
 		reloadGalleries();
 		selectGallery(g.id);
 		return g.id;
@@ -1184,7 +1169,7 @@ namespace cg
 			toast(paths.size() == 1 ? "“" + displayName(paths.front()) + "” is already in the gallery – skipped" : "All " + std::to_string(paths.size()) + " files are already in the gallery – skipped");
 			return;
 		}
-		const auto hosts = linkOnly ? std::vector<std::string>{kLinkHostId} : m_db.galleryHostIds(galleryId);
+		const auto hosts = linkOnly ? std::vector<std::string>{kLinkHostId} : m_settings.enabledInOrder();
 		ImportOptions opts;
 		// keep the original if any host takes it, compressed copies only when needed for 2 copies
 		opts.maxBytes = linkOnly ? std::numeric_limits<int64_t>::max() : m_registry->largestLimit(hosts);
@@ -2024,44 +2009,25 @@ namespace cg
 		toast("Downloading " + what + " into the cache (" + formatSize(missingBytes) + ")" + videoNote);
 	}
 
-	void App::openGalleryHosts(const std::string &galleryId)
+	void App::setImageHostEnabled(const std::string &hostId, bool enabled)
 	{
-		m_dialog.targetId = galleryId;
-		m_dialog.hosts = m_db.galleryHostIds(galleryId);
-		m_dialog.hostsBefore = m_dialog.hosts;
-		const auto g = m_db.gallery(galleryId);
-		m_dialog.text = g ? g->name : std::string();
-		openDialog(Dialog::GalleryHosts);
-	}
-
-	void App::setGalleryHosts(const std::string &galleryId, const std::vector<std::string> &hosts)
-	{
-		std::vector<std::string> valid;
-		for (const auto &h : m_settings.hostOrder)
-		{
-			if (m_registry->photoHost(h) && std::find(hosts.begin(), hosts.end(), h) != hosts.end())
-			{
-				valid.push_back(h);
-			}
-		}
-		if (int(valid.size()) < Settings::kMinHosts)
+		if (!m_registry->photoHost(hostId))
 		{
 			return;
 		}
-		const int queued = m_db.setGalleryHosts(galleryId, valid);
-		for (const ImageRow &img : m_db.images(galleryId))
+		if (!m_settings.setHostEnabled(hostId, enabled))
 		{
-			refreshSource(img);
+			toast("At least " + std::to_string(Settings::kMinHosts) + " image hosts must stay enabled");
+			return;
 		}
-		if (galleryId == m_current)
-		{
-			m_currentHosts = valid;
-		}
-		reloadImages();
-		m_galleriesDirty = true;
+		const int queued = m_db.setImageHostEnabled(hostId, enabled);
+		m_galleriesDirty = m_imagesDirty = true;
 		m_lastStats = 0;
 		m_queue->kick();
-		toast(queued > 0 ? "Gallery hosts saved · " + std::to_string(queued) + (queued == 1 ? " photo is" : " photos are") + " being uploaded to the new host" : "Gallery hosts saved");
+		if (queued > 0)
+		{
+			toast(std::to_string(queued) + (queued == 1 ? " photo is" : " photos are") + " being uploaded to " + hostName(hostId));
+		}
 	}
 
 	void App::copiesGone(const ImageRow &img, const std::vector<GoneCopy> &gone)
@@ -3003,7 +2969,7 @@ namespace cg
 		const auto existing = std::find_if(m_galleries.begin(), m_galleries.end(), [&](const GalleryRow &g) { return toLower(g.name) == toLower(name); });
 		if (existing == m_galleries.end())
 		{
-			const std::string gid = createGallery(name, m_settings.enabledInOrder());
+			const std::string gid = createGallery(name);
 			addFiles(gid, files);
 			return;
 		}
@@ -3040,7 +3006,6 @@ namespace cg
 		if (m_galleries.empty())
 		{
 			m_dialog.text.clear();
-			m_dialog.hosts = m_settings.enabledInOrder();
 			openDialog(Dialog::NewGallery);
 		}
 		else
@@ -3078,7 +3043,6 @@ namespace cg
 		{
 			m_dialog.text.clear();
 			m_dialog.pendingFiles.clear();
-			m_dialog.hosts = m_settings.enabledInOrder();
 			openDialog(Dialog::NewGallery);
 		}
 	}

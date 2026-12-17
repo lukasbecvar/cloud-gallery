@@ -285,7 +285,7 @@ TEST_CASE("clearing failed uploads stops retrying them")
 	}
 }
 
-TEST_CASE("a gallery's hosts can change later")
+TEST_CASE("switching an image host in the settings applies to every gallery")
 {
 	TempDir dir;
 	Database db;
@@ -310,9 +310,17 @@ TEST_CASE("a gallery's hosts can change later")
 		db.saveImageHost(h);
 	}
 
-	// ImageBam on: the existing photo is queued for it, the video is not
-	CHECK(db.setGalleryHosts(g.id, {"pixhost", "imgbox", "imagebam"}) == 1);
-	CHECK(db.galleryHostIds(g.id) == std::vector<std::string>{"pixhost", "imgbox", "imagebam"});
+	const auto other = db.createGallery("Other", {});
+	ImageRow second;
+	second.galleryId = other.id;
+	second.originalFilename = "b.jpg";
+	second.sha256 = "b";
+	second.mime = "image/jpeg";
+	db.insertImage(second, {"pixhost"});
+
+	// ImageBam on: the photos of both galleries are queued for it, the video is not
+	CHECK(db.setImageHostEnabled("imagebam", true) == 2);
+	CHECK(db.setImageHostEnabled("imagebam", true) == 0);
 	CHECK(db.imageHosts(video.id).empty());
 	bool queued = false;
 	for (const ImageHostRow &h : db.imageHosts(photo.id))
@@ -322,9 +330,8 @@ TEST_CASE("a gallery's hosts can change later")
 	CHECK(queued);
 
 	// Imgbox and Pixhost off: failed Imgbox copy dropped, finished Pixhost copy stays
-	CHECK(db.setGalleryHosts(g.id, {"imagebam", "imgbox"}) == 0);
-	CHECK(db.setGalleryHosts(g.id, {"imagebam"}) == 0);
-	CHECK(db.galleryHostIds(g.id) == std::vector<std::string>{"imagebam"});
+	CHECK(db.setImageHostEnabled("imgbox", false) == 0);
+	CHECK(db.setImageHostEnabled("pixhost", false) == 0);
 	std::vector<std::string> left;
 	for (const ImageHostRow &h : db.imageHosts(photo.id))
 	{
@@ -1176,7 +1183,7 @@ TEST_CASE("failed upload log is separate and includes the reason")
 	CHECK(cg::log::failedLogPath().find("failed-uploads.log") != std::string::npos);
 }
 
-TEST_CASE("cache limit defaults to 5 GB and accepts up to 200 GB")
+TEST_CASE("cache limit defaults to 20 GB and accepts up to 200 GB")
 {
 	TempDir dir;
 	const std::string path = dir.file("settings.json");
@@ -1187,9 +1194,12 @@ TEST_CASE("cache limit defaults to 5 GB and accepts up to 200 GB")
 	s.load(path, {});
 	CHECK(s.cacheLimitMb == Settings::kCacheMaxMb);
 	CHECK(Settings::kCacheMaxMb == 200 * 1024);
-	CHECK(Settings().cacheLimitMb == 5 * 1024);
+	CHECK(Settings().cacheLimitMb == 20 * 1024);
 	CHECK(Settings().viewMode == "list");
-	CHECK(Settings().textScale == 100);
+	CHECK(Settings().textScale == 120);
+	CHECK(Settings().thumbSize == 120);
+	CHECK(Settings().uploadsPerHost == 2);
+	CHECK(Settings().uploadPauseSec == 1);
 	CHECK(Settings::kCacheMinMb == 100);
 }
 
@@ -1207,7 +1217,12 @@ TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
 	CHECK(s.enabledHosts == std::vector<std::string>{"pixhost", "imgbox"}); // one photo host is below the minimum: default 2 hosts (ImageBam off)
 	const auto saved = readFile(path);
 	REQUIRE(saved);
-	CHECK(std::string(saved->begin(), saved->end()).find("catbox") == std::string::npos);
+	const Json savedJson = Json::parse(saved->begin(), saved->end());
+	CHECK(savedJson["hostOrder"].dump().find("catbox") == std::string::npos);
+	CHECK(savedJson["enabledHosts"].dump().find("catbox") == std::string::npos);
+	CHECK(s.enabledVideoHosts == std::vector<std::string>{"catbox"}); // the only video host, always on
+	CHECK_FALSE(s.setVideoHostEnabled("catbox", false));
+	CHECK(s.enabledVideoHosts == std::vector<std::string>{"catbox"});
 	CHECK_FALSE(s.videoCache); // videos only streamed unless turned on
 	s.videoCache = true;
 	REQUIRE(s.save());

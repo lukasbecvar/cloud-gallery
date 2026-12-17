@@ -367,7 +367,6 @@ namespace cg
 			items.push_back({"Copy gallery link – " + host, "link", [&app, url = url, host = host] { app.copy(url, "gallery link (" + host + ")"); }});
 		}
 		items.push_back({"Copy direct links of all images", "copy", [&app, id] { app.copy(app.galleryCode(id, "links"), "direct links"); }});
-		items.push_back({"Hosts…", "cloud-upload", [&app, id] { app.openGalleryHosts(id); }});
 		if (app.m_db.hasFailedUploads(id))
 		{
 			items.push_back({"Retry failed uploads", "refresh", [&app, id] { app.retryFailed(id); }});
@@ -396,7 +395,6 @@ namespace cg
 		{
 			app.m_dialog.text.clear();
 			app.m_dialog.pendingFiles.clear();
-			app.m_dialog.hosts = app.m_settings.enabledInOrder();
 			app.openDialog(App::Dialog::NewGallery);
 			app.m_drawerOpen = false;
 		};
@@ -687,7 +685,6 @@ namespace cg
 		{
 			app.m_dialog.text.clear();
 			app.m_dialog.pendingFiles.clear();
-			app.m_dialog.hosts = app.m_settings.enabledInOrder();
 			app.openDialog(App::Dialog::NewGallery);
 		}
 		y += 56;
@@ -766,7 +763,6 @@ namespace cg
 					}
 					app.openDialog(App::Dialog::Rename);
 				}});
-				items.push_back({"Hosts…", "cloud-upload", [&app, gid] { app.openGalleryHosts(gid); }});
 				if (app.m_db.hasFailedUploads(gid))
 				{
 					items.push_back({"Retry failed uploads", "refresh", [&app, gid] { app.retryFailed(gid); }});
@@ -847,7 +843,7 @@ namespace cg
 		std::vector<std::string> hostNames;
 		if (!all)
 		{
-			for (const auto &h : app.m_currentHosts)
+			for (const auto &h : app.m_settings.enabledInOrder())
 			{
 				hostNames.push_back(app.hostName(h));
 			}

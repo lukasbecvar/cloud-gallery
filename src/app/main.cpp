@@ -26,7 +26,7 @@ namespace
 		std::string dataDir, screenshot, newGallery, exportPath, importPath, openDialog;
 		std::vector<std::string> files;
 		int delayMs = 3000, width = 0, height = 0;
-		bool openFirst = false, light = false, exportNoSecrets = false, help = false;
+		bool openFirst = false, light = false, exportNoSecrets = false, help = false, phone = false;
 	};
 
 	Options parseArgs(int argc, char **argv)
@@ -67,6 +67,10 @@ namespace
 			else if (a == "--open-first")
 			{
 				o.openFirst = true;
+			}
+			else if (a == "--phone")
+			{
+				o.phone = true;
 			}
 			else if (a == "--open-dialog")
 			{
@@ -111,6 +115,7 @@ namespace
 						"  --open-first            open the viewer on the first image\n"
 						"  --open-dialog NAME      settings[:hosts|uploads|appearance|storage|backup|about] | new\n"
 						"  --light                 light theme for this run\n"
+						"  --phone                 phone layout (no title bar), for checking it on a desktop\n"
 						"  CG_DEBUG=1              verbose log\n";
 
 	struct HitCtx
@@ -354,7 +359,7 @@ int main(int argc, char **argv)
 #ifdef SDL_PLATFORM_ANDROID
 	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY; // not full screen: status and navigation bars stay visible
 #else
-	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_BORDERLESS | SDL_WINDOW_HIDDEN;
+	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN | (opt.phone ? 0 : SDL_WINDOW_BORDERLESS);
 #endif
 	Settings early;
 	early.load(joinPath(dataDir, "settings.json"), {});
@@ -427,17 +432,24 @@ int main(int argc, char **argv)
 	}
 	if (!opt.newGallery.empty())
 	{
-		const std::string gid = app.createGallery(opt.newGallery, app.settings().enabledInOrder());
+		const std::string gid = app.createGallery(opt.newGallery);
 		app.addFiles(gid, opt.files);
 	}
 #ifndef SDL_PLATFORM_ANDROID
 	HitCtx hit{&app, window};
-	SDL_SetWindowHitTest(window, hitTest, &hit);
+	if (!opt.phone)
+	{
+		SDL_SetWindowHitTest(window, hitTest, &hit);
+	}
 	if (early.windowMaximized && !opt.width)
 	{
 		SDL_MaximizeWindow(window);
 	}
 	SDL_ShowWindow(window);
+	if (opt.phone)
+	{
+		app.chrome().titleH = 0;
+	}
 #else
 	app.chrome().titleH = 0;
 #endif

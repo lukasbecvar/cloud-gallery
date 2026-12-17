@@ -101,7 +101,7 @@ namespace cg
 			void openDialogByName(const std::string &name);
 			Chrome &chrome() { return m_chrome; }
 			Settings &settings() { return m_settings; }
-			std::string createGallery(const std::string &name, std::vector<std::string> hosts);
+			std::string createGallery(const std::string &name); // uploads go to the image hosts from the settings
 			void addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly = false); // linkOnly: links stay at their source, nothing is uploaded
 			bool exportLibrary(const std::string &path, bool secrets, std::string *message);
 			bool importLibrary(const std::string &path, std::string *message);
@@ -140,8 +140,7 @@ namespace cg
 			std::vector<std::string> selectedIds() const; // in view order
 			void setCover(const std::string &imageId);
 			void retryFailed(const std::string &galleryId);
-			void setGalleryHosts(const std::string &galleryId, const std::vector<std::string> &hosts); // gallery hosts dialog
-			void openGalleryHosts(const std::string &galleryId);
+			void setImageHostEnabled(const std::string &hostId, bool enabled); // settings: applies to every gallery
 			void copiesGone(const ImageRow &img, const std::vector<GoneCopy> &gone); // sync: re-upload copies a host deleted
 			void commitImageOrder();
 			void commitGalleryOrder();
@@ -238,7 +237,6 @@ namespace cg
 			Chrome m_chrome;
 			std::vector<GalleryRow> m_galleries;
 			std::string m_current;
-			std::vector<std::string> m_currentHosts; // photo hosts of m_current, for the header
 			std::vector<ImageItem> m_images;
 			uint64_t m_shuffleSeed = 0;
 			bool m_galleriesDirty = true, m_imagesDirty = true;
@@ -327,7 +325,7 @@ namespace cg
 				double tapAt = -1; // single tap toggles the controls once no second tap follows
 			} m_viewer;
 
-			enum class Dialog { None, NewGallery, GalleryHosts, Rename, RenameImage, Confirm, UploadTarget, Settings, Info, AddLinks };
+			enum class Dialog { None, NewGallery, Rename, RenameImage, Confirm, UploadTarget, Settings, Info, AddLinks };
 			struct DialogState
 			{
 				Dialog kind = Dialog::None;
@@ -337,8 +335,6 @@ namespace cg
 				std::vector<std::string> pendingFiles;
 				std::vector<std::string> links; // AddLinks: collected links
 				bool linkOnly = false; // AddLinks: keep the media at the links, upload nothing
-				std::vector<std::string> hosts;
-				std::vector<std::string> hostsBefore; // GalleryHosts: hosts when the dialog opened
 				bool useExisting = true;
 				int existingIndex = 0;
 				bool exportSecrets = true;

@@ -5,7 +5,7 @@
 
 namespace cg
 {
-	void Settings::load(const std::string &path, const std::vector<std::string> &known)
+	void Settings::load(const std::string &path, const std::vector<std::string> &known, const std::vector<std::string> &knownVideo)
 	{
 		// default: 2 hosts, ImageBam (~1 MiB limit, unreliable) only if needed
 		auto defaultEnabled = [&]()
@@ -17,6 +17,8 @@ namespace cg
 		m_path = path;
 		hostOrder = known;
 		enabledHosts = defaultEnabled();
+		videoHostOrder = knownVideo;
+		enabledVideoHosts = knownVideo;
 		if (auto bytes = readFile(path))
 		{
 			const Json j = Json::parse(bytes->begin(), bytes->end(), nullptr, false);
@@ -34,6 +36,7 @@ namespace cg
 				};
 				get("hostOrder", hostOrder);
 				get("enabledHosts", enabledHosts);
+				get("enabledVideoHosts", enabledVideoHosts);
 				get("cacheLimitMb", cacheLimitMb);
 				get("darkTheme", darkTheme);
 				get("stripMetadata", stripMetadata);
@@ -73,6 +76,12 @@ namespace cg
 		{
 			enabledHosts = defaultEnabled();
 		}
+		auto unknownVideo = [&](const std::string &h) { return std::find(knownVideo.begin(), knownVideo.end(), h) == knownVideo.end(); };
+		std::erase_if(enabledVideoHosts, unknownVideo);
+		if (int(enabledVideoHosts.size()) < kMinVideoHosts)
+		{
+			enabledVideoHosts = knownVideo;
+		}
 		cacheLimitMb = std::clamp(cacheLimitMb, kCacheMinMb, kCacheMaxMb);
 		thumbSize = std::clamp(thumbSize, 120, 360);
 		textScale = std::clamp(textScale, 90, 130);
@@ -87,7 +96,7 @@ namespace cg
 
 	bool Settings::save() const
 	{
-		const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent},
+		const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"enabledVideoHosts", enabledVideoHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent},
 			{"imageDock", imageDock}, {"uploadsPaused", uploadsPaused}, {"videoCache", videoCache}, {"uploadSpeedKBs", uploadSpeedKBs}, {"uploadsPerHost", uploadsPerHost},
 			{"uploadPauseSec", uploadPauseSec}, {"uniquePhotoUploads", uniquePhotoUploads}, {"uniqueVideoUploads", uniqueVideoUploads},
 			{"thumbSize", thumbSize}, {"textScale", textScale}, {"gallerySort", gallerySort}, {"imageSort", imageSort}, {"allImageSort", allImageSort}, {"viewMode", viewMode},
@@ -123,6 +132,25 @@ namespace cg
 				return false;
 			}
 			std::erase(enabledHosts, id);
+		}
+		save();
+		return true;
+	}
+
+	bool Settings::setVideoHostEnabled(const std::string &id, bool enabled)
+	{
+		const bool has = std::find(enabledVideoHosts.begin(), enabledVideoHosts.end(), id) != enabledVideoHosts.end();
+		if (enabled && !has)
+		{
+			enabledVideoHosts.push_back(id);
+		}
+		if (!enabled && has)
+		{
+			if (int(enabledVideoHosts.size()) <= kMinVideoHosts)
+			{
+				return false;
+			}
+			std::erase(enabledVideoHosts, id);
 		}
 		save();
 		return true;
