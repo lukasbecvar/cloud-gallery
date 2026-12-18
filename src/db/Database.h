@@ -180,6 +180,7 @@ namespace cg
 			void renameImage(const std::string &id, const std::string &filename); // name in the app, host copies keep theirs
 			int moveImages(const std::vector<std::string> &ids, const std::string &galleryId); // to the end of that gallery, returns how many moved
 			void setImageOrder(const std::string &galleryId, const std::vector<std::string> &ids);
+		void setImagePosition(const std::string &id, int position);
 			void clearStaged(const std::string &imageId);
 			std::vector<ImageHostRow> imageHosts(const std::string &imageId) const;
 			std::map<std::string, std::vector<ImageHostRow>> imageHostsForGallery(const std::string &galleryId) const;

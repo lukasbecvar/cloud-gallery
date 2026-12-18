@@ -397,6 +397,8 @@ namespace cg
 		std::vector<std::string> hosts;
 		int total = 0, done = 0, added = 0, converted = 0; // inserted on the main thread
 		int alreadyThere = 0; // skipped, name already in the gallery
+		int replaced = 0; // same-named images the new ones took the place of
+		std::map<std::string, std::vector<std::string>> replaces; // new image id -> same-named ones removed once it is added
 		std::vector<std::string> duplicates; // added, content already in the library
 		std::map<std::string, std::string> shas; // sha -> file name
 		std::set<std::string> names; // lower-case names, later batches skip them too
@@ -1082,18 +1084,26 @@ namespace cg
 		return g.id;
 	}
 
-	void App::addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly)
+	void App::addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly, bool replace)
 	{
 		if (galleryId.empty() || paths.empty())
 		{
 			return;
 		}
-		// skip names the gallery already has or is adding
+		// names the gallery already has are replaced (or skipped), names it is adding are skipped
 		const auto displayName = displayNameOf;
 		std::set<std::string> taken;
+		std::map<std::string, std::vector<std::string>> existing; // lower-case name -> image ids
 		for (const ImageRow &img : m_db.images(galleryId))
 		{
-			taken.insert(toLower(img.originalFilename));
+			if (replace)
+			{
+				existing[toLower(img.originalFilename)].push_back(img.id);
+			}
+			else
+			{
+				taken.insert(toLower(img.originalFilename));
+			}
 		}
 		for (const auto &[imageId, rows] : m_db.imageHostsForGallery(galleryId))
 		{
@@ -1115,6 +1125,7 @@ namespace cg
 		}
 		std::vector<std::string> fresh;
 		std::set<std::string> names;
+		std::map<std::string, std::vector<std::string>> replaces; // path -> image ids it replaces
 		for (const std::string &path : paths)
 		{
 			if (isImgboxGallery(path))
@@ -1156,6 +1167,10 @@ namespace cg
 			if (!taken.count(key) && names.insert(key).second)
 			{
 				fresh.push_back(path);
+				if (const auto old = existing.find(key); old != existing.end())
+				{
+					replaces[path] = old->second;
+				}
 			}
 		}
 		const int galleries = int(std::count_if(paths.begin(), paths.end(), [](const std::string &p) { return isImgboxGallery(p); }));
@@ -1188,6 +1203,10 @@ namespace cg
 		for (const std::string &path : fresh)
 		{
 			const std::string id = newUuid();
+			if (const auto old = replaces.find(path); old != replaces.end())
+			{
+				batch->replaces[id] = old->second;
+			}
 			const std::string display = displayName(path);
 			const bool video = isVideoFile(startsWith(path, "content:") ? percentDecode(display) : path);
 			m_importPool->submit([=]
@@ -1326,8 +1345,13 @@ namespace cg
 						b.duplicates.push_back(r.p.originalFilename + " = " + same->second + " in this import");
 					}
 					b.shas.emplace(r.p.sha256, r.p.originalFilename);
+					const auto replacing = b.replaces.find(r.id);
 					for (const ImageRow &other : m_db.imagesWithSha(r.p.sha256))
 					{
+						if (replacing != b.replaces.end() && std::find(replacing->second.begin(), replacing->second.end(), other.id) != replacing->second.end())
+						{
+							continue; // the same file again, it takes the old one's place
+						}
 						const auto g = std::find_if(m_galleries.begin(), m_galleries.end(), [&](const GalleryRow &x) { return x.id == other.galleryId; });
 						b.duplicates.push_back(r.p.originalFilename + " = " + other.originalFilename + " in “" + (g != m_galleries.end() ? g->name : std::string("?")) + "”");
 						log::warn("import", "duplicate content: " + r.p.originalFilename + " is the same as " + other.originalFilename + " (" + other.id + ")");
@@ -1411,11 +1435,47 @@ namespace cg
 				b.added += added;
 				b.done += int(ready.size());
 				m_importing -= int(ready.size());
+				// added ones take the place of the same-named images, those leave the app
+				std::vector<std::string> old;
+				for (const ImageItem &item : items)
+				{
+					const auto r = b.replaces.find(item.row.id);
+					if (r == b.replaces.end())
+					{
+						continue;
+					}
+					bool placed = false;
+					for (const std::string &oldId : r->second)
+					{
+						const auto img = m_db.image(oldId);
+						if (!img || img->galleryId != b.galleryId)
+						{
+							continue; // removed or moved away meanwhile
+						}
+						if (!placed)
+						{
+							m_db.setImagePosition(item.row.id, img->position);
+							placed = true;
+						}
+						old.push_back(oldId);
+					}
+				}
+				if (!old.empty())
+				{
+					forgetImages(old);
+					b.replaced += int(old.size());
+				}
 				if (added > 0)
 				{
 					showImported(b.galleryId, std::move(items));
 					m_galleriesDirty = true;
 					m_queue->kick();
+				}
+				if (!old.empty() && (b.galleryId == m_current || virtualView()))
+				{
+					reloadImages();
+					m_viewer.open = m_viewer.open && !m_images.empty();
+					m_viewer.index = std::clamp(m_viewer.index, 0, std::max(0, int(m_images.size()) - 1));
 				}
 			}
 			if (b.done < b.total)
@@ -1437,6 +1497,10 @@ namespace cg
 				const size_t shown = std::min<size_t>(b.duplicates.size(), 4);
 				std::vector<std::string> list(b.duplicates.begin(), b.duplicates.begin() + long(shown));
 				msg += "\nWarning: " + std::to_string(b.duplicates.size()) + (b.duplicates.size() == 1 ? " file is" : " files are") + " already in the library with the same content: " + join(list, ", ") + (b.duplicates.size() > shown ? ", …" : "");
+			}
+			if (b.replaced)
+			{
+				msg += "\nReplaced " + std::to_string(b.replaced) + " with the same name";
 			}
 			if (b.alreadyThere)
 			{
@@ -1623,9 +1687,13 @@ namespace cg
 		}
 	}
 
-	void App::removeImages(const std::vector<std::string> &ids)
+	void App::forgetImages(const std::vector<std::string> &ids)
 	{
-		resetVideo();
+		const std::string viewing = m_viewer.open && m_viewer.index >= 0 && m_viewer.index < int(m_images.size()) ? m_images[size_t(m_viewer.index)].row.id : std::string();
+		if (std::find(ids.begin(), ids.end(), viewing) != ids.end())
+		{
+			resetVideo();
+		}
 		for (const std::string &id : ids)
 		{
 			const auto img = m_db.image(id);
@@ -1650,7 +1718,14 @@ namespace cg
 			{
 				m_loader->removePosters(img->sha256);
 			}
+			m_selected.erase(id);
 		}
+	}
+
+	void App::removeImages(const std::vector<std::string> &ids)
+	{
+		resetVideo();
+		forgetImages(ids);
 		m_selected.clear();
 		reloadImages();
 		m_galleriesDirty = true;
@@ -2975,7 +3050,7 @@ namespace cg
 		}
 		const std::string gid = existing->id;
 		selectGallery(gid);
-		addFiles(gid, files); // skips names the gallery already has
+		addFiles(gid, files, false, false); // a folder again: only names the gallery lacks, nothing uploaded twice
 	}
 
 	void App::chooseImportFolder()

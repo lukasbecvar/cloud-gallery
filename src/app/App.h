@@ -102,7 +102,7 @@ namespace cg
 			Chrome &chrome() { return m_chrome; }
 			Settings &settings() { return m_settings; }
 			std::string createGallery(const std::string &name); // uploads go to the image hosts from the settings
-			void addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly = false); // linkOnly: links stay at their source, nothing is uploaded
+			void addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly = false, bool replace = true); // linkOnly: links stay at their source, nothing is uploaded; replace: a file named like one in the gallery replaces it, else skipped
 			bool exportLibrary(const std::string &path, bool secrets, std::string *message);
 			bool importLibrary(const std::string &path, std::string *message);
 			void openViewer(int index, bool present = false);
@@ -194,6 +194,7 @@ namespace cg
 			CacheSets cacheSets() const;
 			void flushImports();
 			void showImported(const std::string &galleryId, std::vector<ImageItem> items); // append new items without a full reload
+			void forgetImages(const std::vector<std::string> &ids); // out of the app with their local files, no reload
 			void addFolderFiles(const std::string &name, const std::vector<std::string> &files); // after a background folder listing
 			struct DownloadJob
 			{

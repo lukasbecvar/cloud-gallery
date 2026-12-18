@@ -683,6 +683,11 @@ namespace cg
 		touchGallery(galleryId);
 	}
 
+	void Database::setImagePosition(const std::string &id, int position)
+	{
+		Stmt(m_db, "UPDATE images SET position = ? WHERE id = ?").bind(int64_t(position), id).run();
+	}
+
 	void Database::clearStaged(const std::string &imageId)
 	{
 		Stmt(m_db, "UPDATE images SET staged_path = NULL WHERE id = ?").bind(imageId).run();
