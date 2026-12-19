@@ -78,6 +78,8 @@ namespace cg
 		std::vector<Rect> scrollbars; // scrollbar grab areas, the resize border is thin there
 		bool maximized = false;
 		float scale = 1;
+		bool navBar = false; // full screen viewer wants the android navigation bar shown, set every frame
+		float navLeft = 0, navRight = 0, navBottom = 0; // room the shown navigation bar covers, ui units
 	};
 
 	class App

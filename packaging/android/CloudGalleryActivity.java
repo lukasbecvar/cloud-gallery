@@ -61,6 +61,13 @@ public class CloudGalleryActivity extends SDLActivity
         return new Surface(context);
     }
 
+    // app colors of the bars, the navigation bar over the full screen viewer is dark and see-through instead
+    private static int sBarsColor = 0xff000000;
+    private static boolean sBarsLight = false;
+
+    // full screen viewer: the navigation bar is shown with its controls, sdl must not hide it again
+    private static boolean sNavShown = false;
+
     // called from native code: bars in the app background color, dark icons on a light background
     public static void setSystemBars(final int argb, final boolean light)
     {
@@ -76,31 +83,81 @@ public class CloudGalleryActivity extends SDLActivity
             {
                 return;
             }
+            sBarsColor = argb;
+            sBarsLight = light;
             w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             w.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS | WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
             w.setStatusBarColor(argb);
-            w.setNavigationBarColor(argb);
             if (Build.VERSION.SDK_INT >= 29)
             {
                 w.setNavigationBarContrastEnforced(false);
             }
-            if (Build.VERSION.SDK_INT >= 30)
-            {
-                WindowInsetsController c = w.getInsetsController();
-                if (c != null)
-                {
-                    int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-                    c.setSystemBarsAppearance(light ? mask : 0, mask);
-                }
-            }
-            else
-            {
-                View d = w.getDecorView();
-                int mask = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-                int flags = d.getSystemUiVisibility();
-                d.setSystemUiVisibility(light ? (flags | mask) : (flags & ~mask));
-            }
+            barsAppearance(w, light, View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR, Build.VERSION.SDK_INT >= 30 ? WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS : 0);
+            navigationBarColors(w);
         });
+    }
+
+    // navigation bar in the app colors, over the full screen viewer dark and see-through with light icons
+    private static void navigationBarColors(Window w)
+    {
+        boolean overPhoto = sNavShown && mFullscreenModeActive;
+        w.setNavigationBarColor(overPhoto ? 0x66000000 : sBarsColor);
+        barsAppearance(w, !overPhoto && sBarsLight, View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR, Build.VERSION.SDK_INT >= 30 ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0);
+    }
+
+    // dark icons on a light bar: old flag before android 11, insets controller from it on
+    private static void barsAppearance(Window w, boolean light, int oldFlag, int appearance)
+    {
+        if (Build.VERSION.SDK_INT >= 30)
+        {
+            WindowInsetsController c = w.getInsetsController();
+            if (c != null)
+            {
+                c.setSystemBarsAppearance(light ? appearance : 0, appearance);
+            }
+        }
+        else
+        {
+            View d = w.getDecorView();
+            int flags = d.getSystemUiVisibility();
+            d.setSystemUiVisibility(light ? (flags | oldFlag) : (flags & ~oldFlag));
+        }
+    }
+
+    // called from native code: in full screen the navigation bar slides in over the photo (layout stays), or hides again
+    public static void setNavigationBar(final boolean shown)
+    {
+        final Activity activity = mSingleton;
+        if (activity == null)
+        {
+            return;
+        }
+        activity.runOnUiThread(() ->
+        {
+            Window w = activity.getWindow();
+            if (w == null)
+            {
+                return;
+            }
+            sNavShown = shown;
+            if (mFullscreenModeActive)
+            {
+                int flags = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+                w.getDecorView().setSystemUiVisibility(shown ? flags : (flags | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.INVISIBLE));
+            }
+            navigationBarColors(w);
+        });
+    }
+
+    // sdl hides bars that show in full screen again after 2 s, not the navigation bar shown on purpose
+    @Override
+    public void onSystemUiVisibilityChange(int visibility)
+    {
+        if (sNavShown && mFullscreenModeActive)
+        {
+            return;
+        }
+        super.onSystemUiVisibilityChange(visibility);
     }
 
     // called from native code on a worker thread: copies a finished file into the public Download folder (optional subfolder)

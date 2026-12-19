@@ -262,6 +262,45 @@ namespace
 		env->DeleteLocalRef(cls);
 		env->DeleteLocalRef(activity);
 	}
+
+	// full screen: the navigation bar slides in over the photo with the viewer controls, out with them
+	void setNavigationBar(bool shown)
+	{
+		auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
+		auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+		if (!env || !activity)
+		{
+			return;
+		}
+		jclass cls = env->GetObjectClass(activity);
+		const jmethodID m = env->GetStaticMethodID(cls, "setNavigationBar", "(Z)V");
+		if (m)
+		{
+			env->CallStaticVoidMethod(cls, m, jboolean(shown));
+		}
+		if (env->ExceptionCheck())
+		{
+			env->ExceptionClear();
+		}
+		env->DeleteLocalRef(cls);
+		env->DeleteLocalRef(activity);
+	}
+
+	// full screen: the room the shown navigation bar takes on each side, in ui units
+	void navigationInsets(SDL_Window *win, float uw, float uh, Chrome &c)
+	{
+		c.navLeft = c.navRight = c.navBottom = 0;
+		int ww, wh;
+		SDL_Rect sa;
+		if (!(SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN) || !SDL_GetWindowSize(win, &ww, &wh) || ww <= 0 || wh <= 0 || !SDL_GetWindowSafeArea(win, &sa) || sa.w <= 0 || sa.h <= 0)
+		{
+			return;
+		}
+		const float kx = uw / ww, ky = uh / wh;
+		c.navLeft = sa.x * kx;
+		c.navRight = std::max(0, ww - sa.x - sa.w) * kx;
+		c.navBottom = std::max(0, wh - sa.y - sa.h) * ky;
+	}
 #endif
 
 	bool saveScreenshot(SDL_Renderer *r, const std::string &path)
@@ -482,6 +521,7 @@ int main(int argc, char **argv)
 	std::vector<std::string> dropped;
 #ifdef SDL_PLATFORM_ANDROID
 	int barsDark = -1; // theme the system bars were last colored for
+	bool navShown = false; // navigation bar last asked for over the full screen viewer
 #endif
 
 	while (running)
@@ -671,12 +711,21 @@ int main(int argc, char **argv)
 
 		in.mods = SDL_GetModState(); // ctrl/shift held while clicking, also when pressed before focus
 		const Uint64 frameStart = SDL_GetTicksNS();
+#ifdef SDL_PLATFORM_ANDROID
+		navigationInsets(window, pw / scale, ph / scale, app.chrome());
+		app.chrome().navBar = false; // the viewer asks for it again while its controls show
+#endif
 		runFrame(renderer, app, ui, in, window, pw / scale, ph / scale, dt);
 #ifdef SDL_PLATFORM_ANDROID
 		if (int(ui.t.dark) != barsDark)
 		{
 			barsDark = int(ui.t.dark);
 			setSystemBars(ui.t);
+		}
+		if (app.chrome().navBar != navShown)
+		{
+			navShown = app.chrome().navBar;
+			setNavigationBar(navShown);
 		}
 #endif
 		app.chrome().scrollbars = ui.scrollbars();

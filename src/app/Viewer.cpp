@@ -15,6 +15,13 @@ namespace cg
 			SDL_SetWindowFullscreen(w, on);
 		}
 
+		// the stage without the room of the shown android navigation bar, the controls move out of its way with it
+		Rect clearOfNavBar(const Chrome &c, Ui &ui, const Rect &stage)
+		{
+			const float l = ui.anim(ui.id("nav-left"), c.navLeft, 14.f), r = ui.anim(ui.id("nav-right"), c.navRight, 14.f), b = ui.anim(ui.id("nav-bottom"), c.navBottom, 14.f);
+			return {stage.x + l, stage.y, std::max(1.f, stage.w - l - r), std::max(1.f, stage.h - b)};
+		}
+
 		std::string formatVideoTime(double seconds)
 		{
 			if (!std::isfinite(seconds) || seconds < 0)
@@ -47,6 +54,7 @@ namespace cg
 		const float infoW = v.info ? std::min(360.f, ui.W * 0.45f) : 0.f;
 		const float top0 = app.m_chrome.titleH; // below the title bar, over it only in full screen
 		const Rect stage{0, top0, ui.W - infoW, ui.H - top0};
+		const Rect ctl = clearOfNavBar(app.m_chrome, ui, stage); // controls stay clear of the navigation bar
 		g.fillRect({0, top0, ui.W, ui.H - top0}, Color::rgb(0x000000));
 
 		if (app.m_videoImageId != it.row.id)
@@ -256,7 +264,7 @@ namespace cg
 		};
 
 		// controls shown while paused or loading, hidden during playback
-		const Rect controlsR{stage.x, stage.bottom() - 96, stage.w, 96};
+		const Rect controlsR{stage.x, ctl.bottom() - 96, stage.w, stage.bottom() - ctl.bottom() + 96};
 		const bool overControls = controlsR.contains(ui.in.mx, ui.in.my) || ui.in.my < top0 + 56;
 		if (!v.playing || !active || overControls || ui.menuOpen())
 		{
@@ -265,6 +273,7 @@ namespace cg
 			ui.setCursor(SDL_SYSTEM_CURSOR_DEFAULT);
 		}
 		const float ua = ui.anim(ui.id("video-ui"), v.uiVisible ? 1.f : 0.f, 12.f);
+		app.m_chrome.navBar = fullscreen && v.uiVisible; // the navigation bar comes and goes with the controls
 
 		// fit keeping the aspect ratio, or fill and crop
 		const int iw = std::max(1, app.m_videoW > 0 ? app.m_videoW : it.row.width);
@@ -368,8 +377,8 @@ namespace cg
 		if (ua > 0.01f)
 		{
 			// bottom controls
-			g.gradientV({stage.x, stage.bottom() - 150, stage.w, 150}, Color::rgb(0x000000, 0), Color::rgb(0x000000, uint8_t(0xc8 * ua)));
-			const Rect seekR{stage.x + 16, stage.bottom() - 82, stage.w - 32, 22};
+			g.gradientV({stage.x, ctl.bottom() - 150, stage.w, stage.bottom() - ctl.bottom() + 150}, Color::rgb(0x000000, 0), Color::rgb(0x000000, uint8_t(0xc8 * ua)));
+			const Rect seekR{ctl.x + 16, ctl.bottom() - 82, ctl.w - 32, 22};
 			const Ui::Id seekId = ui.id("video-seek");
 			const Ui::Hit seekHit = ui.interact(seekId, seekR);
 			const bool seekHot = seekHit.hovered || seekHit.held;
@@ -399,8 +408,8 @@ namespace cg
 				g.fillRect({track.x + track.w * f - 7, track.cy() - 7, 14, 14}, t.accent.alpha(ua), 7);
 			}
 
-			float x = stage.x + 12;
-			const float y = stage.bottom() - 52;
+			float x = ctl.x + 12;
+			const float y = ctl.bottom() - 52;
 			auto btn = [&](const char *icon, const char *tip, const char *idName, float size = 36)
 			{
 				const bool pressed = ui.iconButton(ui.id(idName), {x, y, size, size}, icon, tip, white.alpha(ua), Color::rgb(0xffffff, 0x26));
@@ -436,7 +445,7 @@ namespace cg
 			const std::string timeText = formatVideoTime(position) + " / " + formatVideoTime(duration);
 			g.textIn(FontWeight::Regular, 13, {x + 8, y, 140, 36}, timeText, dimWhite.alpha(ua));
 
-			float rx = stage.right() - 12;
+			float rx = ctl.right() - 12;
 			auto rbtn = [&](const char *icon, const char *tip, const char *idName)
 			{
 				rx -= 40;
@@ -456,8 +465,8 @@ namespace cg
 			}
 
 			// top bar
-			const Rect top{stage.x, stage.y, stage.w, 56};
-			g.gradientV(top, Color::rgb(0x000000, uint8_t(0xb0 * ua)), Color::rgb(0x000000, 0));
+			const Rect top{ctl.x, ctl.y, ctl.w, 56};
+			g.gradientV({stage.x, stage.y, stage.w, 56}, Color::rgb(0x000000, uint8_t(0xb0 * ua)), Color::rgb(0x000000, 0));
 			if (ui.iconButton(ui.id("video-close"), {top.right() - 48, top.y + 9, 38, 38}, "close", "Close (Esc)", white.alpha(ua), Color::rgb(0xffffff, 0x26)))
 			{
 				close();
@@ -715,6 +724,7 @@ namespace cg
 		}
 		const float infoW = v.info ? std::min(340.f, ui.W * 0.8f) : 0.f;
 		const Rect stage{0, top0, ui.W - infoW, ui.H - top0};
+		const Rect ctl = clearOfNavBar(app.m_chrome, ui, stage); // controls stay clear of the navigation bar
 		g.fillRect({0, top0, ui.W, ui.H - top0}, Color::rgb(0x000000));
 		TexEntry *full = app.texture(it.row.id, 0);
 		TexEntry *thumb = full->tex ? nullptr : app.texture(it.row.id, 512);
@@ -777,7 +787,7 @@ namespace cg
 			{
 				return true; // top bar
 			}
-			if (dock && my > stage.bottom() - 96)
+			if (dock && my > ctl.bottom() - 96)
 			{
 				return true; // image dock
 			}
@@ -1107,6 +1117,7 @@ namespace cg
 		}
 
 		const float ua = ui.anim(ui.id("viewer-ui"), v.uiVisible ? 1.f : 0.f, 10.f);
+		app.m_chrome.navBar = fullscreen && v.uiVisible; // the navigation bar comes and goes with the controls
 		if (ua > 0.02f)
 		{
 			const Color hb = Color::rgb(0xffffff, 0x2a);
@@ -1125,9 +1136,9 @@ namespace cg
 				}
 			}
 			// top bar
-			const Rect bar{stage.x, stage.y, stage.w, 64};
+			const Rect bar{ctl.x, ctl.y, ctl.w, 64};
 			const bool phone = stage.w < 520; // fewer buttons, the name gets the room
-			g.gradientV(bar, Color::rgb(0x000000, uint8_t(0xc0 * ua)), Color::rgb(0x000000, 0));
+			g.gradientV({stage.x, stage.y, stage.w, 64}, Color::rgb(0x000000, uint8_t(0xc0 * ua)), Color::rgb(0x000000, 0));
 			float x = bar.right() - 10;
 			auto btn = [&](const char *icon, const char *tip, const char *idName)
 			{
@@ -1198,12 +1209,12 @@ namespace cg
 			const int n = count;
 			if (dock)
 			{
-				const Rect fb{stage.x, stage.bottom() - 96, stage.w, 96};
-				g.gradientV(fb, Color::rgb(0x000000, 0), Color::rgb(0x000000, uint8_t(0xc0 * ua)));
+				const Rect fb{ctl.x, ctl.bottom() - 96, ctl.w, 96};
+				g.gradientV({stage.x, fb.y, stage.w, stage.bottom() - fb.y}, Color::rgb(0x000000, 0), Color::rgb(0x000000, uint8_t(0xc0 * ua)));
 				const float th = 64, gap = 6;
 				const float totalW = n * (th + gap) - gap;
-				const float stripW = std::min(stage.w - 40, totalW);
-				const Rect strip{stage.cx() - stripW / 2, fb.bottom() - 12 - th, stripW, th};
+				const float stripW = std::min(ctl.w - 40, totalW);
+				const Rect strip{ctl.cx() - stripW / 2, fb.bottom() - 12 - th, stripW, th};
 
 				// keep the current thumbnail centred
 				const float want = std::clamp(v.index * (th + gap) + th / 2 - stripW / 2, 0.f, std::max(0.f, totalW - stripW));
