@@ -265,12 +265,21 @@ namespace cg
 
 		// controls shown while paused or loading, hidden during playback
 		const Rect controlsR{stage.x, ctl.bottom() - 96, stage.w, stage.bottom() - ctl.bottom() + 96};
-		const bool overControls = controlsR.contains(ui.in.mx, ui.in.my) || ui.in.my < top0 + 56;
+		const bool touch = ui.in.touch;
+		const bool overControls = (!touch || ui.in.down[0]) && (controlsR.contains(ui.in.mx, ui.in.my) || ui.in.my < top0 + 56); // a lifted finger is over nothing
 		if (!v.playing || !active || overControls || ui.menuOpen())
 		{
 			v.uiVisible = true;
 			v.lastMove = now;
 			ui.setCursor(SDL_SYSTEM_CURSOR_DEFAULT);
+		}
+		if (touch && v.uiVisible && inputOk && ui.in.down[0])
+		{
+			v.lastMove = now; // using the shown controls keeps them
+		}
+		if (touch && v.playing && v.uiVisible && now - v.lastMove > 3.0 && !v.info)
+		{
+			v.uiVisible = false; // a finger never moves the pointer, hide them after a while
 		}
 		const float ua = ui.anim(ui.id("video-ui"), v.uiVisible ? 1.f : 0.f, 12.f);
 		app.m_chrome.navBar = fullscreen && v.uiVisible; // the navigation bar comes and goes with the controls
@@ -299,7 +308,9 @@ namespace cg
 		g.popClip();
 
 		// click toggles playback, double click toggles full screen
-		const Rect hitR{stage.x, stage.y + 56, stage.w, std::max(0.f, stage.h - 56 - 96)};
+		// touch: a tap shows hidden controls, with them shown a tap on the picture pauses and one beside it hides them
+		const bool touchHidden = touch && !v.uiVisible;
+		const Rect hitR = touchHidden ? stage : Rect{stage.x, stage.y + 56, stage.w, std::max(0.f, stage.h - 56 - 96)};
 		const Ui::Hit sh = ui.interact(ui.id("video-stage"), hitR);
 		if (sh.doubleClicked)
 		{
@@ -313,9 +324,19 @@ namespace cg
 			{
 				v.suppressClick = false;
 			}
+			else if (touchHidden)
+			{
+				v.uiVisible = true;
+				v.lastMove = now;
+			}
+			else if (touch && !picture.contains(ui.in.mx, ui.in.my))
+			{
+				v.uiVisible = false; // stays while paused, the check above shows it again
+			}
 			else
 			{
 				toggle();
+				v.lastMove = now;
 			}
 		}
 
