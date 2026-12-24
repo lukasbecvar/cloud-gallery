@@ -740,6 +740,9 @@ namespace cg
 		}
 		const SDL_PropertiesID props = SDL_GetRendererProperties(m_renderer);
 		m_maxTexture = int(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 8192));
+#ifdef SDL_PLATFORM_ANDROID
+		m_maxTexture = std::min(m_maxTexture, 4096); // a 50 MP photo would take 200 MB and stall the phone, 4096 still holds 4x zoom
+#endif
 		m_queue->setPaused(m_settings.uploadsPaused);
 		applyUploadPacing();
 		m_queue->start();
@@ -2750,7 +2753,7 @@ namespace cg
 					return;
 				}
 				// loading until uploadTextures() creates the texture
-				m_texUploads.emplace_back(key, std::move(bmp));
+				m_texUploads.push_back({key, std::move(bmp)});
 			});
 		};
 		startLoad();
@@ -2759,41 +2762,60 @@ namespace cg
 
 	void App::uploadTextures()
 	{
-		// a few textures per frame: viewer first, then thumbnails within a time budget
+		// viewer first, then thumbnails, in strips within a time budget (a 4000 px photo is ~48 MB)
 		if (m_texUploads.empty())
 		{
 			return;
 		}
-		std::stable_partition(m_texUploads.begin(), m_texUploads.end(), [](const auto &u) { return endsWith(u.first, ":0"); });
+		std::stable_partition(m_texUploads.begin(), m_texUploads.end(), [](const TexUpload &u) { return endsWith(u.key, ":0"); });
 		const uint64_t start = SDL_GetTicksNS();
-		int done = 0;
-		while (!m_texUploads.empty())
+		const uint64_t budget = 3'000'000;
+		bool any = false;
+		while (!m_texUploads.empty() && (!any || SDL_GetTicksNS() - start < budget))
 		{
-			if (done > 0 && (done >= 12 || SDL_GetTicksNS() - start > 4'000'000))
+			TexUpload &u = m_texUploads.front();
+			auto it = m_textures.find(u.key);
+			if (it == m_textures.end())
+			{
+				if (u.tex)
+				{
+					SDL_DestroyTexture(u.tex);
+				}
+				m_texUploads.pop_front(); // evicted meanwhile
+				continue;
+			}
+			TexEntry &t = it->second;
+			if (!u.tex)
+			{
+				u.tex = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, u.bmp.w, u.bmp.h);
+				if (!u.tex)
+				{
+					t.loading = false;
+					t.error = SDL_GetError();
+					m_texUploads.pop_front();
+					continue;
+				}
+				SDL_SetTextureBlendMode(u.tex, SDL_BLENDMODE_BLEND);
+				SDL_SetTextureScaleMode(u.tex, SDL_SCALEMODE_LINEAR);
+			}
+			// ~2 MB a strip, the budget is checked between strips
+			const int rows = std::max(16, (2 << 20) / (u.bmp.w * 4));
+			while (u.row < u.bmp.h && (!any || SDL_GetTicksNS() - start < budget))
+			{
+				const SDL_Rect r{0, u.row, u.bmp.w, std::min(rows, u.bmp.h - u.row)};
+				SDL_UpdateTexture(u.tex, &r, u.bmp.rgba.data() + size_t(u.row) * u.bmp.w * 4, u.bmp.w * 4);
+				u.row += r.h;
+				any = true;
+			}
+			if (u.row < u.bmp.h)
 			{
 				break; // the rest in the next frames
 			}
-			auto [key, bmp] = std::move(m_texUploads.front());
-			m_texUploads.pop_front();
-			++done;
-			auto it = m_textures.find(key);
-			if (it == m_textures.end())
-			{
-				continue; // evicted meanwhile
-			}
-			TexEntry &t = it->second;
 			t.loading = false;
-			t.tex = SDL_CreateTexture(m_renderer, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STATIC, bmp.w, bmp.h);
-			if (!t.tex)
-			{
-				t.error = SDL_GetError();
-				continue;
-			}
-			SDL_UpdateTexture(t.tex, nullptr, bmp.rgba.data(), bmp.w * 4);
-			SDL_SetTextureBlendMode(t.tex, SDL_BLENDMODE_BLEND);
-			SDL_SetTextureScaleMode(t.tex, SDL_SCALEMODE_LINEAR);
-			t.w = bmp.w;
-			t.h = bmp.h;
+			t.tex = u.tex;
+			t.w = u.bmp.w;
+			t.h = u.bmp.h;
+			m_texUploads.pop_front();
 		}
 	}
 

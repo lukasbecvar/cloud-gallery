@@ -38,6 +38,15 @@ namespace cg
 		uint64_t lastUsed = 0;
 	};
 
+	// decoded image going to the GPU in strips, a big photo must not stall one frame
+	struct TexUpload
+	{
+		std::string key;
+		Bitmap bmp;
+		SDL_Texture *tex = nullptr; // shown once every row is in
+		int row = 0;
+	};
+
 	struct ImageItem
 	{
 		ImageRow row;
@@ -233,7 +242,7 @@ namespace cg
 			std::map<std::string, std::vector<std::function<void(std::string source, std::string error)>>> m_videoSourceWaiters;
 			std::unique_ptr<ThreadPool> m_preparePool;
 			std::unique_ptr<ThreadPool> m_importPool; // preparing added files only
-			std::deque<std::pair<std::string, Bitmap>> m_texUploads; // decoded, waiting for the GPU
+			std::deque<TexUpload> m_texUploads; // decoded, waiting for the GPU
 			void uploadTextures();
 			int m_listingFolders = 0; // folders listed in the background
 			std::string m_listingName; // last of them, for the status bar

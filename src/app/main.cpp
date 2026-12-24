@@ -522,6 +522,7 @@ int main(int argc, char **argv)
 #ifdef SDL_PLATFORM_ANDROID
 	int barsDark = -1; // theme the system bars were last colored for
 	bool navShown = false; // navigation bar last asked for over the full screen viewer
+	bool wasFullscreen = false; // full screen came or went: the bars are set again after sdl changed the window style
 #endif
 
 	while (running)
@@ -722,9 +723,11 @@ int main(int argc, char **argv)
 			barsDark = int(ui.t.dark);
 			setSystemBars(ui.t);
 		}
-		if (app.chrome().navBar != navShown)
+		const bool isFullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+		if (app.chrome().navBar != navShown || isFullscreen != wasFullscreen)
 		{
 			navShown = app.chrome().navBar;
+			wasFullscreen = isFullscreen;
 			setNavigationBar(navShown);
 		}
 #endif

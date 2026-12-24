@@ -11,6 +11,7 @@ import android.media.MediaScannerConnection;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.Handler;
 import android.provider.MediaStore;
 import android.view.View;
 import android.view.Window;
@@ -140,24 +141,48 @@ public class CloudGalleryActivity extends SDLActivity
                 return;
             }
             sNavShown = shown;
+            View d = w.getDecorView();
             if (mFullscreenModeActive)
             {
-                int flags = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
-                w.getDecorView().setSystemUiVisibility(shown ? flags : (flags | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.INVISIBLE));
+                d.setSystemUiVisibility(shown ? FULLSCREEN_FLAGS : (FULLSCREEN_FLAGS | HIDDEN_FLAGS));
+            }
+            else
+            {
+                d.setSystemUiVisibility(d.getSystemUiVisibility() & ~(HIDDEN_FLAGS | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)); // a late hide must not stay outside full screen
             }
             navigationBarColors(w);
         });
     }
 
-    // sdl hides bars that show in full screen again after 2 s, not the navigation bar shown on purpose
+    private static final int FULLSCREEN_FLAGS = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+    private static final int HIDDEN_FLAGS = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.INVISIBLE;
+
+    // bars that show in full screen hide again after 2 s, checked when it runs: the viewer may be closed by then
+    private final Runnable mRehideBars = () ->
+    {
+        Window w = getWindow();
+        if (w != null && mFullscreenModeActive && !sNavShown)
+        {
+            w.getDecorView().setSystemUiVisibility(FULLSCREEN_FLAGS | HIDDEN_FLAGS);
+        }
+    };
+
+    // replaces the sdl handler, its delayed hide also ran after full screen ended and took the bars from the file list
     @Override
     public void onSystemUiVisibilityChange(int visibility)
     {
-        if (sNavShown && mFullscreenModeActive)
+        Window w = getWindow();
+        Handler h = w != null ? w.getDecorView().getHandler() : null;
+        if (h == null)
         {
             return;
         }
-        super.onSystemUiVisibilityChange(visibility);
+        h.removeCallbacks(mRehideBars);
+        final boolean barsShown = (visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0 || (visibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0;
+        if (mFullscreenModeActive && !sNavShown && barsShown)
+        {
+            h.postDelayed(mRehideBars, 2000);
+        }
     }
 
     // called from native code on a worker thread: copies a finished file into the public Download folder (optional subfolder)

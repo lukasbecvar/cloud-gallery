@@ -308,14 +308,25 @@ namespace cg
 		g.popClip();
 
 		// click toggles playback, double click toggles full screen
-		// touch: a tap shows hidden controls, with them shown a tap on the picture pauses and one beside it hides them
+		// touch: a tap in the middle (where the play button sits) pauses or plays, anywhere else it shows or hides the controls
 		const bool touchHidden = touch && !v.uiVisible;
+		const float centreR = std::clamp(std::min(stage.w, stage.h) * 0.16f, 56.f, 96.f);
+		const Rect centre{stage.cx() - centreR, stage.cy() - centreR, centreR * 2, centreR * 2};
 		const Rect hitR = touchHidden ? stage : Rect{stage.x, stage.y + 56, stage.w, std::max(0.f, stage.h - 56 - 96)};
 		const Ui::Hit sh = ui.interact(ui.id("video-stage"), hitR);
+		const bool inCentre = centre.contains(ui.in.mx, ui.in.my);
 		if (sh.doubleClicked)
 		{
 			toggleFullscreen();
-			toggle();
+			if (!touch || inCentre)
+			{
+				toggle(); // undoes the first click
+			}
+			else
+			{
+				v.uiVisible = true; // the first tap toggled them, shown after the switch
+				v.lastMove = now;
+			}
 			v.suppressClick = true;
 		}
 		else if (sh.clicked)
@@ -324,18 +335,14 @@ namespace cg
 			{
 				v.suppressClick = false;
 			}
-			else if (touchHidden)
+			else if (!touch || (!touchHidden && inCentre))
 			{
-				v.uiVisible = true;
+				toggle();
 				v.lastMove = now;
-			}
-			else if (touch && !picture.contains(ui.in.mx, ui.in.my))
-			{
-				v.uiVisible = false; // stays while paused, the check above shows it again
 			}
 			else
 			{
-				toggle();
+				v.uiVisible = touchHidden; // hiding waits while paused, the check above shows them again
 				v.lastMove = now;
 			}
 		}
@@ -385,6 +392,14 @@ namespace cg
 			const Rect br{stage.cx() - bs / 2, stage.cy() - bs / 2, bs, bs};
 			g.fillRect(br, Color::rgb(0x000000, 0x8c), bs / 2);
 			g.icon("play", br.inset(22), white);
+		}
+		else if (active && touch && ua > 0.01f && now - v.flashAt >= 0.5)
+		{
+			// touch: pause button with the controls, it marks where a tap pauses
+			const float bs = 76;
+			const Rect br{stage.cx() - bs / 2, stage.cy() - bs / 2, bs, bs};
+			g.fillRect(br, Color::rgb(0x000000, uint8_t(0x8c * ua)), bs / 2);
+			g.icon("pause", br.inset(24), white.alpha(ua));
 		}
 		if (active && player->playing() && now - v.flashAt < 0.5) // feedback after a click
 		{
