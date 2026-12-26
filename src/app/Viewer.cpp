@@ -15,7 +15,6 @@ namespace cg
 			SDL_SetWindowFullscreen(w, on);
 		}
 
-		// the stage without the room of the shown android navigation bar, the controls move out of its way with it
 		Rect clearOfNavBar(const Chrome &c, Ui &ui, const Rect &stage)
 		{
 			const float l = ui.anim(ui.id("nav-left"), c.navLeft, 14.f), r = ui.anim(ui.id("nav-right"), c.navRight, 14.f), b = ui.anim(ui.id("nav-bottom"), c.navBottom, 14.f);
@@ -52,9 +51,9 @@ namespace cg
 		const bool inputOk = ui.inputOk();
 		const Color white = Color::rgb(0xffffff), dimWhite = Color::rgb(0xcfd5e2);
 		const float infoW = v.info ? std::min(360.f, ui.W * 0.45f) : 0.f;
-		const float top0 = app.m_chrome.titleH; // below the title bar, over it only in full screen
+		const float top0 = app.m_chrome.titleH;
 		const Rect stage{0, top0, ui.W - infoW, ui.H - top0};
-		const Rect ctl = clearOfNavBar(app.m_chrome, ui, stage); // controls stay clear of the navigation bar
+		const Rect ctl = clearOfNavBar(app.m_chrome, ui, stage);
 		g.fillRect({0, top0, ui.W, ui.H - top0}, Color::rgb(0x000000));
 
 		if (app.m_videoImageId != it.row.id)
@@ -65,9 +64,9 @@ namespace cg
 			app.m_videoImageId = it.row.id;
 			if (auto stream = app.videoRestoring(it.row.id) ? nullptr : app.streamSource(it.row.id))
 			{
-				app.startStream(it.row.id, stream, wantPlaying); // remote-only: play while reading the parts
+				app.startStream(it.row.id, stream, wantPlaying);
 			}
-			else if (!app.videoRestoring(it.row.id)) // a running download delivers its result, do not restart it
+			else if (!app.videoRestoring(it.row.id))
 			{
 				app.requestVideoSource(it.row.id, [&app, id = it.row.id, wantPlaying](std::string source, std::string sourceError)
 				{
@@ -89,7 +88,7 @@ namespace cg
 						app.m_videoSource = source;
 						if (endsWith(source, ".download"))
 						{
-							app.m_videoTempFile = source; // video cache off, removed when the video closes
+							app.m_videoTempFile = source;
 						}
 						app.m_videoPlayer = std::make_unique<VideoPlayer>();
 						std::string error;
@@ -145,8 +144,6 @@ namespace cg
 				}
 				if (!app.m_posterWanted.empty() && app.m_posterWanted == it.row.sha256)
 				{
-					// first frame of a streamed video that is not mostly black or white becomes its poster,
-					// a blank one stands in until a better frame plays (looked for up to 20 s in)
 					Bitmap frame;
 					frame.w = w;
 					frame.h = h;
@@ -209,7 +206,7 @@ namespace cg
 			}
 			if (player->finished() || (duration > 0 && position >= duration - 0.05))
 			{
-				player->seek(0); // play again from the start
+				player->seek(0);
 			}
 			if (player->playing())
 			{
@@ -263,10 +260,9 @@ namespace cg
 			v.enteredFullscreen = !fullscreen;
 		};
 
-		// controls shown while paused or loading, hidden during playback
 		const Rect controlsR{stage.x, ctl.bottom() - 96, stage.w, stage.bottom() - ctl.bottom() + 96};
 		const bool touch = ui.in.touch;
-		const bool overControls = (!touch || ui.in.down[0]) && (controlsR.contains(ui.in.mx, ui.in.my) || ui.in.my < top0 + 56); // a lifted finger is over nothing
+		const bool overControls = (!touch || ui.in.down[0]) && (controlsR.contains(ui.in.mx, ui.in.my) || ui.in.my < top0 + 56);
 		if (!v.playing || !active || overControls || ui.menuOpen())
 		{
 			v.uiVisible = true;
@@ -275,16 +271,15 @@ namespace cg
 		}
 		if (touch && v.uiVisible && inputOk && ui.in.down[0])
 		{
-			v.lastMove = now; // using the shown controls keeps them
+			v.lastMove = now;
 		}
 		if (touch && v.playing && v.uiVisible && now - v.lastMove > 3.0 && !v.info)
 		{
-			v.uiVisible = false; // a finger never moves the pointer, hide them after a while
+			v.uiVisible = false;
 		}
 		const float ua = ui.anim(ui.id("video-ui"), v.uiVisible ? 1.f : 0.f, 12.f);
-		app.m_chrome.navBar = fullscreen && v.uiVisible; // the navigation bar comes and goes with the controls
+		app.m_chrome.navBar = fullscreen && v.uiVisible;
 
-		// fit keeping the aspect ratio, or fill and crop
 		const int iw = std::max(1, app.m_videoW > 0 ? app.m_videoW : it.row.width);
 		const int ih = std::max(1, app.m_videoH > 0 ? app.m_videoH : it.row.height);
 		const float fit = std::min(stage.w / float(iw), stage.h / float(ih));
@@ -307,8 +302,6 @@ namespace cg
 		}
 		g.popClip();
 
-		// click toggles playback, double click toggles full screen
-		// touch: a tap in the middle (where the play button sits) pauses or plays, anywhere else it shows or hides the controls
 		const bool touchHidden = touch && !v.uiVisible;
 		const float centreR = std::clamp(std::min(stage.w, stage.h) * 0.16f, 56.f, 96.f);
 		const Rect centre{stage.cx() - centreR, stage.cy() - centreR, centreR * 2, centreR * 2};
@@ -320,11 +313,11 @@ namespace cg
 			toggleFullscreen();
 			if (!touch || inCentre)
 			{
-				toggle(); // undoes the first click
+				toggle();
 			}
 			else
 			{
-				v.uiVisible = true; // the first tap toggled them, shown after the switch
+				v.uiVisible = true;
 				v.lastMove = now;
 			}
 			v.suppressClick = true;
@@ -342,7 +335,7 @@ namespace cg
 			}
 			else
 			{
-				v.uiVisible = touchHidden; // hiding waits while paused, the check above shows them again
+				v.uiVisible = touchHidden;
 				v.lastMove = now;
 			}
 		}
@@ -387,7 +380,6 @@ namespace cg
 		}
 		else if (active && !player->playing())
 		{
-			// play button while paused
 			const float bs = 76;
 			const Rect br{stage.cx() - bs / 2, stage.cy() - bs / 2, bs, bs};
 			g.fillRect(br, Color::rgb(0x000000, 0x8c), bs / 2);
@@ -395,13 +387,12 @@ namespace cg
 		}
 		else if (active && touch && ua > 0.01f && now - v.flashAt >= 0.5)
 		{
-			// touch: pause button with the controls, it marks where a tap pauses
 			const float bs = 76;
 			const Rect br{stage.cx() - bs / 2, stage.cy() - bs / 2, bs, bs};
 			g.fillRect(br, Color::rgb(0x000000, uint8_t(0x8c * ua)), bs / 2);
 			g.icon("pause", br.inset(24), white.alpha(ua));
 		}
-		if (active && player->playing() && now - v.flashAt < 0.5) // feedback after a click
+		if (active && player->playing() && now - v.flashAt < 0.5)
 		{
 			const float fa = float(1.0 - (now - v.flashAt) / 0.5);
 			const float bs = 64 + 16 * (1 - fa);
@@ -412,7 +403,6 @@ namespace cg
 
 		if (ua > 0.01f)
 		{
-			// bottom controls
 			g.gradientV({stage.x, ctl.bottom() - 150, stage.w, stage.bottom() - ctl.bottom() + 150}, Color::rgb(0x000000, 0), Color::rgb(0x000000, uint8_t(0xc8 * ua)));
 			const Rect seekR{ctl.x + 16, ctl.bottom() - 82, ctl.w - 32, 22};
 			const Ui::Id seekId = ui.id("video-seek");
@@ -500,7 +490,6 @@ namespace cg
 				v.info = !v.info;
 			}
 
-			// top bar
 			const Rect top{ctl.x, ctl.y, ctl.w, 56};
 			g.gradientV({stage.x, stage.y, stage.w, 56}, Color::rgb(0x000000, uint8_t(0xb0 * ua)), Color::rgb(0x000000, 0));
 			if (ui.iconButton(ui.id("video-close"), {top.right() - 48, top.y + 9, 38, 38}, "close", "Close (Esc)", white.alpha(ua), Color::rgb(0xffffff, 0x26)))
@@ -548,7 +537,7 @@ namespace cg
 					default:
 						if (k >= SDLK_0 && k <= SDLK_9 && duration > 0)
 						{
-							seekTo(duration * double(k - SDLK_0) / 10.0); // 0–9: jump to 0–90 %
+							seekTo(duration * double(k - SDLK_0) / 10.0);
 						}
 						break;
 				}
@@ -624,9 +613,9 @@ namespace cg
 		const bool fullscreen = (SDL_GetWindowFlags(app.m_window) & SDL_WINDOW_FULLSCREEN) != 0;
 		if (fullscreen)
 		{
-			app.m_chrome.titleH = 0; // full screen covers the title bar, its buttons must stay clickable
+			app.m_chrome.titleH = 0;
 		}
-		const float top0 = app.m_chrome.titleH; // in a window the viewer sits below the title bar
+		const float top0 = app.m_chrome.titleH;
 		const bool inputOk = ui.inputOk();
 		const Color white = Color::rgb(0xffffff), dimWhite = Color::rgb(0xcfd5e2);
 
@@ -649,11 +638,11 @@ namespace cg
 			{
 				return;
 			}
-			idx = (idx % n + n) % n; // wraps around
+			idx = (idx % n + n) % n;
 			if (idx != v.index)
 			{
 				app.resetVideo(false);
-				v.playing = false; // video of the previous item, the slideshow keeps running
+				v.playing = false;
 				v.index = idx;
 				v.zoom = 1;
 				v.zoomTo = 0;
@@ -661,11 +650,10 @@ namespace cg
 				v.dragZoom = false;
 				v.tapAt = -1;
 				v.panX = v.panY = 0;
-				v.lastSlide = now; // every slide gets its full time
+				v.lastSlide = now;
 			}
 		};
 
-		// mouse and keys show the controls, a finger only by a tap (below)
 		if (inputOk && ((!ui.in.touch && (ui.in.moved || ui.in.pressed[0])) || !ui.in.keys.empty()))
 		{
 			v.lastMove = now;
@@ -681,12 +669,11 @@ namespace cg
 		}
 		if (!v.uiVisible)
 		{
-			ui.setCursor(SDL_SYSTEM_CURSOR_COUNT); // main() hides the cursor for this value
+			ui.setCursor(SDL_SYSTEM_CURSOR_COUNT);
 		}
 
 		if (v.slideshow)
 		{
-			// photos stay for the interval, local videos play to the end, Catbox-only videos are skipped
 			auto local = [&](const ImageItem &item)
 			{
 				return !isVideoMime(item.row.mime) || (!item.row.stagedPath.empty() && fileExists(item.row.stagedPath)) || fileExists(app.m_loader->fullPath(item.row.sha256));
@@ -730,7 +717,6 @@ namespace cg
 			ui.redraw();
 		}
 
-		// swipe glide, the next photo takes over before anything of this frame is drawn
 		auto finishSlide = [&]
 		{
 			const int dir = v.slideDir;
@@ -747,7 +733,7 @@ namespace cg
 			v.slideX += (v.slideTarget - v.slideX) * (1.f - std::exp(-16.f * ui.dt));
 			if (std::abs(v.slideTarget - v.slideX) < 1.f || (inputOk && ui.in.pressed[0]))
 			{
-				finishSlide(); // done, or a new touch: jump to the end
+				finishSlide();
 			}
 			ui.redraw();
 		}
@@ -760,7 +746,7 @@ namespace cg
 		}
 		const float infoW = v.info ? std::min(340.f, ui.W * 0.8f) : 0.f;
 		const Rect stage{0, top0, ui.W - infoW, ui.H - top0};
-		const Rect ctl = clearOfNavBar(app.m_chrome, ui, stage); // controls stay clear of the navigation bar
+		const Rect ctl = clearOfNavBar(app.m_chrome, ui, stage);
 		g.fillRect({0, top0, ui.W, ui.H - top0}, Color::rgb(0x000000));
 		TexEntry *full = app.texture(it.row.id, 0);
 		TexEntry *thumb = full->tex ? nullptr : app.texture(it.row.id, 512);
@@ -787,7 +773,6 @@ namespace cg
 			}
 			clampPan();
 		};
-		// double tap zoom: the target is worked out once, then zoom and pan glide there together (no clamp jumps on the way)
 		auto animateZoom = [&](float nz, float px, float py)
 		{
 			const float z0 = v.zoom, x0 = v.panX, y0 = v.panY;
@@ -802,11 +787,9 @@ namespace cg
 			v.panFling = false;
 		};
 
-		// overlay controls are drawn later, the stage must not take their clicks
 		const int count = int(app.m_images.size());
-		// side arrows only in a window, full screen uses ←/→ or swipe
 		const bool arrows = stage.w > 600 && count > 1 && !fullscreen;
-		const bool dock = count > 1 && app.m_settings.imageDock; // thumbnail strip, optional in settings
+		const bool dock = count > 1 && app.m_settings.imageDock;
 		const Rect prevRect{stage.x + 14, stage.cy() - 28, 56, 56}, nextRect{stage.right() - 70, stage.cy() - 28, 56, 56};
 		auto overControls = [&]
 		{
@@ -821,18 +804,16 @@ namespace cg
 			}
 			if (my < stage.y + 64)
 			{
-				return true; // top bar
+				return true;
 			}
 			if (dock && my > ctl.bottom() - 96)
 			{
-				return true; // image dock
+				return true;
 			}
 			return false;
 		};
 		const Ui::Id stageId = ui.id("viewer-stage");
-		// a running pan/swipe keeps going over controls
 		const Ui::Hit sh = (ui.activeId() != stageId && overControls()) ? Ui::Hit{} : ui.interact(stageId, stage);
-		// zoom: ctrl + wheel (cmd on macOS) or two fingers
 		if (inputOk && ui.in.ctrl() && stage.contains(ui.in.mx, ui.in.my) && ui.in.wheelY != 0 && !ui.menuOpen())
 		{
 			zoomAt(v.zoom * std::pow(1.2f, ui.in.wheelY), ui.in.mx, ui.in.my);
@@ -849,14 +830,12 @@ namespace cg
 				v.pinchStartY = ui.in.pinchY;
 				if (v.sliding)
 				{
-					// a started swipe goes back
 					v.sliding = false;
 					v.slideDir = 0;
 					v.slideTarget = 0;
 					v.slideAnim = true;
 				}
 			}
-			// the point between the fingers stays under them: zooms and moves together
 			const float nz = std::clamp(v.pinchStartZoom * ui.in.pinchScale, 1.f, maxZoom), k = nz / v.pinchStartZoom;
 			v.panX = ui.in.pinchX - stage.cx() - (v.pinchStartX - stage.cx() - v.pinchStartPanX) * k;
 			v.panY = ui.in.pinchY - stage.cy() - (v.pinchStartY - stage.cy() - v.pinchStartPanY) * k;
@@ -876,10 +855,9 @@ namespace cg
 		{
 			v.pinchStartZoom = 0;
 		}
-		// double tap / double click: zoom in at that point, again back to the whole photo; held and dragged: down zooms in, up out
 		if (sh.doubleClicked && inputOk)
 		{
-			v.tapAt = -1; // the first tap does not toggle the controls
+			v.tapAt = -1;
 			v.zoomTo = 0;
 			v.panFling = false;
 			v.dragZoom = true;
@@ -913,7 +891,6 @@ namespace cg
 		}
 		if (v.zoomTo > 0)
 		{
-			// ease out over a fixed time, the photo edges move in straight lines
 			const float t = std::min(1.f, float((ui.time - v.zoomAnimAt) / 0.26)), e = 1.f - (1.f - t) * (1.f - t) * (1.f - t);
 			v.zoom = v.zoomFrom + (v.zoomTo - v.zoomFrom) * e;
 			v.panX = v.panFromX + (v.panToX - v.panFromX) * e;
@@ -928,7 +905,6 @@ namespace cg
 		const bool dragging = sh.held && ui.in.down[0] && !v.dragZoom;
 		if (dragging && ui.in.pinching)
 		{
-			// the pinch moves the photo, the first finger must not add to it or jump once the other lifts
 			lastDx = sh.dx;
 			lastDy = sh.dy;
 			v.panning = false;
@@ -941,7 +917,6 @@ namespace cg
 				v.panX += mdx;
 				v.panY += mdy;
 				clampPan();
-				// speed smoothed over the last moves for the glide after the release
 				if (ui.dt > 0 && (mdx != 0 || mdy != 0))
 				{
 					const float vx = mdx / ui.dt, vy = mdy / ui.dt;
@@ -955,7 +930,6 @@ namespace cg
 			}
 			else if (count > 1 && !v.pinchedThisTouch)
 			{
-				// the photo follows the finger 1:1, speed smoothed for the flick
 				if (ui.dt > 0 && sh.dx != v.slideX)
 				{
 					const float vel = (sh.dx - v.slideX) / ui.dt;
@@ -978,7 +952,6 @@ namespace cg
 		}
 		if (v.panning && !dragging)
 		{
-			// released while moving: glide on and slow down, a pause before the release stops it
 			v.panning = false;
 			const float speed = std::hypot(v.panVelX, v.panVelY);
 			if (ui.time - v.panMoveAt < 0.06 && speed > 120.f && v.zoom > 1.01f)
@@ -993,7 +966,7 @@ namespace cg
 		{
 			if ((inputOk && ui.in.pressed[0]) || v.zoom <= 1.01f)
 			{
-				v.panFling = false; // a new touch catches the photo
+				v.panFling = false;
 			}
 			else
 			{
@@ -1003,7 +976,7 @@ namespace cg
 				clampPan();
 				if (v.panX != wantX)
 				{
-					v.panVelX = 0; // hit the edge
+					v.panVelX = 0;
 				}
 				if (v.panY != wantY)
 				{
@@ -1022,7 +995,6 @@ namespace cg
 		const float slideGap = 24, travel = stage.w + slideGap;
 		if (v.sliding && !(sh.held && ui.in.down[0]))
 		{
-			// released: a third of the width or a flick goes on, otherwise back
 			v.sliding = false;
 			const float vel = ui.time - v.slideMoveAt < 0.1 ? v.slideVel : 0.f;
 			int dir = 0;
@@ -1039,7 +1011,6 @@ namespace cg
 			v.slideAnim = true;
 			ui.redraw();
 		}
-		// a tap (not a swipe, not the end of a double tap) toggles the controls, after the double tap window
 		if (sh.clicked && ui.in.touch && !doubleTapEnds && std::hypot(sh.dx, sh.dy) < 12)
 		{
 			v.tapAt = ui.time;
@@ -1061,7 +1032,6 @@ namespace cg
 		const float slide = v.slideX;
 		const Rect img{stage.cx() - dispW / 2 + v.panX + slide, stage.cy() - dispH / 2 + v.panY, dispW, dispH};
 		g.pushClip(stage);
-		// the neighbour slides in beside the photo, fitted like it will be once current
 		if (std::abs(slide) > 0.5f && count > 1)
 		{
 			const ImageItem &n = app.m_images[size_t((v.index + (slide < 0 ? 1 : -1) + count) % count)];
@@ -1076,7 +1046,7 @@ namespace cg
 				g.imageExact(tex, {stage.cx() - nw * nb / 2 + nx, stage.cy() - nh * nb / 2, nw * nb, nh * nb}, nf->tex ? 1.f : 0.7f);
 				if (nf->tex)
 				{
-					ui.anim(ui.id("viewer-fade", std::hash<std::string>{}(n.row.id)), 1.f, 12.f, 1.f); // already visible, no fade in once current
+					ui.anim(ui.id("viewer-fade", std::hash<std::string>{}(n.row.id)), 1.f, 12.f, 1.f);
 				}
 			}
 		}
@@ -1099,7 +1069,6 @@ namespace cg
 		}
 		g.popClip();
 
-		// preload neighbours
 		if (count > 1)
 		{
 			for (int d : {1, -1})
@@ -1153,12 +1122,11 @@ namespace cg
 		}
 
 		const float ua = ui.anim(ui.id("viewer-ui"), v.uiVisible ? 1.f : 0.f, 10.f);
-		app.m_chrome.navBar = fullscreen && v.uiVisible; // the navigation bar comes and goes with the controls
+		app.m_chrome.navBar = fullscreen && v.uiVisible;
 		if (ua > 0.02f)
 		{
 			const Color hb = Color::rgb(0xffffff, 0x2a);
-			// side arrows
-			if (arrows) // browsing wraps around, both arrows always shown
+			if (arrows)
 			{
 				g.fillRect(prevRect, Color::rgb(0x000000, uint8_t(0x50 * ua)), t.radius);
 				if (ui.iconButton(ui.id("v-prev"), prevRect, "chevron-left", "Previous (←)", white.alpha(ua), hb))
@@ -1171,9 +1139,8 @@ namespace cg
 					go(v.index + 1);
 				}
 			}
-			// top bar
 			const Rect bar{ctl.x, ctl.y, ctl.w, 64};
-			const bool phone = stage.w < 520; // fewer buttons, the name gets the room
+			const bool phone = stage.w < 520;
 			g.gradientV({stage.x, stage.y, stage.w, 64}, Color::rgb(0x000000, uint8_t(0xc0 * ua)), Color::rgb(0x000000, 0));
 			float x = bar.right() - 10;
 			auto btn = [&](const char *icon, const char *tip, const char *idName)
@@ -1241,7 +1208,6 @@ namespace cg
 				g.textIn(FontWeight::Regular, 14, {bar.x + 18, bar.y + 12, x - bar.x - 30, 38}, it.row.originalFilename + "    " + position, Color::rgb(0xeef0f5).alpha(ua), 0, true);
 			}
 
-			// image dock
 			const int n = count;
 			if (dock)
 			{
@@ -1252,7 +1218,6 @@ namespace cg
 				const float stripW = std::min(ctl.w - 40, totalW);
 				const Rect strip{ctl.cx() - stripW / 2, fb.bottom() - 12 - th, stripW, th};
 
-				// keep the current thumbnail centred
 				const float want = std::clamp(v.index * (th + gap) + th / 2 - stripW / 2, 0.f, std::max(0.f, totalW - stripW));
 				const float sx = ui.anim(ui.id("strip-x"), want, 12.f);
 				g.pushClip(strip);

@@ -26,9 +26,9 @@ namespace cg
 	{
 		PreparedImage p;
 		std::string id, source;
-		std::vector<MediaPart> parts; // video upload parts, hashed on the import worker
-		std::string mediaUrl, rawSha; // link-only: the file at the link and its checksum (differs when the import converted it)
-		bool ranges = false; // link-only video: its server answers byte ranges, it streams
+		std::vector<MediaPart> parts;
+		std::string mediaUrl, rawSha;
+		bool ranges = false;
 	};
 
 	namespace
@@ -171,7 +171,6 @@ namespace cg
 			return r;
 		}
 
-		// file name a link points at: last path segment, without query and fragment
 		std::string linkFileName(const std::string &url)
 		{
 			const std::string path = url.substr(0, url.find_first_of("?#"));
@@ -200,14 +199,13 @@ namespace cg
 				return name.empty() ? std::string("link") : name;
 			}
 			std::string display = fileName(path);
-			if (startsWith(path, "content:")) // android: …/document/primary%3ADCIM%2Fphoto.jpg
+			if (startsWith(path, "content:"))
 			{
 				display = fileName(percentDecode(path)), display = display.substr(display.find_last_of(':') + 1);
 			}
 			return display;
 		}
 
-		// absolute link for a reference found on a page
 		std::string resolveLink(const std::string &base, const std::string &ref)
 		{
 			if (isLink(ref))
@@ -256,7 +254,6 @@ namespace cg
 			return (host == "imgbox.com" || host == "www.imgbox.com") && startsWith(urlPath(url), "/g/") && urlPath(url).size() > 3;
 		}
 
-		// the image pages of a gallery link, imported one by one like page links
 		std::vector<std::string> expandGallery(const std::string &url, std::string &error)
 		{
 			HttpSession http;
@@ -283,12 +280,11 @@ namespace cg
 
 		struct LinkTarget
 		{
-			std::string url, type, name, error; // url: the file itself, type: content type without parameters
-			int64_t size = -1; // -1 = the server did not say
-			bool ranges = false; // the server answers byte ranges, a video can stream from it
+			std::string url, type, name, error;
+			int64_t size = -1;
+			bool ranges = false;
 		};
 
-		// where a link leads without fetching the file: the file itself, or the picture or video a web page shares (og:video, og:image)
 		LinkTarget resolveMedia(HttpSession &http, const std::string &url, const std::string &id)
 		{
 			LinkTarget t;
@@ -329,7 +325,6 @@ namespace cg
 						t.error = "the link opens a web page, not a photo or video";
 						return t;
 					}
-					// the original file name, when the page shows it on the picture (imgbox: title="photo.jpg")
 					const auto shown = doc.root().findFirst([&media](const HtmlDocument::Node &n) { return (n.tag() == "img" || n.tag() == "video") && n.attr("src") == media && !n.attr("title").empty(); });
 					if (!shown.isNull())
 					{
@@ -357,7 +352,7 @@ namespace cg
 				const std::string typed = suffixForType(type);
 				if (!typed.empty() && !isImageFile(name) && !isVideoFile(name))
 				{
-					name += "." + typed; // the suffix tells videos apart and sets their type
+					name += "." + typed;
 				}
 				t.name = name;
 				return t;
@@ -366,13 +361,12 @@ namespace cg
 			return t;
 		}
 
-		// the file of a resolved link, in a folder of its own so no staged name can ever be the same file
 		std::string downloadMedia(HttpSession &http, const LinkTarget &t, const std::string &dir, const std::string &id, std::string &error)
 		{
 			const std::string folder = joinPath(dir, "links");
 			makeDirs(folder);
 			const std::string tmp = joinPath(folder, id);
-			const HttpResponse r = http.getToFile(t.url, tmp, {}, 0); // no total limit, big videos take a while; quitting aborts it
+			const HttpResponse r = http.getToFile(t.url, tmp, {}, 0);
 			if (!r.ok())
 			{
 				removeFile(tmp);
@@ -382,7 +376,6 @@ namespace cg
 			return tmp;
 		}
 
-		// stands in for the checksum of a link-only video nobody downloaded: cache and poster names, duplicates of the same link
 		std::string linkChecksum(const std::string &url)
 		{
 			const std::string key = "link:" + url;
@@ -393,18 +386,18 @@ namespace cg
 	struct ImportBatch
 	{
 		std::string galleryId;
-		bool linkOnly = false; // kept at the links, nothing uploaded
+		bool linkOnly = false;
 		std::vector<std::string> hosts;
-		int total = 0, done = 0, added = 0, converted = 0; // inserted on the main thread
-		int alreadyThere = 0; // skipped, name already in the gallery
-		int replaced = 0; // same-named images the new ones took the place of
-		std::map<std::string, std::vector<std::string>> replaces; // new image id -> same-named ones removed once it is added
-		std::vector<std::string> duplicates; // added, content already in the library
-		std::map<std::string, std::string> shas; // sha -> file name
-		std::set<std::string> names; // lower-case names, later batches skip them too
+		int total = 0, done = 0, added = 0, converted = 0;
+		int alreadyThere = 0;
+		int replaced = 0;
+		std::map<std::string, std::vector<std::string>> replaces;
+		std::vector<std::string> duplicates;
+		std::map<std::string, std::string> shas;
+		std::set<std::string> names;
 		std::vector<std::string> errors;
 		std::mutex mutex;
-		std::vector<ImportResult> ready; // prepared, waiting for flushImports()
+		std::vector<ImportResult> ready;
 	};
 
 	bool ImageItem::linkOnly() const
@@ -435,7 +428,7 @@ namespace cg
 
 	std::string ImageItem::state() const
 	{
-		if (isVideoMime(row.mime) && !linkOnly()) // a link-only video has its link like a photo has hosts
+		if (isVideoMime(row.mime) && !linkOnly())
 		{
 			const int total = int(parts.size());
 			if (total == 0)
@@ -484,11 +477,11 @@ namespace cg
 			}
 			if (ok + failed == total)
 			{
-				return "failed"; // a video lives on one host, a missing part means not stored
+				return "failed";
 			}
 			if (cancelled > 0 && ok + failed + cancelled == total)
 			{
-				return failed > 0 ? "failed" : "cancelled"; // taken out of the queue, Sync queues it again
+				return failed > 0 ? "failed" : "cancelled";
 			}
 			return "pending";
 		}
@@ -520,11 +513,10 @@ namespace cg
 		const int total = int(hosts.size());
 		if (ok + failed + skipped == total)
 		{
-			// 2 copies are the goal: fewer = failed, failed extra host = warning, skipped = fine
 			if (ok < std::min(UploadQueue::kMinCopies, total))
 			{
 				const bool cancelled = failed == 0 && std::any_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.status == HostStatus::Skipped && h.error == UploadQueue::kCancelled; });
-				return cancelled ? "cancelled" : "failed"; // taken out of the queue by the user is not an error
+				return cancelled ? "cancelled" : "failed";
 			}
 			return failed > 0 ? "partial" : "ok";
 		}
@@ -569,7 +561,7 @@ namespace cg
 	App::~App()
 	{
 		*m_alive = false;
-		HttpSession::abortAll(); // running uploads and downloads stop, the worker pools below can join
+		HttpSession::abortAll();
 		if (m_settingsSaveAt)
 		{
 			m_settings.save();
@@ -583,9 +575,9 @@ namespace cg
 			}
 		}
 		*m_alive = false;
-		m_importPool.reset(); // stop workers before the DB and cache go away
+		m_importPool.reset();
 		m_preparePool.reset();
-		m_queue.reset(); // stop workers before the DB goes away
+		m_queue.reset();
 		m_loader.reset();
 	}
 
@@ -611,13 +603,12 @@ namespace cg
 				{
 					return;
 				}
-				// non-original copy, loaded with its own checksum
 				for (ImageHostRow h : m_db.imageHosts(imageId))
 				{
 					if (h.hostId == hostId && h.variantSha.empty())
 					{
 						h.variantSha = sha;
-						h.extra["full_size"] = true; // same size as the original, preferred over compressed copies
+						h.extra["full_size"] = true;
 						m_db.saveImageHost(h);
 						log::warn("loader", hostId + " stores a re-encoded copy of " + imageId + ", not the original bytes");
 					}
@@ -628,8 +619,7 @@ namespace cg
 				}
 			});
 		};
-		m_preparePool = std::make_unique<ThreadPool>(2, false, true); // CPU heavy, 2 low-priority threads
-		// own import workers, big folders must not block restores and saves
+		m_preparePool = std::make_unique<ThreadPool>(2, false, true);
 		m_importPool = std::make_unique<ThreadPool>(2, false, true);
 		m_queue->cachedOriginal = [this](const std::string &sha)
 		{
@@ -637,7 +627,7 @@ namespace cg
 		};
 		m_queue->restoreBest = [this](const std::string &imageId, std::string *error)
 		{
-			return m_loader->cacheBest(imageId, error); // sync: best resolution only
+			return m_loader->cacheBest(imageId, error);
 		};
 		m_queue->bestCopy = [this](const std::string &imageId, std::string *error)
 		{
@@ -645,7 +635,7 @@ namespace cg
 		};
 		m_queue->verifyCopies = [this](const std::string &imageId)
 		{
-			return m_loader->verifyCopies(imageId); // sync: every host copy is downloaded and checked
+			return m_loader->verifyCopies(imageId);
 		};
 		m_queue->onCopiesGone = [this](const ImageRow &img, const std::vector<GoneCopy> &gone)
 		{
@@ -659,7 +649,7 @@ namespace cg
 		};
 		m_queue->restoreSource = [this](const std::string &imageId, std::string *error)
 		{
-			return m_loader->ensureCached(imageId, error); // UploadQueue worker, never the UI thread
+			return m_loader->ensureCached(imageId, error);
 		};
 		m_queue->workDir = stagingDir();
 		m_queue->onImageComplete = [this](const ImageRow &img)
@@ -674,7 +664,7 @@ namespace cg
 				{
 					if (h.status == HostStatus::Ok)
 					{
-						m_loader->adoptFile(h.variantSha, h.variantPath); // moved, not copied
+						m_loader->adoptFile(h.variantSha, h.variantPath);
 					}
 					else
 					{
@@ -701,7 +691,7 @@ namespace cg
 			};
 			if (!img.stagedPath.empty() && fileExists(img.stagedPath))
 			{
-				if (!isVideoMime(img.mime) || m_settings.videoCache) // video cache off: an uploaded video is only on Catbox
+				if (!isVideoMime(img.mime) || m_settings.videoCache)
 				{
 					m_loader->adoptFile(img.sha256, img.stagedPath, released);
 					return;
@@ -741,14 +731,13 @@ namespace cg
 		const SDL_PropertiesID props = SDL_GetRendererProperties(m_renderer);
 		m_maxTexture = int(SDL_GetNumberProperty(props, SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, 8192));
 #ifdef SDL_PLATFORM_ANDROID
-		m_maxTexture = std::min(m_maxTexture, 4096); // a 50 MP photo would take 200 MB and stall the phone, 4096 still holds 4x zoom
+		m_maxTexture = std::min(m_maxTexture, 4096); // a 50 MP photo would take 200 MB, 4096 still holds 4x zoom
 #endif
 		m_queue->setPaused(m_settings.uploadsPaused);
 		applyUploadPacing();
 		m_queue->start();
 		if (m_db.upgradedFrom() > 0 && m_db.upgradedFrom() < 5)
 		{
-			// schema v5 dropped Catbox photo copies, re-upload photos below 2 copies
 			SyncService sync(m_db, *m_registry, *m_loader, *m_queue);
 			sync.setPhotoHosts(m_settings.enabledInOrder());
 			const SyncReport report = sync.queueUnderReplicated();
@@ -796,7 +785,6 @@ namespace cg
 		src.width = img.width;
 		src.height = img.height;
 
-		// priority: original, re-encoded full-size copies, compressed copies
 		auto rank = [](const ImageHostRow &h)
 		{
 			if (h.variantSha.empty())
@@ -835,7 +823,7 @@ namespace cg
 		const bool sameOrder = std::equal(before.begin(), before.end(), m_galleries.begin(), m_galleries.end(), [](const std::string &id, const GalleryRow &g) { return id == g.id; });
 		if (virtualView() && !sameOrder)
 		{
-			m_imagesDirty = true; // follows the gallery order, a changed image is refreshed on its own
+			m_imagesDirty = true;
 		}
 	}
 
@@ -865,7 +853,6 @@ namespace cg
 		m_images.clear();
 		if (searchMode())
 		{
-			// all galleries, by file name
 			std::map<std::string, std::vector<ImageHostRow>> hosts;
 			for (ImageHostRow &h : m_db.allImageHosts())
 			{
@@ -957,7 +944,6 @@ namespace cg
 		}
 		else if (s == "random")
 		{
-			// keyed by id + seed, the order survives reloads until reshuffled
 			auto key = [seed = m_shuffleSeed](const std::string &id)
 			{
 				uint64_t z = std::hash<std::string>{}(id) ^ seed; // splitmix64 finaliser
@@ -1023,7 +1009,7 @@ namespace cg
 		}
 		if (q != m_shownSearch)
 		{
-			reloadImages(); // linear scan, fast enough while typing
+			reloadImages();
 		}
 	}
 
@@ -1039,7 +1025,7 @@ namespace cg
 		m_current = id;
 		m_viewer.open = false;
 		reloadImages();
-		m_loader->cancelPending(); // drop thumbnails of the previous gallery
+		m_loader->cancelPending();
 		for (auto &[k, t] : m_textures)
 		{
 			if (t.loading)
@@ -1081,7 +1067,7 @@ namespace cg
 	std::string App::createGallery(const std::string &name)
 	{
 		const std::string n = trim(name).empty() ? "New gallery" : trim(name);
-		const GalleryRow g = m_db.createGallery(n, {}); // remote galleries are made on the first upload to a host
+		const GalleryRow g = m_db.createGallery(n, {});
 		reloadGalleries();
 		selectGallery(g.id);
 		return g.id;
@@ -1093,10 +1079,9 @@ namespace cg
 		{
 			return;
 		}
-		// names the gallery already has are replaced (or skipped), names it is adding are skipped
 		const auto displayName = displayNameOf;
 		std::set<std::string> taken;
-		std::map<std::string, std::vector<std::string>> existing; // lower-case name -> image ids
+		std::map<std::string, std::vector<std::string>> existing;
 		for (const ImageRow &img : m_db.images(galleryId))
 		{
 			if (replace)
@@ -1128,12 +1113,11 @@ namespace cg
 		}
 		std::vector<std::string> fresh;
 		std::set<std::string> names;
-		std::map<std::string, std::vector<std::string>> replaces; // path -> image ids it replaces
+		std::map<std::string, std::vector<std::string>> replaces;
 		for (const std::string &path : paths)
 		{
 			if (isImgboxGallery(path))
 			{
-				// read the gallery off the UI thread, its images come back as a new import
 				++m_importing;
 				m_importPool->submit([this, alive = m_alive, path, galleryId, linkOnly]
 				{
@@ -1159,7 +1143,6 @@ namespace cg
 			}
 			if (isLink(path))
 			{
-				// links: many share a name (image.jpg, ?id=…), only the same link twice is skipped
 				if (!taken.count(path) && names.insert(path).second)
 				{
 					fresh.push_back(path);
@@ -1180,7 +1163,7 @@ namespace cg
 		const int skipped = int(paths.size() - fresh.size()) - galleries;
 		if (fresh.empty() && galleries > 0 && skipped == 0)
 		{
-			return; // only gallery links, their images follow
+			return;
 		}
 		if (fresh.empty())
 		{
@@ -1189,9 +1172,8 @@ namespace cg
 		}
 		const auto hosts = linkOnly ? std::vector<std::string>{kLinkHostId} : m_settings.enabledInOrder();
 		ImportOptions opts;
-		// keep the original if any host takes it, compressed copies only when needed for 2 copies
 		opts.maxBytes = linkOnly ? std::numeric_limits<int64_t>::max() : m_registry->largestLimit(hosts);
-		opts.stripMetadata = m_settings.stripMetadata && !linkOnly; // link-only: the bytes stay those at the link
+		opts.stripMetadata = m_settings.stripMetadata && !linkOnly;
 		const std::string staging = stagingDir();
 		m_importing += int(fresh.size());
 		auto batch = std::make_shared<ImportBatch>();
@@ -1202,7 +1184,6 @@ namespace cg
 		batch->alreadyThere = skipped;
 		batch->names = std::move(names);
 		m_imports.push_back(batch);
-		// inserted in batches, uploads start right away
 		for (const std::string &path : fresh)
 		{
 			const std::string id = newUuid();
@@ -1240,7 +1221,6 @@ namespace cg
 					}
 					if (linkOnly && isVideo)
 					{
-						// nothing is downloaded: the video stays at its link and streams from it when played
 						r.ranges = target.ranges;
 						r.p.ok = true;
 						r.p.originalFilename = name;
@@ -1250,7 +1230,6 @@ namespace cg
 						finish();
 						return;
 					}
-					// otherwise downloaded first, then imported like a file from disk
 					std::string error;
 					downloaded = downloadMedia(http, target, staging, id, error);
 					if (downloaded.empty())
@@ -1268,7 +1247,6 @@ namespace cg
 				r.p = isVideo ? prepareVideo(source, name, staging, id) : prepareImage(source, name, staging, id, opts);
 				if (!isVideo && !downloaded.empty() && !r.p.ok && r.p.error == "Not a supported image")
 				{
-					// unknown type from the server: maybe a video after all
 					PreparedImage asVideo = prepareVideo(source, name, staging, id);
 					if (asVideo.ok)
 					{
@@ -1280,9 +1258,8 @@ namespace cg
 				{
 					removeFile(downloaded);
 				}
-				if (isVideo && r.p.ok && !linkOnly) // link-only videos are not split, nothing is uploaded
+				if (isVideo && r.p.ok && !linkOnly)
 				{
-					// hashing big videos takes seconds, never on the UI thread
 					r.parts = splitFileParts(id, r.p.stagedPath, kVideoPartSize);
 					if (r.parts.empty())
 					{
@@ -1311,13 +1288,13 @@ namespace cg
 				const bool exists = std::any_of(m_galleries.begin(), m_galleries.end(), [&](const GalleryRow &g) { return g.id == b.galleryId; });
 				std::vector<ImageRow> rows;
 				std::vector<ImageRow> videoRows;
-				std::vector<std::vector<MediaPart>> videoParts; // parallel to videoRows
+				std::vector<std::vector<MediaPart>> videoParts;
 				struct Source
 				{
 					std::string mediaUrl, pageUrl, rawSha;
 					bool ranges = false;
 				};
-				std::map<std::string, Source> links; // link-only: image id -> where it stays
+				std::map<std::string, Source> links;
 				for (ImportResult &r : ready)
 				{
 					if (!r.p.ok)
@@ -1332,7 +1309,6 @@ namespace cg
 					}
 					if (isLink(r.source))
 					{
-						// a link to what this gallery already has: skipped like a file name it already has
 						const auto there = m_db.imagesWithSha(r.p.sha256);
 						const bool inGallery = std::any_of(there.begin(), there.end(), [&](const ImageRow &x) { return x.galleryId == b.galleryId; });
 						if (inGallery || b.shas.count(r.p.sha256))
@@ -1342,7 +1318,6 @@ namespace cg
 							continue;
 						}
 					}
-					// same bytes already in the library: add, but warn
 					if (const auto same = b.shas.find(r.p.sha256); same != b.shas.end())
 					{
 						b.duplicates.push_back(r.p.originalFilename + " = " + same->second + " in this import");
@@ -1353,7 +1328,7 @@ namespace cg
 					{
 						if (replacing != b.replaces.end() && std::find(replacing->second.begin(), replacing->second.end(), other.id) != replacing->second.end())
 						{
-							continue; // the same file again, it takes the old one's place
+							continue;
 						}
 						const auto g = std::find_if(m_galleries.begin(), m_galleries.end(), [&](const GalleryRow &x) { return x.id == other.galleryId; });
 						b.duplicates.push_back(r.p.originalFilename + " = " + other.originalFilename + " in “" + (g != m_galleries.end() ? g->name : std::string("?")) + "”");
@@ -1374,7 +1349,7 @@ namespace cg
 					{
 						links[row.id] = {r.mediaUrl, r.source, r.rawSha, r.ranges};
 					}
-					if (isVideoMime(row.mime) && !b.linkOnly) // link-only videos have no upload parts
+					if (isVideoMime(row.mime) && !b.linkOnly)
 					{
 						videoRows.push_back(std::move(row));
 						videoParts.push_back(std::move(r.parts));
@@ -1386,7 +1361,7 @@ namespace cg
 					b.converted += r.p.converted;
 				}
 				m_db.insertImages(rows, b.hosts);
-				std::vector<ImageItem> items; // what the shown list gains
+				std::vector<ImageItem> items;
 				for (const ImageRow &row : rows)
 				{
 					ImageItem it;
@@ -1398,35 +1373,34 @@ namespace cg
 						h.hostId = hostId;
 						if (const auto src = links.find(row.id); src != links.end())
 						{
-							// the one copy is the link itself, finished at once
 							h.status = HostStatus::Ok;
 							h.attempts = 1;
 							h.imageUrl = src->second.mediaUrl;
-							h.pageUrl = src->second.pageUrl; // the link as added, a later add of the same link is skipped
+							h.pageUrl = src->second.pageUrl;
 							if (isVideoMime(row.mime) && row.stagedPath.empty())
 							{
-								h.extra["ranges"] = src->second.ranges; // not downloaded: streams when the server answers ranges
+								h.extra["ranges"] = src->second.ranges;
 							}
 							if (!src->second.rawSha.empty() && src->second.rawSha != row.sha256)
 							{
-								h.variantSha = src->second.rawSha; // converted on import: the link serves other bytes of the same picture
+								h.variantSha = src->second.rawSha;
 								h.extra["full_size"] = true;
 							}
 							m_db.saveImageHost(h);
 						}
-						it.hosts.push_back(std::move(h)); // otherwise inserted as pending
+						it.hosts.push_back(std::move(h));
 					}
 					refreshSource(row, it.hosts);
 					items.push_back(std::move(it));
 					if (b.linkOnly)
 					{
-						m_queue->onImageComplete(row); // nothing to upload: the staged file goes to the cache like after an upload
+						m_queue->onImageComplete(row);
 					}
 				}
 				for (size_t i = 0; i < videoRows.size(); ++i)
 				{
 					ImageRow &row = videoRows[i];
-					m_db.insertVideo(row, std::move(videoParts[i])); // hashed on the import worker
+					m_db.insertVideo(row, std::move(videoParts[i]));
 					refreshSource(row);
 					ImageItem it;
 					it.row = row;
@@ -1438,7 +1412,6 @@ namespace cg
 				b.added += added;
 				b.done += int(ready.size());
 				m_importing -= int(ready.size());
-				// added ones take the place of the same-named images, those leave the app
 				std::vector<std::string> old;
 				for (const ImageItem &item : items)
 				{
@@ -1453,7 +1426,7 @@ namespace cg
 						const auto img = m_db.image(oldId);
 						if (!img || img->galleryId != b.galleryId)
 						{
-							continue; // removed or moved away meanwhile
+							continue;
 						}
 						if (!placed)
 						{
@@ -1488,7 +1461,7 @@ namespace cg
 			}
 			if (b.galleryId == m_current || virtualView())
 			{
-				m_imagesDirty = true; // one full reload when the import is done
+				m_imagesDirty = true;
 			}
 			std::string msg = "Added " + std::to_string(b.added) + (b.added == 1 ? " image" : " images") + (b.linkOnly ? ", kept at their links (not uploaded)" : ", uploading to " + std::to_string(b.hosts.size()) + " hosts");
 			if (b.converted)
@@ -1522,12 +1495,12 @@ namespace cg
 	{
 		if (searchMode())
 		{
-			m_imagesDirty = true; // filtered by name, normal throttled reload
+			m_imagesDirty = true;
 			return;
 		}
 		if (allMode())
 		{
-			std::erase_if(items, [](const ImageItem &it) { return isVideoMime(it.row.mime); }); // all images view shows photos only
+			std::erase_if(items, [](const ImageItem &it) { return isVideoMime(it.row.mime); });
 		}
 		else if (galleryId != m_current)
 		{
@@ -1537,7 +1510,6 @@ namespace cg
 		{
 			return;
 		}
-		// append and re-sort, full reloads made big imports stutter
 		const std::string viewing = m_viewer.open && m_viewer.index >= 0 && m_viewer.index < int(m_images.size()) ? m_images[size_t(m_viewer.index)].row.id : std::string();
 		for (ImageItem &it : items)
 		{
@@ -1550,7 +1522,7 @@ namespace cg
 			{
 				if (m_images[i].row.id == viewing)
 				{
-					m_viewer.index = int(i); // viewer keeps the same item
+					m_viewer.index = int(i);
 					break;
 				}
 			}
@@ -1591,7 +1563,7 @@ namespace cg
 		{
 			if (c == '/' || c == '\\' || static_cast<unsigned char>(c) < 0x20)
 			{
-				c = '_'; // also used for save original
+				c = '_';
 			}
 		}
 		const auto img = m_db.image(imageId);
@@ -1607,7 +1579,7 @@ namespace cg
 			return;
 		}
 		m_db.renameImage(imageId, name);
-		reloadImages(); // name sort may move it
+		reloadImages();
 		if (m_viewer.open)
 		{
 			for (size_t i = 0; i < m_images.size(); ++i)
@@ -1772,7 +1744,7 @@ namespace cg
 		for (const GalleryRow &g : m_galleries)
 		{
 			MenuItem m{g.name, "images", [this, ids, gid = g.id] { moveImages(ids, gid); }};
-			m.enabled = !(from.size() == 1 && from.count(g.id)); // already there
+			m.enabled = !(from.size() == 1 && from.count(g.id));
 			items.push_back(m);
 		}
 		if (items.empty())
@@ -1848,7 +1820,7 @@ namespace cg
 	{
 		// next to the cache, same disk so finished uploads move by rename
 #ifdef SDL_PLATFORM_ANDROID
-		return joinPath(m_dataDir, "staging"); // android may clear the cache folder
+		return joinPath(m_dataDir, "staging");
 #else
 		return joinPath(m_cacheDir, "staging");
 #endif
@@ -1904,12 +1876,12 @@ namespace cg
 		{
 			return;
 		}
-		m_videoRestores[id]->cancelled = true; // the worker stops and keeps its own reference
+		m_videoRestores[id]->cancelled = true;
 		m_videoRestores.erase(id);
 		m_videoSourceWaiters.erase(id);
 		if (m_downloadVideo == id)
 		{
-			m_downloadVideo.clear(); // download all moves on to the next video
+			m_downloadVideo.clear();
 		}
 	}
 
@@ -2007,7 +1979,6 @@ namespace cg
 		{
 			return;
 		}
-		// thousands of file checks go to a worker, the UI stays responsive
 		m_downloadScanning = true;
 		ImageLoader *loader = m_loader.get();
 		auto alive = m_alive;
@@ -2021,7 +1992,7 @@ namespace cg
 			{
 				if (!img.stagedPath.empty() && fileExists(img.stagedPath))
 				{
-					continue; // local original, nothing to download
+					continue;
 				}
 				const bool video = isVideoMime(img.mime);
 				if (video && !videoCache)
@@ -2074,7 +2045,7 @@ namespace cg
 		}
 		for (const ImageRow &img : photos)
 		{
-			m_queue->restoreCache(img); // 2 at a time, the rest waits in the backlog
+			m_queue->restoreCache(img);
 		}
 		m_downloadVideos.insert(m_downloadVideos.end(), videos.begin(), videos.end());
 		pumpVideoDownloads();
@@ -2110,14 +2081,13 @@ namespace cg
 
 	void App::copiesGone(const ImageRow &img, const std::vector<GoneCopy> &gone)
 	{
-		// deleted on the host: enabled host re-uploads, disabled one stays failed
 		int n = 0;
 		for (ImageHostRow h : m_db.imageHosts(img.id))
 		{
 			const auto it = std::find_if(gone.begin(), gone.end(), [&](const GoneCopy &g) { return g.hostId == h.hostId && g.url == h.imageUrl; });
 			if (it == gone.end() || h.status != HostStatus::Ok)
 			{
-				continue; // changed meanwhile
+				continue;
 			}
 			const bool enabled = std::find(m_settings.enabledHosts.begin(), m_settings.enabledHosts.end(), h.hostId) != m_settings.enabledHosts.end();
 			log::fail("sync", "media=\"" + img.originalFilename + "\" id=" + img.id + " host=" + h.hostId + " phase=verify error=" + it->reason + " url=" + h.imageUrl);
@@ -2150,7 +2120,7 @@ namespace cg
 	{
 		if (virtualView())
 		{
-			return; // all images and search results have no own order
+			return;
 		}
 		std::vector<std::string> ids;
 		for (const auto &it : m_images)
@@ -2172,7 +2142,6 @@ namespace cg
 
 	std::vector<std::pair<std::string, std::string>> App::galleryLinks(const std::string &galleryId) const
 	{
-		// only hosts with a finished copy: an empty gallery (Imgbox next to Catbox-only videos) is no use to share
 		std::vector<std::pair<std::string, std::string>> out;
 		const std::vector<std::string> stored = m_db.storedHosts(galleryId);
 		for (const auto &gh : m_db.galleryHosts(galleryId))
@@ -2363,7 +2332,6 @@ namespace cg
 				}
 			}
 
-			// may be called on another thread
 			MainQueue::post([ctx, list = std::move(list)]
 			{
 				if (!list.empty())
@@ -2400,7 +2368,7 @@ namespace cg
 		m_dialog.targetId = galleryId;
 		m_dialog.text.clear();
 		m_dialog.links = std::move(links);
-		m_dialog.linkOnly = false; // keeping media only at the links is chosen every time, never carried over
+		m_dialog.linkOnly = false;
 		openDialog(Dialog::AddLinks);
 	}
 
@@ -2437,7 +2405,6 @@ namespace cg
 
 	namespace
 	{
-		// file name of a saved original: its own name, extension from the stored type
 		std::string originalName(const ImageRow &img)
 		{
 			const bool video = isVideoMime(img.mime);
@@ -2466,7 +2433,6 @@ namespace cg
 			return base + "." + ext;
 		}
 
-		// gallery name usable as a folder name
 		std::string folderName(const std::string &name)
 		{
 			std::string out;
@@ -2506,8 +2472,6 @@ namespace cg
 		}
 #endif
 
-		/** copies a finished file into the user's Downloads, into folder when given; any thread
-		   android: the public Download collection (MediaStore), elsewhere SDL's downloads folder, a taken name gets " (2)" */
 		bool saveToDownloads(const std::string &source, const std::string &folder, const std::string &name, const std::string &mime)
 		{
 #ifdef SDL_PLATFORM_ANDROID
@@ -2601,7 +2565,7 @@ namespace cg
 		std::optional<ImageRow> img;
 		while (!img && job->next < job->ids.size())
 		{
-			img = m_db.image(job->ids[job->next++]); // removed meanwhile: skipped
+			img = m_db.image(job->ids[job->next++]);
 		}
 		if (!img)
 		{
@@ -2641,10 +2605,10 @@ namespace cg
 				}
 				m_preparePool->submit([source, name, mime, folder, finish]
 				{
-					const bool ok = saveToDownloads(source, folder, name, mime); // large copy off the UI thread
+					const bool ok = saveToDownloads(source, folder, name, mime);
 					if (endsWith(source, ".download"))
 					{
-						removeFile(source); // video cache off, the download was only for this copy
+						removeFile(source);
 					}
 					finish(ok);
 				});
@@ -2687,10 +2651,10 @@ namespace cg
 					}
 					app.m_preparePool->submit([&app, source, target, alive]
 					{
-						bool ok = copyFile(source, target); // large copy must not block the UI
+						bool ok = copyFile(source, target);
 						if (endsWith(source, ".download"))
 						{
-							removeFile(source); // video cache off, the download was only for this copy
+							removeFile(source);
 						}
 						MainQueue::post([&app, ok, alive]
 						{
@@ -2752,7 +2716,6 @@ namespace cg
 					log::warn("image", key + ": " + t.error);
 					return;
 				}
-				// loading until uploadTextures() creates the texture
 				m_texUploads.push_back({key, std::move(bmp)});
 			});
 		};
@@ -2762,7 +2725,6 @@ namespace cg
 
 	void App::uploadTextures()
 	{
-		// viewer first, then thumbnails, in strips within a time budget (a 4000 px photo is ~48 MB)
 		if (m_texUploads.empty())
 		{
 			return;
@@ -2781,7 +2743,7 @@ namespace cg
 				{
 					SDL_DestroyTexture(u.tex);
 				}
-				m_texUploads.pop_front(); // evicted meanwhile
+				m_texUploads.pop_front();
 				continue;
 			}
 			TexEntry &t = it->second;
@@ -2798,7 +2760,6 @@ namespace cg
 				SDL_SetTextureBlendMode(u.tex, SDL_BLENDMODE_BLEND);
 				SDL_SetTextureScaleMode(u.tex, SDL_SCALEMODE_LINEAR);
 			}
-			// ~2 MB a strip, the budget is checked between strips
 			const int rows = std::max(16, (2 << 20) / (u.bmp.w * 4));
 			while (u.row < u.bmp.h && (!any || SDL_GetTicksNS() - start < budget))
 			{
@@ -2809,7 +2770,7 @@ namespace cg
 			}
 			if (u.row < u.bmp.h)
 			{
-				break; // the rest in the next frames
+				break;
 			}
 			t.loading = false;
 			t.tex = u.tex;
@@ -2863,7 +2824,7 @@ namespace cg
 					{ return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); }); });
 				if (!onCatbox && !staged)
 				{
-					sets.keep.insert(img.sha256); // the only complete copy
+					sets.keep.insert(img.sha256);
 				}
 				continue;
 			}
@@ -2914,7 +2875,6 @@ namespace cg
 		{
 			kept += (only.empty() || only.count(sha)) && fileExists(m_loader->fullPath(sha));
 		}
-		// drop thumbnails of the cleared items too
 		std::set<std::string> ids;
 		for (const ImageRow &img : m_db.allImages())
 		{
@@ -2958,7 +2918,6 @@ namespace cg
 
 	void App::evictTextures()
 	{
-		// keep recently used, cap thumbnails and full images separately
 		std::vector<std::pair<uint64_t, std::string>> thumbs, fulls;
 		for (auto &[k, t] : m_textures)
 		{
@@ -2987,7 +2946,6 @@ namespace cg
 		drop(thumbs, 600);
 		drop(fulls, 4);
 
-		// forget off-screen errors so they retry later
 		for (auto it = m_textures.begin(); it != m_textures.end();)
 		{
 			it = (!it->second.tex && !it->second.loading && it->second.lastUsed + 600 < m_frameNo) ? m_textures.erase(it) : std::next(it);
@@ -3036,7 +2994,6 @@ namespace cg
 				dir.pop_back();
 			}
 			const std::string name = fileName(dir);
-			// listing big folders is slow, done in the background
 			++m_listingFolders;
 			m_listingName = name;
 			auto alive = m_alive;
@@ -3072,7 +3029,7 @@ namespace cg
 		}
 		const std::string gid = existing->id;
 		selectGallery(gid);
-		addFiles(gid, files, false, false); // a folder again: only names the gallery lacks, nothing uploaded twice
+		addFiles(gid, files, false, false);
 	}
 
 	void App::chooseImportFolder()
@@ -3124,7 +3081,6 @@ namespace cg
 	{
 		if (name == "settings" || startsWith(name, "settings:"))
 		{
-			// "settings:uploads" opens a tab directly
 			static const char *kTabs[] = {"hosts", "uploads", "appearance", "storage", "backup", "about"};
 			m_dialog.settingsTab = 0;
 			for (int i = 0; i < int(std::size(kTabs)); ++i)
@@ -3165,13 +3121,13 @@ namespace cg
 
 	void App::resetVideo(bool cancelDownloads)
 	{
-		if (cancelDownloads) // explicit cancel only, navigation leaves restores running
+		if (cancelDownloads)
 		{
 			for (auto &[id, restore] : m_videoRestores)
 			{
 				restore->cancelled = true;
 			}
-			m_videoRestores.clear(); // workers keep their own reference
+			m_videoRestores.clear();
 			m_videoSourceWaiters.clear();
 		}
 		if (m_videoPlayer)
@@ -3181,7 +3137,7 @@ namespace cg
 		}
 		if (!m_videoTempFile.empty())
 		{
-			removeFile(m_videoTempFile); // temporary full download, video cache off
+			removeFile(m_videoTempFile);
 			m_videoTempFile.clear();
 		}
 		if (m_videoTex)
@@ -3211,7 +3167,7 @@ namespace cg
 		auto restore = std::make_shared<VideoRestore>();
 		m_videoRestores[imageId] = restore;
 		m_videoSourceWaiters[imageId].push_back(std::move(done));
-		VideoJob job; // DB belongs to the UI thread, read everything here
+		VideoJob job;
 		if (auto img = m_db.image(imageId))
 		{
 			job.image = *img;
@@ -3231,7 +3187,7 @@ namespace cg
 		m_preparePool->submit([=, this]
 		{
 			std::string error;
-			std::string source = videoSource(job, &error, *restore); // blocking work on a worker
+			std::string source = videoSource(job, &error, *restore);
 			MainQueue::post([=, this]() mutable
 			{
 				if (!*alive)
@@ -3241,14 +3197,14 @@ namespace cg
 				auto current = m_videoRestores.find(imageId);
 				if (current == m_videoRestores.end() || current->second != restore)
 				{
-					return; // cancelled, its waiters were dropped
+					return;
 				}
 				restore->finishedAt = SDL_GetTicks() / 1000.0;
 				restore->state = source.empty() ? VideoRestore::State::Failed : VideoRestore::State::Done;
 				restore->error = error;
 				if (!source.empty() && restore->downloading())
 				{
-					retryTexture(imageId, 256); // restored original can give a list thumbnail now
+					retryTexture(imageId, 256);
 					retryTexture(imageId, 512);
 				}
 				auto it = m_videoSourceWaiters.find(imageId);
@@ -3277,7 +3233,7 @@ namespace cg
 		m_settings.save();
 		if (!on)
 		{
-			clearCache(CacheKind::Videos); // keeps videos not fully on Catbox
+			clearCache(CacheKind::Videos);
 		}
 	}
 
@@ -3286,14 +3242,13 @@ namespace cg
 		const auto img = m_db.image(imageId);
 		if (!img || (!img->stagedPath.empty() && fileExists(img->stagedPath)) || (m_settings.videoCache && fileExists(m_loader->fullPath(img->sha256))))
 		{
-			return nullptr; // local, played from the file
+			return nullptr;
 		}
 		const auto parts = m_db.mediaParts(imageId);
 		const auto links = m_db.partHostsForImage(imageId);
 		std::vector<RemotePart> remote;
 		if (parts.empty())
 		{
-			// link-only video: one range-readable file at its link
 			for (const ImageHostRow &h : m_db.imageHosts(imageId))
 			{
 				if (h.hostId == kLinkHostId && h.status == HostStatus::Ok && !h.imageUrl.empty() && h.extra.value("ranges", false) && img->sizeBytes > 0)
@@ -3303,7 +3258,7 @@ namespace cg
 			}
 			if (remote.empty())
 			{
-				return nullptr; // played after a full download instead
+				return nullptr;
 			}
 		}
 		else if (!validPartLayout(parts, img->sizeBytes))
@@ -3315,7 +3270,7 @@ namespace cg
 			const auto link = std::find_if(links.begin(), links.end(), [&](const PartHostRow &h) { return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); });
 			if (link == links.end())
 			{
-				return nullptr; // missing part, the normal path reports why
+				return nullptr;
 			}
 			remote.push_back({p.offsetBytes, p.sizeBytes, link->url});
 		}
@@ -3333,16 +3288,16 @@ namespace cg
 		{
 			auto player = std::make_shared<std::unique_ptr<VideoPlayer>>(std::make_unique<VideoPlayer>());
 			std::string error;
-			const bool ok = (*player)->openSource(source, &error); // reads headers over the network
+			const bool ok = (*player)->openSource(source, &error);
 			if (ok)
 			{
-				source->prebuffer(3, 8000); // buffer a few blocks so playback does not stall
+				source->prebuffer(3, 8000);
 			}
 			MainQueue::post([this, alive, imageId, player, ok, error, play]
 			{
 				if (!*alive || m_videoImageId != imageId || !m_viewer.open)
 				{
-					return; // user moved on, close the player
+					return;
 				}
 				if (!ok)
 				{
@@ -3396,7 +3351,7 @@ namespace cg
 		m_downloadVideo.clear();
 		if (!m_settings.videoCache)
 		{
-			m_downloadVideos.clear(); // turned off meanwhile, a download would only be temporary
+			m_downloadVideos.clear();
 			return;
 		}
 		while (!m_downloadVideos.empty())
@@ -3416,7 +3371,6 @@ namespace cg
 
 	void App::expireVideoRestores()
 	{
-		// finished restores fade out, failures stay until retried
 		const double now = SDL_GetTicks() / 1000.0;
 		std::erase_if(m_videoRestores, [now](const auto &kv) { return kv.second->state == VideoRestore::State::Done && now - kv.second->finishedAt > 1.5; });
 	}
@@ -3444,7 +3398,6 @@ namespace cg
 		}
 		if (job.parts.empty() && !job.sourceUrl.empty())
 		{
-			// link-only video: fetched again from its link, checked against the imported original
 			makeDirs(parentDir(job.cachedPath));
 			const std::string temp = job.cachedPath + ".link";
 			progress.received = 0;
@@ -3463,7 +3416,6 @@ namespace cg
 				removeFile(temp);
 				return fail("Downloading the video from its link failed: " + (r.networkFailed() ? r.error : "HTTP " + std::to_string(r.status)));
 			}
-			// added without a download: nothing to compare with, the link is the source of truth
 			const bool unverified = img.sha256 == linkChecksum(job.sourceUrl);
 			if (!unverified && sha256FileRange(temp, 0, fileSize(temp)) != img.sha256)
 			{
@@ -3484,7 +3436,6 @@ namespace cg
 			return fail("Video has no staged original, cached original or Catbox parts");
 		}
 
-		// remote-only video: Catbox parts in order, assembleParts verifies them
 		makeDirs(parentDir(job.cachedPath));
 		progress.received = 0;
 		progress.total = img.sizeBytes;
@@ -3565,7 +3516,6 @@ namespace cg
 		m_viewer.slideshow = present;
 		m_viewer.lastSlide = m_viewer.lastMove;
 #ifdef SDL_PLATFORM_ANDROID
-		// phone: the photo alone on the whole screen, a tap brings the controls and the system bars stay hidden
 		present = true;
 		m_viewer.uiVisible = false;
 #endif
@@ -3587,7 +3537,6 @@ namespace cg
 			flushImports();
 		}
 		m_queue->tick();
-		// reload lists a few times a second at most
 		if (m_galleriesDirty && now - m_lastGalleriesReload >= 500)
 		{
 			reloadGalleries();
@@ -3598,7 +3547,6 @@ namespace cg
 		}
 		if (now - m_lastStats > 400)
 		{
-			// a scan of every host row, only after the database changed (0 = asked for now)
 			const int64_t changes = m_db.changeCount();
 			if (m_lastStats == 0 || changes != m_statsChanges)
 			{
@@ -3633,7 +3581,6 @@ namespace cg
 			}
 			if (ui.in.key(SDLK_V) && ui.in.ctrl() && !m_galleries.empty())
 			{
-				// pasted links to photos or videos: add them to this gallery, or pick one
 				std::string clip;
 				if (char *c = SDL_GetClipboardText())
 				{

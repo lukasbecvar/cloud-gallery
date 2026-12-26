@@ -10,7 +10,7 @@ namespace cg
 		constexpr float kTitleH = 40;
 		constexpr float kSidebarW = 284;
 		constexpr float kNarrow = 760;
-		float s_statusH = 28; // taller on a phone, set every frame in Views::draw
+		float s_statusH = 28;
 
 		std::string sortLabel(const std::string &m)
 		{
@@ -41,13 +41,11 @@ namespace cg
 			return "Custom order";
 		}
 
-		// slot under the pointer during a drag
 		int dropSlot(float pos, float start, float itemSize, int count)
 		{
 			return std::clamp(int(std::floor((pos - start) / itemSize)), 0, std::max(0, count - 1));
 		}
 
-		// position of item `i` while `from` is dragged to `to`
 		int shiftedSlot(int i, int from, int to)
 		{
 			if (from < 0 || i == from)
@@ -103,7 +101,6 @@ namespace cg
 	{
 		Gfx &g = ui.g;
 		const Theme &t = ui.t;
-		// shimmer, host downloads also pulse a download icon
 		const double period = downloading ? 1.1 : 1.6;
 		const float phase = float(std::fmod(ui.time, period) / period);
 		const float band = std::max(36.f, r.w * 0.55f);
@@ -125,7 +122,6 @@ namespace cg
 
 	void Views::defaultThumb(Ui &ui, const Rect &r, bool video)
 	{
-		// every item without a picture: surface with a photo icon
 		Gfx &g = ui.g;
 		const Theme &t = ui.t;
 		if (!video)
@@ -149,9 +145,9 @@ namespace cg
 		const bool done = restore->state == VideoRestore::State::Done && restore->downloading();
 		if (!running && !failed && !done)
 		{
-			return false; // staged or cached original, nothing downloaded
+			return false;
 		}
-		const float a = ui.anim(id ^ 0x51, running || failed ? 1.f : 0.f, done ? 5.f : 10.f, 0.f); // fades out after success
+		const float a = ui.anim(id ^ 0x51, running || failed ? 1.f : 0.f, done ? 5.f : 10.f, 0.f);
 		if (a < 0.01f)
 		{
 			return false;
@@ -195,7 +191,7 @@ namespace cg
 		}
 		if (running || a < 0.99f)
 		{
-			ui.redraw(); // worker progress, redraw only while it moves or fades
+			ui.redraw();
 		}
 		return true;
 	}
@@ -211,7 +207,6 @@ namespace cg
 		if (!mobile)
 		{
 			app.m_chrome.titleH = kTitleH;
-			// a windowed viewer sits below the title bar, which keeps working over it
 			const bool overViewer = app.m_viewer.open && app.m_dialog.kind == App::Dialog::None && !(SDL_GetWindowFlags(app.m_window) & SDL_WINDOW_FULLSCREEN);
 			ui.setLayer(overViewer ? 1 : 0);
 			titleBar(app, ui, {0, 0, ui.W, kTitleH});
@@ -219,13 +214,13 @@ namespace cg
 			top = kTitleH;
 		}
 		const bool narrow = ui.W < kNarrow;
-		s_statusH = narrow ? 40.f : 28.f; // finger-sized on a phone
+		s_statusH = narrow ? 40.f : 28.f;
 		const Rect body{0, top, ui.W, ui.H - top - s_statusH};
 		const Rect statusR{0, ui.H - s_statusH, ui.W, s_statusH};
 		const Rect popupR = transfersRect(app, ui);
-		const bool overPopup = !popupR.empty() && popupR.contains(ui.in.mx, ui.in.my); // transfers popup is rendered on top
+		const bool overPopup = !popupR.empty() && popupR.contains(ui.in.mx, ui.in.my);
 		const bool drawer = narrow && app.m_drawerOpen;
-		ui.setPointerBlocked(overPopup || drawer); // an open drawer covers the gallery, taps must not reach it
+		ui.setPointerBlocked(overPopup || drawer);
 		if (!narrow)
 		{
 			sidebar(app, ui, {0, top, kSidebarW, body.h});
@@ -252,7 +247,7 @@ namespace cg
 			const float w = std::min(320.f, ui.W * 0.86f);
 			sidebar(app, ui, {-w * (1 - a), top, w, body.h});
 		}
-		ui.setPointerBlocked(false); // on-top panels with pointer access restored
+		ui.setPointerBlocked(false);
 		statusBar(app, ui, statusR);
 		transfersPopup(app, ui);
 		if (app.m_dropHover)
@@ -402,7 +397,6 @@ namespace cg
 
 		if (!mobileMenu)
 		{
-			// new gallery and import side by side, no folder import on android (URIs cannot be listed)
 #ifndef SDL_PLATFORM_ANDROID
 			const float importW = 108;
 #else
@@ -432,7 +426,6 @@ namespace cg
 			y += 4;
 		}
 
-		// all images: every image of every gallery
 		if (!app.m_galleries.empty())
 		{
 			const Rect row{r.x, y, r.w, 44};
@@ -483,11 +476,10 @@ namespace cg
 		}
 		y += 26;
 
-		// list
 		const float footerH = mobileMenu ? 108 : 52;
 		const Rect listR{r.x, y, r.w, std::max(0.f, r.bottom() - footerH - y)};
 		std::vector<int> visible;
-		std::set<std::string> withResults; // galleries holding a found item
+		std::set<std::string> withResults;
 		if (app.searchMode())
 		{
 			for (const ImageItem &it : app.m_images)
@@ -543,7 +535,6 @@ namespace cg
 				TexEntry *tex = app.texture(gal.coverImageId, 256);
 				if (tex->tex)
 				{
-					// corner mask: row background composited on the sidebar
 					const Color under = lifted ? t.surface2 : t.sidebar.mix(Color{bg.r, bg.g, bg.b, 255}, bg.a / 255.f);
 					g.image(tex->tex, cover, true, 5, under);
 					coverDrawn = true;
@@ -562,7 +553,6 @@ namespace cg
 			}
 			else if (gal.failedCount > 0 || gal.warningCount > 0)
 			{
-				// red: below 2 copies, yellow: only an extra host failed
 				g.fillRect({row.right() - 30, row.cy() - 4, 8, 8}, gal.failedCount > 0 ? t.danger : t.warning, 4);
 				rightPad = 40;
 				if (ui.hovering({row.right() - 36, row.cy() - 10, 20, 20}))
@@ -639,7 +629,7 @@ namespace cg
 			app.openDialog(App::Dialog::Settings);
 			app.m_drawerOpen = false;
 		};
-		auto settingsRow = [&](const Rect &row) // the whole row opens settings
+		auto settingsRow = [&](const Rect &row)
 		{
 			const Ui::Hit h = ui.interact(ui.id("settings"), row);
 			const float hv = ui.anim(ui.id("settings") ^ 1, h.hovered ? 1.f : 0.f, 20.f);
@@ -714,7 +704,7 @@ namespace cg
 		const std::string gid = all ? app.m_current : gal->id;
 		const std::string title = app.searchMode() ? "Search: “" + app.m_shownSearch + "”" : all ? std::string("All images") : gal->name;
 		const float padX = narrow ? 10 : 24;
-		const bool iconOnly = narrow || r.w < 1000; // header buttons drop their labels before hitting the title
+		const bool iconOnly = narrow || r.w < 1000;
 		float x = r.x + padX;
 		const float hy = r.y + 14, hh = 42;
 		if (narrow)
@@ -726,15 +716,13 @@ namespace cg
 			x += 40;
 		}
 		float right = r.right() - padX + 6;
-		// more: sharing and gallery actions, each item only when it can do something
 		const Rect moreR{right - 40, hy, 40, hh};
-		const bool hasMore = narrow || !all || !app.m_images.empty(); // All images and search: copy items only
+		const bool hasMore = narrow || !all || !app.m_images.empty();
 		if (hasMore && ui.iconButton(ui.id("more"), moreR, "more", "More"))
 		{
 			std::vector<MenuItem> items;
 			if (narrow)
 			{
-				// phone: the header keeps only Upload and More
 				items.push_back({"Refresh", "refresh", [&app] { app.refresh(); }});
 				items.push_back({"Download all into the cache", "download", [&app] { app.downloadAll(); }});
 				items.push_back({"Sync with the hosts", "cloud-upload", [&app] { app.syncAll(); }});
@@ -793,7 +781,7 @@ namespace cg
 			ui.openMenu(moreR.right() - 290, moreR.bottom() + 4, items, 290);
 		}
 		right = hasMore ? moreR.x - 6 : moreR.right();
-		if (!all) // new images always go into a real gallery
+		if (!all)
 		{
 			const float addW = narrow ? 44 : iconOnly ? 104 : 120;
 			const Rect addR{right - addW, hy, addW, hh};
@@ -881,11 +869,10 @@ namespace cg
 		}
 
 		const float ty = hy + hh + 14, tbh = 34;
-		// toolbar row framed by a line above and below, search and buttons sit centred in it
 		g.fillRect({r.x + padX - 6, ty - 7, r.w - 2 * padX + 12, 1}, t.border);
 		g.fillRect({r.x + padX - 6, ty + tbh + 7, r.w - 2 * padX + 12, 1}, t.border);
 		float tr = r.right() - padX + 6;
-		const bool selecting = !app.m_selected.empty(); // the selection bar takes this row
+		const bool selecting = !app.m_selected.empty();
 		if (app.m_settings.viewMode == "grid" && !narrow && !app.m_images.empty() && !selecting)
 		{
 			float v = float(app.m_settings.thumbSize);
@@ -920,7 +907,7 @@ namespace cg
 					{
 						if (m == "random")
 						{
-							app.reshuffle(); // picking it again reshuffles
+							app.reshuffle();
 						}
 						app.imageSort() = m;
 						app.m_settings.save();
@@ -951,8 +938,7 @@ namespace cg
 		}
 		if (!selecting && !app.m_galleries.empty())
 		{
-			// search across every gallery
-			const float sw = narrow ? std::max(120.f, tr - (r.x + padX)) : std::clamp(tr - (r.x + padX) - 140, 120.f, 260.f); // a phone gives the row to the search
+			const float sw = narrow ? std::max(120.f, tr - (r.x + padX)) : std::clamp(tr - (r.x + padX) - 140, 120.f, 260.f);
 			ui.textField(ui.id("search"), {tr - sw, ty, sw, tbh}, app.m_search, sw < 200 ? "Search…" : "Search all galleries…", "search");
 			if (trim(app.m_search) != app.m_shownSearch || (trim(app.m_search).empty() && app.searchMode()))
 			{
@@ -962,7 +948,7 @@ namespace cg
 		}
 		if (!selecting)
 		{
-			if (!narrow) // a phone shows it under the title
+			if (!narrow)
 			{
 				g.textIn(FontWeight::Regular, 13, {r.x + padX, ty, tr - r.x - padX, tbh}, summary, t.textDim);
 			}
@@ -1017,8 +1003,7 @@ namespace cg
 			}
 		}
 
-		// content
-		const Rect content{r.x, ty + tbh + 8, r.w, r.bottom() - (ty + tbh + 8)}; // starts just under the lower line
+		const Rect content{r.x, ty + tbh + 8, r.w, r.bottom() - (ty + tbh + 8)};
 		if (app.m_images.empty() && all)
 		{
 			g.textIn(FontWeight::Regular, 15, {content.x, content.cy() - 40, content.w, 24}, app.searchMode() ? "No photo or video name contains “" + app.m_shownSearch + "”" : "No images yet – add some to a gallery", t.textDim, 1);
@@ -1091,7 +1076,7 @@ namespace cg
 		items.push_back({"Set as gallery cover", "star", [&app, id] { app.setCover(id); }});
 		items.push_back({"Download", "download", [&app, id] { app.downloadImages({id}); }});
 #ifndef SDL_PLATFORM_ANDROID
-		items.push_back({"Save original as…", "download", [&app, id] { app.chooseSaveOriginal(id); }}); // pick the place, a desktop file dialog
+		items.push_back({"Save original as…", "download", [&app, id] { app.chooseSaveOriginal(id); }});
 #endif
 		items.push_back(MenuItem::sep());
 		MenuItem rm{"Remove from gallery", "trash", [&app, id] { app.confirm("Remove image?", "The image will be removed from the gallery in the app. Copies on the hosts remain.", "Remove", [&app, id] { app.removeImage(id); }); }};
@@ -1108,7 +1093,6 @@ namespace cg
 		const Rect card = cell.inset(5);
 		const Ui::Id id = ui.id("tile", std::hash<std::string>{}(it.row.id));
 		const auto &drag = app.m_drag;
-		// no tile click over the "…" button
 		const Rect moreR{card.right() - 38, card.y + 6, 32, 32};
 		const bool overMore = !lifted && !drag.active && ui.hovering(moreR);
 		Ui::Hit h;
@@ -1136,7 +1120,6 @@ namespace cg
 		}
 		else if (isVideoMime(it.row.mime))
 		{
-			// remote-only video has no frame until opened, not an error
 			defaultThumb(ui, card, true);
 			if (!app.videoRestore(it.row.id))
 			{
@@ -1153,7 +1136,6 @@ namespace cg
 			}
 		}
 
-		// video badge, a restoring video shows its download instead
 		const bool restoring = isVideoMime(it.row.mime) && restoreOverlay(app, ui, it, card, id, false, tex->tex != nullptr);
 		if (isVideoMime(it.row.mime) && !restoring)
 		{
@@ -1163,7 +1145,6 @@ namespace cg
 			g.icon("play", pr.inset(11), Color::rgb(0xffffff));
 		}
 
-		// file name on hover
 		if (hv > 0.01f)
 		{
 			const Rect band{card.x, card.bottom() - 52, card.w, 52};
@@ -1173,7 +1154,6 @@ namespace cg
 			g.textIn(FontWeight::Regular, 12, {band.x + 10, band.bottom() - 26, band.w - 20, 18}, it.row.originalFilename, Color::rgb(0xffffff).alpha(hv), 0, true);
 		}
 
-		// upload badge
 		const std::string st = it.state();
 		if (st != "ok")
 		{
@@ -1233,7 +1213,6 @@ namespace cg
 			}
 		}
 
-		// selection: accent frame and check
 		const bool isSelected = app.m_selected.count(it.row.id) > 0;
 		const float sa = ui.anim(id ^ 0x61, isSelected ? 1.f : 0.f, 18.f);
 		if (sa > 0.01f)
@@ -1252,7 +1231,6 @@ namespace cg
 			}
 		}
 
-		// more button
 		if ((hv > 0.5f || overMore) && !lifted)
 		{
 			const Rect mb = moreR;
@@ -1267,7 +1245,7 @@ namespace cg
 		{
 			if (ui.in.ctrl() || ui.in.shift() || !app.m_selected.empty())
 			{
-				app.toggleSelected(index, ui.in.shift()); // selecting: plain clicks toggle until empty
+				app.toggleSelected(index, ui.in.shift());
 			}
 			else if (!isVideoMime(it.row.mime) && !tex->tex && !tex->loading)
 			{
@@ -1303,7 +1281,7 @@ namespace cg
 			}
 			app.m_settings.thumbSize = std::clamp(app.m_settings.thumbSize + delta, 120, 360);
 			app.m_settingsSaveAt = nowMs() + 700;
-			ui.in.wheelY = 0; // ctrl+scroll resizes thumbnails
+			ui.in.wheelY = 0;
 		}
 		const float padX = narrow ? 6 : 19;
 		const float avail = r.w - 2 * padX;
@@ -1321,7 +1299,6 @@ namespace cg
 			const int row = std::max(0, int((ui.in.my - r.y + off) / cell));
 			drag.to = std::clamp(row * cols + col, 0, n - 1);
 			ui.setCursor(SDL_SYSTEM_CURSOR_MOVE);
-			// auto-scroll near the edges
 			if (ui.in.my < r.y + 40)
 			{
 				ui.scrollTo(sid, off - 12, false);
@@ -1395,7 +1372,6 @@ namespace cg
 		{
 			ImageItem &it = app.m_images[size_t(i)];
 			const Ui::Id id = ui.id("row", std::hash<std::string>{}(it.row.id));
-			// no row click over its "…" button
 			const Rect moreR{row.right() - 44, row.cy() - 18, 36, 36};
 			const bool overMore = !lifted && !dragging && ui.hovering(moreR);
 			Ui::Hit h;
@@ -1447,7 +1423,7 @@ namespace cg
 				g.icon("play", pr.inset(5), Color::rgb(0xffffff));
 			}
 			float cx = th.right() + 14;
-			const bool compactRow = row.w < 520; // phone: the status shrinks to a dot and a count
+			const bool compactRow = row.w < 520;
 			const float statusW = compactRow ? 56.f : 150.f, dateW = row.w > 640 ? 150.f : 0.f;
 			const float nameW = row.right() - cx - statusW - dateW - 50;
 			g.textIn(FontWeight::Regular, 14, {cx, row.y + 13, nameW, 20}, it.row.originalFilename, t.text, 0, true);
@@ -1576,7 +1552,6 @@ namespace cg
 		}
 		if (app.m_statWarning > 0)
 		{
-			// every item has its 2 copies, only an extra host failed
 			return std::to_string(app.m_statWarning) + (app.m_statWarning == 1 ? " extra copy failed · all backed up" : " extra copies failed · all backed up");
 		}
 		return "Everything backed up";
@@ -1589,7 +1564,7 @@ namespace cg
 			Gfx &g = ui.g;
 			const Theme &t = ui.t;
 			g.fillRect(bar, t.border, bar.h / 2);
-			if (indeterminate) // indeterminate running segment
+			if (indeterminate)
 			{
 				const float seg = bar.w * 0.35f, pos = float(std::fmod(ui.time * 0.9, 1.0)) * (bar.w + seg) - seg;
 				g.pushClip(bar);
@@ -1612,7 +1587,6 @@ namespace cg
 		g.fillRect({r.x, r.y, r.w, 1}, t.border);
 		const bool compact = r.w < 640;
 
-		// uploads: active transfers give a percentage, a waiting queue is indeterminate
 		const auto active = app.m_queue->active();
 		const int uploadsLeft = app.m_statPending + app.m_importing;
 		double sum = 0;
@@ -1621,7 +1595,6 @@ namespace cg
 			sum += a.progress();
 		}
 		const float upValue = active.empty() ? 0.f : float(sum / double(active.size()));
-		// downloads: video parts have a percentage, host images do not
 		const auto videos = app.runningDownloads();
 		const int photos = app.m_loader->downloadingCount();
 		const int downloads = int(videos.size()) + photos;
@@ -1661,7 +1634,7 @@ namespace cg
 			{
 				app.m_transfers = openNow ? App::Transfers::None : popup;
 			}
-			g.fillRect({seg.x, r.y + 6, 1, r.h - 12}, t.border); // separator
+			g.fillRect({seg.x, r.y + 6, 1, r.h - 12}, t.border);
 		};
 
 		const int downloadsLeft = downloads + app.downloadsWaiting();
@@ -1673,7 +1646,6 @@ namespace cg
 		segment("sb-up", paused ? "pause" : "cloud-upload", upText, paused ? t.warning : uploadsLeft > 0 ? t.text : t.textDim, uploadsLeft > 0 && !paused,
 			upValue, active.empty(), App::Transfers::Uploads, paused ? "Uploads are paused" : "Uploads to the hosts");
 		{
-			// pause / resume next to the upload indicator
 			const Rect pr{x - 30, r.y + 2, 28, r.h - 4};
 			x -= 30;
 			if (ui.iconButton(ui.id("sb-pause"), pr, paused ? "play" : "pause", paused ? "Resume uploads" : "Pause uploads", paused ? t.warning : t.textDim))
@@ -1685,7 +1657,7 @@ namespace cg
 		{
 			segment("sb-failed", "alert", compact ? std::to_string(app.m_statFailed) : std::to_string(app.m_statFailed) + " failed", t.danger, false, 0, false, App::Transfers::Uploads, "Failed uploads (fewer than 2 copies): Retry or Clear");
 		}
-		if (x - r.x > 90) // a phone keeps the short form when there is room
+		if (x - r.x > 90)
 		{
 			bool problem = false;
 			const std::string status = statusText(app, &problem);
@@ -1727,7 +1699,6 @@ namespace cg
 			h += app.downloadsWaiting() > int(queued) ? kTrMore : 0;
 		}
 		h = std::min(h, ui.H - s_statusH - 60);
-		// above the status bar with a gap
 		return {ui.W - w - 12, ui.H - s_statusH - 10 - h, w, h};
 	}
 
@@ -1740,7 +1711,6 @@ namespace cg
 		{
 			return;
 		}
-		// click elsewhere closes it, status bar segments toggle it themselves
 		if (ui.in.pressed[0] && !r.contains(ui.in.mx, ui.in.my) && ui.in.my < ui.H - s_statusH)
 		{
 			app.m_transfers = App::Transfers::None;
@@ -1751,7 +1721,6 @@ namespace cg
 		g.fillRect(r, t.surface, 10);
 		g.strokeRect(r, t.border, 10);
 
-		// header: icon, title with count, pause, close
 		g.fillRect({r.x + 14, r.y + 12, 32, 32}, t.accentSoft, 8);
 		g.icon(uploads ? "cloud-upload" : "download", {r.x + 20, r.y + 18, 20, 20}, t.accent);
 		std::string sub;
@@ -1767,7 +1736,6 @@ namespace cg
 		}
 		g.textIn(FontWeight::SemiBold, 16, {r.x + 56, r.y + 9, r.w - 300, 22}, uploads ? "Uploads" : "Downloads", t.text);
 		g.textIn(FontWeight::Regular, 13, {r.x + 56, r.y + 29, r.w - 300, 18}, sub, t.textDim);
-		// cancel everything, next to pause
 		const bool anything = uploads ? app.m_statPending > 0 : !app.runningDownloads().empty() || app.downloadsWaiting() > 0;
 		const Rect cancelR{r.right() - (uploads ? 246 : 154), r.y + 12, 88, 32};
 		if (anything && ui.button(ui.id("tr-cancel"), cancelR, "Cancel", "close", ButtonStyle::Ghost))
@@ -1796,8 +1764,6 @@ namespace cg
 		float y = r.y + kTrHeader + kTrPad / 2;
 		const float x = r.x + 18, w = r.w - 36;
 		g.pushClip(r);
-		// one transfer: name, detail and percentage, bar
-		// returns true when its stop button was clicked (stopId 0: no button)
 		auto row = [&](const std::string &name, const std::string &detail, float value, bool indeterminate, Ui::Id stopId = 0)
 		{
 			const float stopW = stopId ? 30.f : 0.f;
@@ -1814,7 +1780,6 @@ namespace cg
 			y += kTrRow;
 			return stop;
 		};
-		// waiting items, each can leave the queue
 		auto queueHead = [&](const char *title)
 		{
 			g.fillRect({x - 6, y + 4, w + 12, 1}, t.border);
@@ -1877,7 +1842,6 @@ namespace cg
 				g.textIn(FontWeight::Regular, 13, {x, y, w, kTrMore - 8}, "+ more waiting in the queue (" + std::to_string(app.m_statPending) + " copies left in all)", t.textDim);
 				y += kTrMore;
 			}
-			// real failures only, failed extra hosts are not listed
 			if (app.m_statFailed > 0)
 			{
 				const Rect box{x - 6, y + 2, w + 12, kTrFailed - 12};

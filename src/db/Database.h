@@ -31,11 +31,11 @@ namespace cg
 		int64_t updatedAt = 0;
 		std::string coverImageId;
 		int position = 0;
-		int imageCount = 0; // all items, videos included
+		int imageCount = 0;
 		int videoCount = 0;
 		int pendingCount = 0;
-		int failedCount = 0; // failed copies of items below their minimum (red)
-		int warningCount = 0; // failed copies of items still at the minimum (yellow)
+		int failedCount = 0;
+		int warningCount = 0;
 	};
 
 	struct GalleryHostRow
@@ -81,7 +81,6 @@ namespace cg
 		int tooLarge = 0;
 	};
 
-	// one raw byte range of a split video, reassembled in partIndex order
 	struct MediaPart
 	{
 		std::string id;
@@ -92,7 +91,6 @@ namespace cg
 		std::string sha256;
 	};
 
-	// Catbox copy of a MediaPart
 	struct PartHostRow
 	{
 		std::string partId;
@@ -106,27 +104,26 @@ namespace cg
 		int64_t nextAttemptAt = 0;
 	};
 
-	// open upload job with the gallery of its image
 	struct QueueJob
 	{
-		int64_t rowid = 0; // image_hosts row, paging in dueJobs
+		int64_t rowid = 0;
 		ImageHostRow row;
 		std::string galleryId;
-		ImageRow image; // same query, the scheduler needs it for every job
+		ImageRow image;
 	};
 
-	struct WaitingUpload // one photo or video with copies still to upload
+	struct WaitingUpload
 	{
 		std::string imageId, filename, mime;
-		std::vector<std::string> hosts; // photo hosts, or Catbox for a video
-		int copies = 0; // waiting copies, video parts for a video
+		std::vector<std::string> hosts;
+		int copies = 0;
 	};
 
 	struct StatusCounts
 	{
-		int pending = 0; // pending + uploading
-		int failed = 0; // failed copies of items below the minimum (problem)
-		int warning = 0; // failed copies of items still at the minimum
+		int pending = 0;
+		int failed = 0;
+		int warning = 0;
 	};
 
 	struct ImportStats
@@ -141,7 +138,7 @@ namespace cg
 	{
 		public:
 			static constexpr int kSchemaVersion = 7;
-			static constexpr int kMinPhotoCopies = 2; // same as UploadQueue::kMinCopies
+			static constexpr int kMinPhotoCopies = 2;
 			static constexpr int kExportVersion = 2;
 			Database() = default;
 			~Database();
@@ -158,61 +155,50 @@ namespace cg
 			void setGalleryOrder(const std::vector<std::string> &ids);
 			std::vector<std::string> galleryHostIds(const std::string &galleryId) const;
 			std::vector<GalleryHostRow> galleryHosts(const std::string &galleryId) const;
-			std::vector<std::string> storedHosts(const std::string &galleryId) const; // hosts holding at least one finished copy of the gallery's photos or video parts
+			std::vector<std::string> storedHosts(const std::string &galleryId) const;
 			bool hasFailedUploads(const std::string &galleryId) const;
 			std::optional<GalleryHostRow> galleryHost(const std::string &galleryId, const std::string &hostId) const;
 			void saveGalleryHost(const GalleryHostRow &row);
 
-			/**
-			  an image host was switched on or off in the settings, returns the copies queued
-			   on: a pending copy of every photo in every gallery
-			   off: waiting and failed copies dropped, finished ones stay as sources
-			 */
 			int setImageHostEnabled(const std::string &hostId, bool enabled);
 			std::vector<ImageRow> images(const std::string &galleryId) const;
 			std::vector<ImageRow> allImages() const;
 			std::optional<ImageRow> image(const std::string &id) const;
-			std::vector<ImageRow> imagesWithSha(const std::string &sha256) const; // same content, any gallery
+			std::vector<ImageRow> imagesWithSha(const std::string &sha256) const;
 			void insertImage(ImageRow &row, const std::vector<std::string> &hostIds);
-			void insertImages(std::vector<ImageRow> &rows, const std::vector<std::string> &hostIds); // one transaction
-			void insertVideo(ImageRow &row, std::vector<MediaPart> parts); // one transaction, every part gets a pending Catbox copy
+			void insertImages(std::vector<ImageRow> &rows, const std::vector<std::string> &hostIds);
+			void insertVideo(ImageRow &row, std::vector<MediaPart> parts);
 			void removeImage(const std::string &id);
-			void renameImage(const std::string &id, const std::string &filename); // name in the app, host copies keep theirs
-			int moveImages(const std::vector<std::string> &ids, const std::string &galleryId); // to the end of that gallery, returns how many moved
+			void renameImage(const std::string &id, const std::string &filename);
+			int moveImages(const std::vector<std::string> &ids, const std::string &galleryId);
 			void setImageOrder(const std::string &galleryId, const std::vector<std::string> &ids);
 		void setImagePosition(const std::string &id, int position);
 			void clearStaged(const std::string &imageId);
 			std::vector<ImageHostRow> imageHosts(const std::string &imageId) const;
 			std::map<std::string, std::vector<ImageHostRow>> imageHostsForGallery(const std::string &galleryId) const;
 			std::vector<ImageHostRow> allImageHosts() const;
-			bool ensureImageHost(const std::string &imageId, const std::string &hostId); // insert a pending copy if missing
+			bool ensureImageHost(const std::string &imageId, const std::string &hostId);
 			void saveImageHost(const ImageHostRow &row);
 			std::vector<MediaPart> mediaParts(const std::string &imageId) const;
 			std::optional<MediaPart> mediaPart(const std::string &partId) const;
-			void insertMediaParts(const std::vector<MediaPart> &parts); // one transaction
+			void insertMediaParts(const std::vector<MediaPart> &parts);
 			std::vector<PartHostRow> partHosts(const std::string &partId) const;
 			std::vector<PartHostRow> partHostsForImage(const std::string &imageId) const;
-			void addPartHost(const std::string &partId, const std::string &hostId); // pending
+			void addPartHost(const std::string &partId, const std::string &hostId);
 			void savePartHost(const PartHostRow &row);
 			std::vector<PartHostRow> openPartJobs() const;
 			std::vector<QueueJob> queueJobs() const;
-			std::vector<WaitingUpload> waitingUploads(int limit) const; // waiting (not running) uploads per photo or video, queue order
-			int cancelUploads(const std::string &imageId, const std::string &error); // waiting copies of one item, empty id = all; marked skipped
+			std::vector<WaitingUpload> waitingUploads(int limit) const;
+			int cancelUploads(const std::string &imageId, const std::string &error);
 
-			/**
-			  due pending jobs of one host in queue order, a page at a time
-			   afterRowid: last row of the previous page, 0 = start
-			   skipGalleries: galleries whose jobs cannot start on this host now
-			 */
 			std::vector<QueueJob> dueJobs(const std::string &hostId, int64_t now, int limit, int64_t afterRowid = 0, const std::vector<std::string> &skipGalleries = {}) const;
-			int64_t nextRetryAt(const std::string &hostId, int64_t now) const; // earliest later attempt, 0 = none
-			int failJobsOfOtherHosts(const std::vector<std::string> &photoHosts, const std::string &error); // pending rows of hosts that are gone
-			// minPhotoCopies: copies a photo needs, a video part needs 1
+			int64_t nextRetryAt(const std::string &hostId, int64_t now) const;
+			int failJobsOfOtherHosts(const std::vector<std::string> &photoHosts, const std::string &error);
 			StatusCounts statusCounts(int minPhotoCopies) const;
-			int64_t changeCount() const; // rows written by this connection so far, the only one that writes
+			int64_t changeCount() const;
 			void resetInterrupted();
 			int retryFailed(const std::string &galleryId = {});
-			int clearFailed(); // failed copies become skipped, returns how many
+			int clearFailed();
 			Json exportData(bool includeSecrets, int *imageCount = nullptr) const;
 			bool importData(const Json &data, ImportStats *stats, std::string *error);
 			sqlite3 *handle() const { return m_db; }
@@ -225,7 +211,7 @@ namespace cg
 			void stopCheckpointer();
 			sqlite3 *m_db = nullptr;
 			int m_upgradedFrom = -1;
-			// WAL checkpoints on their own thread and connection, they froze the UI on a busy disk
+			// WAL checkpoints on their own thread, they froze the UI on a busy disk
 			std::thread m_checkpointer;
 			std::mutex m_cpMutex;
 			std::condition_variable m_cpCv;

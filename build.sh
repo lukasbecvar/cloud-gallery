@@ -23,7 +23,6 @@ IMAGE=${IMAGE:-cloud-gallery-compiler}
 JOBS=${JOBS:-2}
 VERSION=${VERSION:-$(sed -n 's/^project(CloudGallery VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)}
 
-# inside the container
 if [ "${1:-}" = "--inside" ]; then
     shift
     mkdir -p dist build
@@ -144,20 +143,18 @@ if [ "${1:-}" = "--inside" ]; then
     exit 0
 fi
 
-# on the host
-# local targets use the small "linux" image; windows and android have their own (used by the GitHub release)
-image() {   # $1 = linux | windows | android
+image() {
     cg_step "compiler image $IMAGE:$1 (JOBS=$JOBS)"
     cg_stream "docker build $IMAGE:$1" nice -n 15 docker build --target "$1" --build-arg JOBS="$JOBS" -t "$IMAGE:$1" .
     cg_ok "compiler image $IMAGE:$1"
 }
-run() { # $1 = image flavour, rest = targets
+run() {
     flavour=$1; shift
     if ! docker image inspect "$IMAGE:$flavour" >/dev/null 2>&1; then
         cg_warn "compiler image $IMAGE:$flavour is missing; building it first (takes a few minutes)"
         image "$flavour"
     fi
-    # docker refuses --cpus above the machine's CPU count (e.g. 2-CPU CI runners): cap it
+    # docker refuses --cpus above the machine's CPU count
     cpus=$(awk -v want="${CPUS:-1.5}" -v have="$(nproc)" 'BEGIN { print (want + 0 > have + 0) ? have : want }')
     [ "$cpus" = "${CPUS:-1.5}" ] || cg_warn "CPUS=${CPUS:-1.5} is more than this machine has; using $cpus"
     cg_info "${CG_DIM}limits: JOBS=$JOBS CPUS=$cpus MEM=${MEM:-4g} · image $IMAGE:$flavour${CG_RESET}"
@@ -166,7 +163,7 @@ run() { # $1 = image flavour, rest = targets
         -e ANDROID_KEYSTORE -e ANDROID_KEYSTORE_PASSWORD -e ANDROID_KEY_ALIAS \
         -v "$PWD":/src -w /src "$IMAGE:$flavour" ./build.sh --inside "$@"
 }
-summary() { # $1 = exit status; runs on exit for build targets
+summary() {
     echo
     if [ "$1" -eq 0 ]; then
         cg_ok "${CG_BOLD}$target finished${CG_RESET} in $(cg_elapsed) (version $VERSION)"

@@ -12,9 +12,7 @@ namespace cg
 	using Json = nlohmann::json;
 	using Bytes = std::vector<uint8_t>;
 
-	// only host for video parts, never photos
 	inline constexpr const char *kVideoHostId = "catbox";
-	// media added from a link and kept only there: one finished copy, never uploaded anywhere
 	inline constexpr const char *kLinkHostId = "link";
 
 	struct UploadedImage
@@ -26,7 +24,6 @@ namespace cg
 		Json extra = Json::object();
 	};
 
-	// host copy sync found missing (deleted or "removed" placeholder)
 	struct GoneCopy
 	{
 		std::string hostId;
@@ -48,14 +45,14 @@ namespace cg
 		public:
 			enum class Kind
 			{
-				Network, // DNS/TCP/TLS/timeout
-				Http, // unexpected HTTP status
-				FormatChanged, // host changed its HTML/JSON, provider needs an update
-				Rejected, // host refused the file (type or limit)
-				TooLarge, // over the host size limit (pre-check or HTTP 413)
-				Transient, // temporary host problem, may work later
-				Unsupported, // not supported by this host
-				LocalFile // cannot read the local file
+				Network,
+				Http,
+				FormatChanged,
+				Rejected,
+				TooLarge,
+				Transient,
+				Unsupported,
+				LocalFile
 			};
 
 			HostError(std::string host, Kind kind, std::string message): std::runtime_error(host + ": " + message), m_host(std::move(host)), m_kind(kind), m_message(std::move(message)) {}

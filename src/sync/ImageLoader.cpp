@@ -14,7 +14,7 @@ namespace cg
 {
 	namespace
 	{
-		constexpr long kDownloadTimeoutMs = 120'000; // whole transfer, stalls are cut earlier by the low-speed limit
+		constexpr long kDownloadTimeoutMs = 120'000;
 		constexpr int64_t kCooldownMs = 60'000;
 	}
 
@@ -166,7 +166,7 @@ namespace cg
 				*gotSha = sha;
 			}
 		};
-		bool anyOriginalLink = false, originalMaybeThere = false; // host did not answer, it may still have it
+		bool anyOriginalLink = false, originalMaybeThere = false;
 		ImageSource src;
 		{
 			std::lock_guard l(m_mutex);
@@ -179,9 +179,8 @@ namespace cg
 			src = it->second;
 		}
 		auto shaLock = lockFor(src.sha256);
-		std::lock_guard guard(*shaLock); // one download per file at a time
+		std::lock_guard guard(*shaLock);
 
-		// best quality first: original (cache, staged, hosts), then compressed copies
 		auto readCached = [&](const std::string &sha) -> Bytes
 		{
 			const std::string p = fullPath(sha);
@@ -191,7 +190,7 @@ namespace cg
 				return {};
 			}
 			std::error_code ec;
-			fs::last_write_time(u8path(p), fs::file_time_type::clock::now(), ec); // LRU touch
+			fs::last_write_time(u8path(p), fs::file_time_type::clock::now(), ec);
 			return std::move(*b);
 		};
 		std::vector<std::string> problems;
@@ -200,10 +199,10 @@ namespace cg
 			Bytes bytes;
 			std::string hostId, sha;
 		};
-		std::optional<Modified> modified; // best full-size copy when no host has the original
+		std::optional<Modified> modified;
 		auto tryHosts = [&](bool originals) -> Bytes
 		{
-			struct Mark // UI animates items being downloaded
+			struct Mark
 			{
 				ImageLoader &loader;
 				std::multiset<std::string>::iterator it;
@@ -248,9 +247,9 @@ namespace cg
 				std::string gotSha = sha256Hex(b);
 				if (gotSha != u.sha256 && stripUniqueMarker(b))
 				{
-					gotSha = sha256Hex(b); // unique upload copy
+					gotSha = sha256Hex(b);
 				}
-				if (gotSha != u.sha256) // e.g. imgbox HTTP-200 placeholder or a re-encoded copy
+				if (gotSha != u.sha256)
 				{
 					int w = 0, h = 0;
 					const bool fullSize = originals && src.width > 0 && probeSize(b, w, h) && w == src.width && h == src.height;
@@ -263,7 +262,7 @@ namespace cg
 					continue;
 				}
 				writeFileAtomic(fullPath(u.sha256), b);
-				if (originals) // original is back, drop lower-quality copies
+				if (originals)
 				{
 					for (const auto &o : src.urls)
 					{
@@ -299,13 +298,13 @@ namespace cg
 		}
 		if (error)
 		{
-			*error = join(problems, "; "); // kept on success too, the caller learns it is not the original
+			*error = join(problems, "; ");
 		}
 		if (originalGone)
 		{
 			*originalGone = !anyOriginalLink || !originalMaybeThere;
 		}
-		if (modified) // no original anywhere: a re-encoded full-size copy beats a compressed one
+		if (modified)
 		{
 			writeFileAtomic(fullPath(modified->sha), modified->bytes);
 			if (onModifiedCopy)
@@ -316,7 +315,7 @@ namespace cg
 			got(modified->sha);
 			return std::move(modified->bytes);
 		}
-		for (const auto &u : src.urls) // full-size copies come first
+		for (const auto &u : src.urls)
 		{
 			if (u.sha256 != src.sha256 && (u.fullSize || !fullSizeOnly))
 			{
@@ -349,12 +348,12 @@ namespace cg
 			src = it->second;
 		}
 		auto shaLock = lockFor(src.sha256);
-		std::lock_guard guard(*shaLock); // the loader does not fetch the same file meanwhile
+		std::lock_guard guard(*shaLock);
 		{
 			std::lock_guard g(m_mutex);
 			m_downloading.insert(imageId);
 		}
-		int64_t added = 0; // bytes written into the cache
+		int64_t added = 0;
 		bool fullSizeCached = fileExists(fullPath(src.sha256));
 		for (const auto &u : src.urls)
 		{
@@ -367,7 +366,7 @@ namespace cg
 		{
 			if (coolingDown(urlHost(u.url)))
 			{
-				continue; // unreachable now, says nothing about the copy
+				continue;
 			}
 			const HttpResponse r = m_http->get(u.url, {}, kDownloadTimeoutMs);
 			if (r.networkFailed())
@@ -391,13 +390,13 @@ namespace cg
 			std::string got = sha256Hex(b);
 			if (got != u.sha256 && stripUniqueMarker(b))
 			{
-				got = sha256Hex(b); // unique upload copy
+				got = sha256Hex(b);
 			}
 			if (got == u.sha256)
 			{
 				if (u.sha256 == src.sha256 ? !fileExists(fullPath(src.sha256)) : (u.fullSize && !fullSizeCached))
 				{
-					writeFileAtomic(fullPath(u.sha256), b); // copy already here, the cache restore uses it
+					writeFileAtomic(fullPath(u.sha256), b);
 					fullSizeCached = true;
 					added += int64_t(b.size());
 				}
@@ -406,11 +405,11 @@ namespace cg
 			int w = 0, h = 0;
 			if (!probeSize(b, w, h))
 			{
-				continue; // not an image (error or challenge page), unknown, not gone
+				continue;
 			}
 			if (u.sha256 == src.sha256 && src.width > 0 && w == src.width && h == src.height)
 			{
-				if (onModifiedCopy) // re-encoded full-size copy, still good
+				if (onModifiedCopy)
 				{
 					onModifiedCopy(imageId, u.hostId, got);
 				}
@@ -520,16 +519,15 @@ namespace cg
 			{
 				*error = "cannot copy staged original into cache";
 			}
-			// fall back to obtainBytes()
 		}
 		std::string detail;
 		bool gone = false;
-		obtainBytes(imageId, &detail, &gone); // runs on the caller worker, nothing large goes to the UI
+		obtainBytes(imageId, &detail, &gone);
 		if (fileExists(dst))
 		{
 			return true;
 		}
-		if (error) // compressed or re-encoded copy is not the original, uploading it stores wrong bytes
+		if (error) // uploading a compressed or re-encoded copy would store wrong bytes
 		{
 			const std::string why = detail.empty() ? std::string() : " (" + detail + ")";
 			*error = gone ? kOriginalGone + why : "the original cannot be downloaded right now" + why;
@@ -567,7 +565,6 @@ namespace cg
 					auto cached = readFile(tp);
 					if (!cached)
 					{
-						// frame from before posters had their own folder, move it
 						cached = readFile(thumbPath(sha, maxSide));
 						if (cached)
 						{
@@ -590,7 +587,6 @@ namespace cg
 				}
 				if (bmp.valid() && !source.empty() && isBlankFrame(bmp))
 				{
-					// older poster that is mostly black or white, look for a better frame
 					Bitmap better;
 					if (videoPoster(source, maxSide, better) && frameInterest(better) > frameInterest(bmp) + 0.05f)
 					{
@@ -662,7 +658,6 @@ namespace cg
 
 	void ImageLoader::adoptFile(const std::string &sha256, const std::string &path, std::function<void()> done)
 	{
-		// rename on the same disk, copying on the UI thread made the app stutter
 		const std::string dst = fullPath(sha256);
 		std::error_code ec;
 		if (fileExists(dst))
@@ -682,7 +677,6 @@ namespace cg
 			}
 			return;
 		}
-		// other disk: background copy to a temporary name, never half a file in the cache
 		m_pool.submit([this, path, dst, done]
 		{
 			const std::string tmp = dst + ".part-" + newUuid();
@@ -726,16 +720,15 @@ namespace cg
 		m_pool.clearPending();
 		if (m_trimQueued.exchange(false))
 		{
-			requestTrim(); // its task was dropped with the loads
+			requestTrim();
 		}
 	}
 
 	void ImageLoader::noteAdded(int64_t bytes)
 	{
-		// a full directory scan after every download got slow with thousands of cached files
 		if (m_usageEstimate.load() < 0)
 		{
-			requestTrim(); // total unknown, the trim measures it
+			requestTrim();
 			return;
 		}
 		if (m_usageEstimate.fetch_add(std::max<int64_t>(0, bytes)) + bytes > m_limit)
@@ -756,7 +749,7 @@ namespace cg
 			}
 			if (it->is_directory(ec) && it->path().filename() == "staging")
 			{
-				it.disable_recursion_pending(); // uploads waiting in the cache folder are not cache
+				it.disable_recursion_pending();
 				continue;
 			}
 			if (it->is_regular_file(ec))
@@ -838,7 +831,7 @@ namespace cg
 				}
 			}
 		}
-		m_usageEstimate = -1; // measured again by the next trim
+		m_usageEstimate = -1;
 		return removed;
 	}
 }

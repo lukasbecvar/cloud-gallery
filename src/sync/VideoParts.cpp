@@ -231,7 +231,7 @@ namespace cg
 				failure = fetch(part, piece);
 				if (failure.empty())
 				{
-					stripPartMarker(piece, part.sizeBytes); // unique upload copy
+					stripPartMarker(piece, part.sizeBytes);
 				}
 				const std::string label = "video part " + std::to_string(part.partIndex + 1);
 				if (failure.empty() && !stop())

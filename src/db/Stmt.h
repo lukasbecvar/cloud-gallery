@@ -31,7 +31,6 @@ namespace cg
 				return *this;
 			}
 
-			// one value at a 1-based position
 			Stmt &bindAt(int index, const std::string &value)
 			{
 				bindOne(index, value);
@@ -46,7 +45,6 @@ namespace cg
 			bool step() { return m_s && sqlite3_step(m_s) == SQLITE_ROW; }
 			bool run() { return m_s && sqlite3_step(m_s) == SQLITE_DONE; }
 
-			// reuse with new values
 			void reset()
 			{
 				if (m_s)
@@ -93,7 +91,6 @@ namespace cg
 			sqlite3_stmt *m_s = nullptr;
 	};
 
-	// BEGIN … COMMIT, rolled back unless committed
 	class Transaction
 	{
 		public:
@@ -120,7 +117,7 @@ namespace cg
 					return true;
 				}
 				log::warn("db", std::string("commit failed: ") + sqlite3_errmsg(m_db));
-				return false; // the destructor rolls back
+				return false;
 			}
 
 		private:

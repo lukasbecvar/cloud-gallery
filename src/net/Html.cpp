@@ -9,7 +9,7 @@ namespace cg
 
 	namespace
 	{
-		// iterative walks, deeply nested pages must not overflow the stack
+		// iterative, deeply nested pages must not overflow the stack
 		void collectText(const GumboNode *root, std::string &out)
 		{
 			std::vector<const GumboNode *> stack{root};
@@ -29,7 +29,7 @@ namespace cg
 					case GUMBO_NODE_TEMPLATE:
 					{
 						const GumboVector &ch = n->v.element.children;
-						for (unsigned i = ch.length; i > 0; --i) // reversed, the first child is taken next
+						for (unsigned i = ch.length; i > 0; --i)
 						{
 							stack.push_back(static_cast<const GumboNode *>(ch.data[i - 1]));
 						}
@@ -41,7 +41,6 @@ namespace cg
 			}
 		}
 
-		// elements below root in document order
 		bool walk(const GumboNode *root, const std::function<bool(const Node &)> &pred, std::vector<Node> &out, bool firstOnly)
 		{
 			if (root->type != GUMBO_NODE_ELEMENT && root->type != GUMBO_NODE_TEMPLATE)

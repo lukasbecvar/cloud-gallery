@@ -7,7 +7,6 @@ namespace cg
 {
 	void Settings::load(const std::string &path, const std::vector<std::string> &known, const std::vector<std::string> &knownVideo)
 	{
-		// default: 2 hosts, ImageBam (~1 MiB limit, unreliable) only if needed
 		auto defaultEnabled = [&]()
 		{
 			std::vector<std::string> out = known;
@@ -62,7 +61,6 @@ namespace cg
 			}
 		}
 
-		// unknown and video-only hosts are never photo targets
 		auto unknown = [&](const std::string &h) { return std::find(known.begin(), known.end(), h) == known.end(); };
 		const size_t dropped = size_t(std::erase_if(hostOrder, unknown)) + size_t(std::erase_if(enabledHosts, unknown));
 		for (const auto &h : known)

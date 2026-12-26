@@ -1,4 +1,3 @@
-// core: DB repository, export/import, image preparation, no network
 #include "app/Settings.h"
 #include "core/Log.h"
 #include "core/Tasks.h"
@@ -58,7 +57,6 @@ namespace
 		return b;
 	}
 
-	// fake EXIF APP1 segment with a "GPS" marker after SOI
 	Bytes withExif(const Bytes &jpeg)
 	{
 		std::string payload("Exif\0\0", 6);
@@ -79,7 +77,6 @@ namespace
 
 namespace
 {
-	// serves one file over HTTP on 127.0.0.1 to `requests` clients in turn
 	struct FileServer
 	{
 		int fd = -1;
@@ -165,14 +162,14 @@ TEST_CASE("a host copy with the unique marker restores the exact original")
 	std::string error;
 	CHECK(loader.ensureCached("img", &error));
 	CHECK(readFile(loader.fullPath(src.sha256)) == original);
-	CHECK(loader.verifyCopies("img").empty()); // sync: the marked copy is not gone
+	CHECK(loader.verifyCopies("img").empty());
 }
 
 TEST_CASE("a re-encoded host copy is shown but never restored as the original")
 {
 	TempDir dir;
 	const Bytes original = encodePng(gradient(16, 16));
-	const Bytes reencoded = encodeJpeg(gradient(16, 16), 80); // same size, other bytes, what Imgbox does to large files
+	const Bytes reencoded = encodeJpeg(gradient(16, 16), 80);
 	REQUIRE(sha256Hex(original) != sha256Hex(reencoded));
 	FileServer server(reencoded, 3);
 	ImageLoader loader(dir.file("cache"), 64 * 1024 * 1024);
@@ -189,7 +186,7 @@ TEST_CASE("a re-encoded host copy is shown but never restored as the original")
 	loader.setSource("img", src);
 
 	std::string error;
-	CHECK_FALSE(loader.ensureCached("img", &error)); // used to report success and loop forever
+	CHECK_FALSE(loader.ensureCached("img", &error));
 	CHECK(error.find("exact original is not on any host") != std::string::npos);
 	CHECK(error.find("re-encoded") != std::string::npos);
 	CHECK_FALSE(fileExists(loader.fullPath(src.sha256)));
@@ -212,9 +209,9 @@ TEST_CASE("a re-encoded host copy is shown but never restored as the original")
 		}
 	}
 	REQUIRE(done);
-	CHECK(shown.w == 16); // the full-size copy is displayed
+	CHECK(shown.w == 16);
 
-	src.width = 32; // a placeholder of another size is rejected
+	src.width = 32;
 	loader.setSource("img", src);
 	CHECK_FALSE(loader.ensureCached("img", &error));
 	CHECK(error.find("host returned different data") != std::string::npos);
@@ -230,11 +227,11 @@ TEST_CASE("cache clearing by kind keeps protected originals")
 		REQUIRE(writeFileAtomic(joinPath(dir.file("cache"), std::string("thumbs/") + sha + "_256.jpg"), Bytes{4}));
 	}
 	CHECK(loader.usageOf({"photo", "video"}) == 6);
-	CHECK(loader.clearCache({"video"}, {}) == 1); // videos only
+	CHECK(loader.clearCache({"video"}, {}) == 1);
 	CHECK_FALSE(fileExists(loader.fullPath("video")));
 	CHECK_FALSE(fileExists(dir.file("cache/thumbs/video_256.jpg")));
 	CHECK(fileExists(loader.fullPath("photo")));
-	CHECK(loader.clearCache({}, {"only-here"}) == 2); // everything except the protected original
+	CHECK(loader.clearCache({}, {"only-here"}) == 2);
 	CHECK(fileExists(loader.fullPath("only-here")));
 	CHECK_FALSE(fileExists(loader.fullPath("photo")));
 	CHECK_FALSE(fileExists(loader.fullPath("orphan")));
@@ -249,12 +246,12 @@ TEST_CASE("Sync caches only full-size copies; uploads may use any best copy")
 	ImageSource src;
 	src.sha256 = "original-sha";
 	src.width = src.height = 16;
-	src.urls.push_back({"pixhost", server.url(), sha256Hex(compressed), false}); // compressed copy only
+	src.urls.push_back({"pixhost", server.url(), sha256Hex(compressed), false});
 	loader.setSource("img", src);
 	std::string error;
-	CHECK_FALSE(loader.cacheBest("img", &error)); // sync: no full-size copy, nothing downloaded
+	CHECK_FALSE(loader.cacheBest("img", &error));
 	CHECK_FALSE(fileExists(loader.fullPath(sha256Hex(compressed))));
-	CHECK(loader.bestCopy("img", &error) == sha256Hex(compressed)); // an upload takes what there is
+	CHECK(loader.bestCopy("img", &error) == sha256Hex(compressed));
 	CHECK(fileExists(loader.fullPath(sha256Hex(compressed))));
 }
 
@@ -278,7 +275,7 @@ TEST_CASE("clearing failed uploads stops retrying them")
 	CHECK(db.clearFailed() == 1);
 	CHECK(db.statusCounts(2).failed == 0);
 	CHECK(db.statusCounts(2).pending == 0);
-	CHECK(db.retryFailed() == 0); // retry leaves cleared copies alone
+	CHECK(db.retryFailed() == 0);
 	for (const ImageHostRow &h : db.imageHosts(img.id))
 	{
 		CHECK(h.status == (h.hostId == "imgbox" ? HostStatus::Skipped : HostStatus::Ok));
@@ -318,7 +315,6 @@ TEST_CASE("switching an image host in the settings applies to every gallery")
 	second.mime = "image/jpeg";
 	db.insertImage(second, {"pixhost"});
 
-	// ImageBam on: the photos of both galleries are queued for it, the video is not
 	CHECK(db.setImageHostEnabled("imagebam", true) == 2);
 	CHECK(db.setImageHostEnabled("imagebam", true) == 0);
 	CHECK(db.imageHosts(video.id).empty());
@@ -329,7 +325,6 @@ TEST_CASE("switching an image host in the settings applies to every gallery")
 	}
 	CHECK(queued);
 
-	// Imgbox and Pixhost off: failed Imgbox copy dropped, finished Pixhost copy stays
 	CHECK(db.setImageHostEnabled("imgbox", false) == 0);
 	CHECK(db.setImageHostEnabled("pixhost", false) == 0);
 	std::vector<std::string> left;
@@ -363,21 +358,20 @@ TEST_CASE("a failed extra host is a warning, fewer than 2 copies a failure")
 		}
 		return img.id;
 	};
-	add("two.jpg", 2); // 2 of 3 stored, warning
+	add("two.jpg", 2);
 	StatusCounts c = db.statusCounts(2);
 	CHECK(c.failed == 0);
 	CHECK(c.warning == 1);
-	CHECK(db.gallery(g.id)->failedCount == 0); // gallery dot yellow
+	CHECK(db.gallery(g.id)->failedCount == 0);
 	CHECK(db.gallery(g.id)->warningCount == 1);
-	add("one.jpg", 1); // 1 of 3 stored, both failed copies are a problem
+	add("one.jpg", 1);
 	c = db.statusCounts(2);
 	CHECK(c.failed == 2);
 	CHECK(c.warning == 1);
 	CHECK(c.pending == 0);
-	CHECK(db.gallery(g.id)->failedCount == 2); // red now
+	CHECK(db.gallery(g.id)->failedCount == 2);
 	CHECK(db.gallery(g.id)->warningCount == 1);
 
-	// still queued: no problem while 2 copies are reachable
 	ImageRow img;
 	img.galleryId = g.id;
 	img.originalFilename = "queued.jpg";
@@ -419,7 +413,7 @@ TEST_CASE("gallery lifecycle")
 	CHECK(db.queueJobs().size() == 4);
 	for (const QueueJob &j : db.queueJobs())
 	{
-		CHECK(j.image.id == j.row.imageId); // the image row comes with the job
+		CHECK(j.image.id == j.row.imageId);
 		CHECK(j.image.galleryId == j.galleryId);
 		CHECK_FALSE(j.image.originalFilename.empty());
 	}
@@ -456,7 +450,6 @@ TEST_CASE("gallery lifecycle")
 	CHECK(db.imageHosts(b.id).front().tooLarge == 2);
 	CHECK(db.imageHosts(b.id).front().variantSha == "v");
 
-	// batch insert: one transaction, positions continue
 	std::vector<ImageRow> batch(3);
 	for (size_t i = 0; i < batch.size(); ++i)
 	{
@@ -465,11 +458,11 @@ TEST_CASE("gallery lifecycle")
 		batch[i].sha256 = "s" + std::to_string(i);
 	}
 	db.insertImages(batch, {"pixhost", "imgbox"});
-	CHECK(batch[0].position == 1); // only b (position 0) left
+	CHECK(batch[0].position == 1);
 	CHECK(batch[2].position == 3);
 	CHECK(db.images(g.id).size() == 4);
 	const auto queue = db.queueJobs();
-	CHECK(queue.size() == 8); // 3 × 2 new + both rows of b
+	CHECK(queue.size() == 8);
 	CHECK(std::all_of(queue.begin(), queue.end(), [&](const QueueJob &j) { return j.galleryId == g.id; }));
 	auto failed = db.imageHosts(batch[1].id).front();
 	failed.status = HostStatus::Failed;
@@ -499,18 +492,16 @@ TEST_CASE("the scheduler reads due jobs per host, a page at a time")
 	db.insertImages(rows, {"pixhost", "imgbox"});
 	const int64_t now = nowMs();
 
-	// waiting for retry: not due, but gives the wake-up time
-	ImageHostRow later = db.imageHosts(rows[0].id).front(); // pixhost
+	ImageHostRow later = db.imageHosts(rows[0].id).front();
 	later.nextAttemptAt = now + 60'000;
 	db.saveImageHost(later);
-	// uploading is not due either
 	ImageHostRow running = db.imageHosts(rows[1].id).front();
 	running.status = HostStatus::Uploading;
 	db.saveImageHost(running);
 
 	const auto first = db.dueJobs("pixhost", now, 2, 0);
 	REQUIRE(first.size() == 2);
-	CHECK(first[0].row.imageId == rows[2].id); // queue order
+	CHECK(first[0].row.imageId == rows[2].id);
 	CHECK(first[1].row.imageId == rows[3].id);
 	CHECK(first[0].galleryId == g.id);
 	CHECK(first[0].image.originalFilename == "f2.jpg");
@@ -520,9 +511,8 @@ TEST_CASE("the scheduler reads due jobs per host, a page at a time")
 	CHECK(db.dueJobs("imgbox", now, 100, 0).size() == 5);
 	CHECK(db.nextRetryAt("pixhost", now) == now + 60'000);
 	CHECK(db.nextRetryAt("imgbox", now) == 0);
-	CHECK(db.dueJobs("imgbox", now, 100, 0, {g.id}).empty()); // blocked gallery left out by the query
+	CHECK(db.dueJobs("imgbox", now, 100, 0, {g.id}).empty());
 
-	// rows of a removed host fail instead of waiting forever
 	CHECK(db.failJobsOfOtherHosts({"pixhost"}, "gone") == 5);
 	CHECK(db.dueJobs("imgbox", now, 100, 0).empty());
 	CHECK(db.imageHosts(rows[0].id).back().error == "gone");
@@ -542,7 +532,7 @@ TEST_CASE("split-part storage for videos")
 	video.originalFilename = "clip.mp4";
 	video.sha256 = "whole";
 	video.mime = "video/mp4";
-	db.insertImage(video, {}); // split videos use part_hosts, not image_hosts
+	db.insertImage(video, {});
 
 	std::vector<MediaPart> parts;
 	parts.push_back({newUuid(), video.id, 0, 0, 190 * 1024 * 1024, "part0"});
@@ -638,7 +628,7 @@ TEST_CASE("schema v5 turns size refusals of images already on 2 hosts into skipp
 		db.insertImage(one, {"pixhost", "imgbox", "imagebam"});
 		imgId = big.id;
 		smallId = one.id;
-		for (auto h : db.imageHosts(big.id)) // stored twice, ImageBam refused the size
+		for (auto h : db.imageHosts(big.id))
 		{
 			if (h.hostId == "imagebam")
 			{
@@ -652,7 +642,7 @@ TEST_CASE("schema v5 turns size refusals of images already on 2 hosts into skipp
 			}
 			db.saveImageHost(h);
 		}
-		for (auto h : db.imageHosts(one.id)) // only one copy, a real failure
+		for (auto h : db.imageHosts(one.id))
 		{
 			if (h.hostId == "pixhost")
 			{
@@ -665,7 +655,7 @@ TEST_CASE("schema v5 turns size refusals of images already on 2 hosts into skipp
 			}
 			db.saveImageHost(h);
 		}
-		REQUIRE(sqlite3_exec(db.handle(), "UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK); // written by an older version
+		REQUIRE(sqlite3_exec(db.handle(), "UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK);
 	}
 	Database db;
 	REQUIRE(db.open(dir.file("t.sqlite"), nullptr));
@@ -683,7 +673,7 @@ TEST_CASE("schema v5 turns size refusals of images already on 2 hosts into skipp
 		failed += h.status == HostStatus::Failed;
 	}
 	CHECK(failed == 2);
-	CHECK(db.retryFailed("") == 2); // retry leaves skipped hosts alone
+	CHECK(db.retryFailed("") == 2);
 	for (const auto &h : db.imageHosts(imgId))
 	{
 		if (h.hostId == "imagebam")
@@ -716,10 +706,10 @@ TEST_CASE("moving images between galleries keeps their copies and fixes covers")
 	const auto moved = db.images(b.id);
 	REQUIRE(moved.size() == 2);
 	CHECK(moved[0].position < moved[1].position);
-	CHECK(db.imageHosts(ids[0]).size() == 2); // host copies come along
-	CHECK(db.gallery(a.id)->coverImageId == ids[2]); // the moved cover was replaced
-	CHECK(db.gallery(b.id)->coverImageId == ids[0]); // the empty target took one
-	CHECK(db.moveImages({ids[0]}, b.id) == 0); // already there
+	CHECK(db.imageHosts(ids[0]).size() == 2);
+	CHECK(db.gallery(a.id)->coverImageId == ids[2]);
+	CHECK(db.gallery(b.id)->coverImageId == ids[0]);
+	CHECK(db.moveImages({ids[0]}, b.id) == 0);
 	CHECK(db.moveImages({ids[2]}, "missing") == 0);
 }
 
@@ -763,7 +753,7 @@ TEST_CASE("renaming an image changes only its name in the app")
 	CHECK(renamed->sha256 == "sha");
 	CHECK(db.imageHosts(img.id).size() == 2);
 	CHECK(db.gallery(g.id)->updatedAt >= before);
-	db.renameImage("missing", "x.jpg"); // no row, no effect
+	db.renameImage("missing", "x.jpg");
 }
 
 TEST_CASE("gallery order: new galleries at the bottom")
@@ -796,7 +786,7 @@ TEST_CASE("export / import round trip")
 	i2.originalFilename = "2.jpg";
 	i2.sha256 = "s2";
 	a.insertImage(i1, {"pixhost", "imgbox"});
-	a.insertImage(i2, {"pixhost", "imgbox"}); // never uploaded -> not exported
+	a.insertImage(i2, {"pixhost", "imgbox"});
 	for (auto h : a.imageHosts(i1.id))
 	{
 		h.status = HostStatus::Ok;
@@ -822,12 +812,12 @@ TEST_CASE("export / import round trip")
 	CHECK(b.galleryHost(g.id, "imgbox")->galleryUrl == "https://imgbox.com/g/x");
 	CHECK(b.queueJobs().empty());
 
-	REQUIRE(b.importData(withSecrets, &st, &err)); // again, nothing duplicated
+	REQUIRE(b.importData(withSecrets, &st, &err));
 	CHECK(st.galleriesAdded == 0);
 	CHECK(st.imagesAdded == 0);
 	CHECK(st.linksAdded == 0);
 
-	Json legacy = withSecrets; // BamBox exports are accepted
+	Json legacy = withSecrets;
 	legacy["format"] = "bambox-export";
 	CHECK(b.importData(legacy, &st, &err));
 	CHECK_FALSE(b.importData(Json{{"format", "something-else"}}, &st, &err));
@@ -917,7 +907,7 @@ TEST_CASE("split-video export / import round trip")
 	CHECK(restoredLinks[1].url == "https://files.catbox.moe/1.part");
 	CHECK(restoredLinks[0].extra["part"] == 0);
 
-	REQUIRE(b.importData(exported, &stats, &error)); // idempotent
+	REQUIRE(b.importData(exported, &stats, &error));
 	CHECK(stats.imagesAdded == 0);
 	CHECK(stats.linksAdded == 0);
 }
@@ -930,7 +920,7 @@ TEST_CASE("schema v5 removes Catbox photo copies and keeps video parts")
 	{
 		Database db;
 		REQUIRE(db.open(path, nullptr));
-		CHECK(db.upgradedFrom() == 0); // new database
+		CHECK(db.upgradedFrom() == 0);
 		const auto g = db.createGallery("Mixed", {"pixhost", "catbox"});
 		galleryId = g.id;
 		ImageRow photo;
@@ -955,7 +945,7 @@ TEST_CASE("schema v5 removes Catbox photo copies and keeps video parts")
 		db.insertVideo(video, {MediaPart{"", "", 0, 0, 4, "p0"}});
 		videoId = video.id;
 		partId = db.mediaParts(video.id).front().id;
-		CHECK(db.ensureImageHost(video.id, "pixhost")); // aggregate row written by older versions
+		CHECK(db.ensureImageHost(video.id, "pixhost"));
 		REQUIRE(sqlite3_exec(db.handle(), "UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK);
 	}
 
@@ -968,7 +958,7 @@ TEST_CASE("schema v5 removes Catbox photo copies and keeps video parts")
 	CHECK(std::none_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.hostId == "catbox"; }));
 	const auto imgbox = std::find_if(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.hostId == "imgbox"; });
 	REQUIRE(imgbox != hosts.end());
-	CHECK(imgbox->status == HostStatus::Failed); // only 1 copy left, a size refusal is no longer skipped
+	CHECK(imgbox->status == HostStatus::Failed);
 	CHECK(db.galleryHostIds(galleryId) == std::vector<std::string>{"pixhost"});
 	CHECK(db.imageHosts(videoId).empty());
 	const auto parts = db.partHosts(partId);
@@ -1029,7 +1019,7 @@ TEST_CASE("library transfer never carries Catbox photo links")
 	ImportStats st;
 	std::string err;
 	REQUIRE_MESSAGE(b.importData(old, &st, &err), err);
-	CHECK(st.imagesAdded == 2); // Catbox-only photo has nothing to load it from
+	CHECK(st.imagesAdded == 2);
 	CHECK_FALSE(b.image("catbox-only"));
 	const auto hosts = b.imageHosts("both");
 	REQUIRE(hosts.size() == 1);
@@ -1057,11 +1047,11 @@ TEST_CASE("a failed import leaves the library unchanged and the database writabl
 	};
 	ImportStats st;
 	std::string err;
-	CHECK_FALSE(db.importData(broken, &st, &err)); // the second part repeats part_index 0
+	CHECK_FALSE(db.importData(broken, &st, &err));
 	CHECK_FALSE(err.empty());
 	CHECK(db.galleries().empty());
 	CHECK_FALSE(db.image("v"));
-	const auto g = db.createGallery("After", {"pixhost", "imgbox"}); // no transaction was left open
+	const auto g = db.createGallery("After", {"pixhost", "imgbox"});
 	Database reopened;
 	REQUIRE(reopened.open(dir.file("rollback.sqlite"), nullptr));
 	REQUIRE(reopened.galleries().size() == 1);
@@ -1087,7 +1077,7 @@ TEST_CASE("unique upload marker changes the bytes but not the picture")
 		REQUIRE(addUniqueMarker(plain, a));
 		REQUIRE(addUniqueMarker(plain, b));
 		CHECK(a != plain);
-		CHECK(a != b); // every upload has its own checksum
+		CHECK(a != b);
 		CHECK(detectFormat(a) == detectFormat(plain));
 		const Bitmap shown = decodeImage(a);
 		const Bitmap expected = decodeImage(plain);
@@ -1143,7 +1133,7 @@ TEST_CASE("compressToFit is minimal")
 	const auto r = compressToFit(dir.file("big.jpg"), target, dir.file("out.jpg"));
 	REQUIRE_MESSAGE(r.ok, r.error);
 	CHECK(r.sizeBytes <= target);
-	CHECK(r.width == 1600); // quality alone was enough
+	CHECK(r.width == 1600);
 	const auto tiny = compressToFit(dir.file("big.jpg"), 40'000, dir.file("tiny.jpg"));
 	REQUIRE_MESSAGE(tiny.ok, tiny.error);
 	CHECK(tiny.sizeBytes <= 40'000);
@@ -1152,7 +1142,6 @@ TEST_CASE("compressToFit is minimal")
 
 TEST_CASE("exif orientation")
 {
-	// EXIF orientation 6 (90° CW): 20x10 becomes 10x20
 	Bytes jpeg = encodeJpeg(gradient(20, 10), 90);
 	const uint8_t tiff[] = {'M', 'M', 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, 6, 0, 0, 0, 0, 0, 0, 0, 0};
 	std::string payload("Exif\0\0", 6);
@@ -1213,23 +1202,23 @@ TEST_CASE("settings drop Catbox from the photo hosts and from the saved file")
 	const std::vector<std::string> photoHosts = {"pixhost", "imgbox", "imagebam"};
 	Settings s;
 	s.load(path, photoHosts);
-	CHECK(s.hostOrder == std::vector<std::string>{"imgbox", "pixhost", "imagebam"}); // stored priority kept
-	CHECK(s.enabledHosts == std::vector<std::string>{"pixhost", "imgbox"}); // one photo host is below the minimum: default 2 hosts (ImageBam off)
+	CHECK(s.hostOrder == std::vector<std::string>{"imgbox", "pixhost", "imagebam"});
+	CHECK(s.enabledHosts == std::vector<std::string>{"pixhost", "imgbox"});
 	const auto saved = readFile(path);
 	REQUIRE(saved);
 	const Json savedJson = Json::parse(saved->begin(), saved->end());
 	CHECK(savedJson["hostOrder"].dump().find("catbox") == std::string::npos);
 	CHECK(savedJson["enabledHosts"].dump().find("catbox") == std::string::npos);
-	CHECK(s.enabledVideoHosts == std::vector<std::string>{"catbox"}); // the only video host, always on
+	CHECK(s.enabledVideoHosts == std::vector<std::string>{"catbox"});
 	CHECK_FALSE(s.setVideoHostEnabled("catbox", false));
 	CHECK(s.enabledVideoHosts == std::vector<std::string>{"catbox"});
-	CHECK_FALSE(s.videoCache); // videos only streamed unless turned on
+	CHECK_FALSE(s.videoCache);
 	s.videoCache = true;
 	REQUIRE(s.save());
 	Settings reloaded;
 	reloaded.load(path, photoHosts);
-	CHECK(reloaded.videoCache); // the saved choice wins over the default
-	CHECK_FALSE(s.setHostEnabled("imgbox", false)); // default 2 on, at least 2 photo hosts stay enabled
+	CHECK(reloaded.videoCache);
+	CHECK_FALSE(s.setHostEnabled("imgbox", false));
 	CHECK(s.setHostEnabled("imagebam", true));
 	CHECK(s.setHostEnabled("imgbox", false));
 	CHECK_FALSE(s.setHostEnabled("pixhost", false));
@@ -1268,7 +1257,6 @@ TEST_CASE("links in pasted text")
 	CHECK(isLink("HTTPS://example.com/a.jpg"));
 	CHECK_FALSE(isLink("/home/me/a.jpg"));
 	CHECK(findLinks("https://a.com/1.jpg https://b.com/2.png").size() == 2);
-	// pasted lines lose their breaks, the next link still starts a new one
 	const auto glued = findLinks("https://a.com/1.jpghttps://b.com/2.mp4");
 	REQUIRE(glued.size() == 2);
 	CHECK(glued[0] == "https://a.com/1.jpg");

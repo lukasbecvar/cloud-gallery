@@ -22,7 +22,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libegl-dev libgl-dev libgles-dev libdbus-1-dev \
     && rm -rf /var/lib/apt/lists/*
 
-# Third-party sources, pinned + sha256
 WORKDIR /opt/deps/src
 RUN <<EOF
 set -e
@@ -48,7 +47,6 @@ tar xJf dav1d.txz && mv dav1d-1.5.5 dav1d
 rm -f *.tgz *.tbz *.txz *.zip
 EOF
 
-# cg-build-deps <target> [cmake args…]: static SDL3 + Mbed TLS + libcurl into /opt/deps/<target>
 RUN cat > /usr/local/bin/cg-build-deps <<'EOF' && chmod 755 /usr/local/bin/cg-build-deps
 #!/bin/sh
 set -e
@@ -160,7 +158,6 @@ EOF
 ENV JOBS=${JOBS}
 RUN cg-build-deps linux
 
-# AppImage runtime: only concatenated in front of the squashfs image, never executed.
 ARG APPIMAGE_RUNTIME=https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64
 RUN mkdir -p /opt/appimage && wget -q -O /opt/appimage/runtime-x86_64 "${APPIMAGE_RUNTIME}" \
     && sha256sum /opt/appimage/runtime-x86_64 > /opt/appimage/runtime-x86_64.sha256 \
@@ -168,7 +165,6 @@ RUN mkdir -p /opt/appimage && wget -q -O /opt/appimage/runtime-x86_64 "${APPIMAG
 
 WORKDIR /src
 
-# windows builder
 FROM linux AS windows
 
 RUN apt-get update && apt-get install -y --no-install-recommends g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 \
@@ -177,7 +173,6 @@ COPY cmake/toolchain-mingw64.cmake /opt/toolchain-mingw64.cmake
 RUN cg-build-deps windows -DCMAKE_TOOLCHAIN_FILE=/opt/toolchain-mingw64.cmake
 WORKDIR /src
 
-# android builder
 FROM linux AS android
 
 RUN apt-get update && apt-get install -y --no-install-recommends openjdk-17-jdk-headless && rm -rf /var/lib/apt/lists/*
@@ -192,7 +187,6 @@ RUN mkdir -p ${ANDROID_SDK_ROOT}/cmdline-tools \
     && ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager --install "platforms;android-35" "build-tools;35.0.1" "ndk;${NDK_VERSION}" >/dev/null \
     && chmod -R a+rX ${ANDROID_SDK_ROOT}
 
-# (same layer as the install: the builds run as the calling user, not root, and must be able to run the NDK tools)
 RUN cg-build-deps android -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_STL=c++_static
 
 WORKDIR /src

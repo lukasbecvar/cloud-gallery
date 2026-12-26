@@ -27,10 +27,10 @@ namespace cg
 	bool isVideoMime(const std::string &mime);
 	bool isVideoFile(const std::string &path);
 	bool isImageFile(const std::string &path);
-	std::vector<std::string> listMediaFiles(const std::string &dir); // images and videos in dir, natural name order
+	std::vector<std::string> listMediaFiles(const std::string &dir);
 	VideoInfo probeVideo(const std::string &path);
 	bool videoFrameAt(const std::string &path, double seconds, int maxSide, Bitmap &out, std::string *error = nullptr);
-	bool videoPoster(const std::string &path, int maxSide, Bitmap &out, std::string *error = nullptr); // first frame that is not mostly black, white or flat
+	bool videoPoster(const std::string &path, int maxSide, Bitmap &out, std::string *error = nullptr);
 	float frameInterest(const Bitmap &bmp); // 0 = blank (black, white, one colour) .. 1 = varied picture
 	bool isBlankFrame(const Bitmap &bmp);
 
@@ -41,8 +41,8 @@ namespace cg
 			virtual ~MediaSource() = default;
 			virtual int64_t size() const = 0;
 			virtual int read(int64_t offset, uint8_t *buf, int size) = 0; // bytes read, 0 at the end, -1 on error
-			virtual void cancel() {} // unblock a running read, the player is closing
-			virtual bool prebuffer(int blocks, int timeoutMs) { (void)blocks; (void)timeoutMs; return true; } // wait until data ahead of the read position is ready
+			virtual void cancel() {}
+			virtual bool prebuffer(int blocks, int timeoutMs) { (void)blocks; (void)timeoutMs; return true; }
 	};
 
 	class VideoPlayer
@@ -53,7 +53,7 @@ namespace cg
 			VideoPlayer(const VideoPlayer &) = delete;
 			VideoPlayer &operator=(const VideoPlayer &) = delete;
 			bool open(const std::string &path, std::string *error);
-			bool openSource(std::shared_ptr<MediaSource> source, std::string *error); // streams instead of reading a file
+			bool openSource(std::shared_ptr<MediaSource> source, std::string *error);
 			void close();
 			bool isOpen() const;
 			const VideoInfo &info() const;

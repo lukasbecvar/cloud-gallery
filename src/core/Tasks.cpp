@@ -105,7 +105,6 @@ namespace cg
 		{
 			SDL_SetCurrentThreadPriority(SDL_THREAD_PRIORITY_LOW);
 #if defined(__linux__) && !defined(__ANDROID__)
-			// idle disk priority, big imports must not starve the UI thread or other programs
 			constexpr int kWhoProcess = 1, kClassBestEffort = 2, kClassShift = 13, kLowestLevel = 7; // linux/ioprio.h
 			syscall(SYS_ioprio_set, kWhoProcess, int(syscall(SYS_gettid)), (kClassBestEffort << kClassShift) | kLowestLevel);
 #endif

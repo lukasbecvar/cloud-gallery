@@ -18,11 +18,11 @@ namespace cg
 					Node() = default;
 					explicit Node(const GumboInternalNode *n): m_n(n) {}
 					bool isNull() const { return m_n == nullptr; }
-					std::string tag() const; // lower-case, "" for non-elements
-					std::string attr(const char *name) const; // "" if absent
+					std::string tag() const;
+					std::string attr(const char *name) const;
 					bool hasAttr(const char *name) const;
 					bool hasClass(const std::string &cls) const;
-					std::string text() const; // whitespace-collapsed text
+					std::string text() const;
 					std::vector<Node> findAll(const std::function<bool(const Node &)> &pred) const;
 					Node findFirst(const std::function<bool(const Node &)> &pred) const;
 

@@ -1,7 +1,4 @@
 # Shared output helpers for build.sh, start.sh and clean.sh (POSIX sh, sourced).
-#
-# Colours are used only when stdout and stderr are terminals and neither NO_COLOR nor CI is set
-# (GitHub Actions sets CI=true), so logs and redirected output stay plain text.
 # Inside the compiler container build.sh prints "@@cg:<kind> <text>" marker lines (CG_MARKERS=1);
 # cg_stream turns them back into script messages, everything else is indented as tool output.
 if [ -t 1 ] && [ -t 2 ] && [ -z "${NO_COLOR:-}" ] && [ -z "${CI:-}" ]; then
@@ -15,14 +12,12 @@ fi
 CG_GHA=${GITHUB_ACTIONS:-}
 CG_START=$(date +%s)
 
-# step header, success, warning (stderr), error (stderr), plain detail line
 cg_step() { printf '%s==>%s %s%s%s\n' "$CG_BLUE$CG_BOLD" "$CG_RESET" "$CG_BOLD" "$*" "$CG_RESET"; }
 cg_ok() { printf '%s✓%s %s\n' "$CG_GREEN" "$CG_RESET" "$*"; }
 cg_warn() { printf '%s! %s%s\n' "$CG_YELLOW" "$*" "$CG_RESET" >&2; }
 cg_error() { printf '%s✗ %s%s\n' "$CG_RED" "$*" "$CG_RESET" >&2; }
 cg_info() { printf '  %s\n' "$*"; }
 
-# inside the container: plain messages, or markers when the host script formats them
 cg_mark()
 {
     _cg_kind=$1
@@ -38,7 +33,6 @@ cg_mark()
     fi
 }
 
-# reads tool output on stdin: markers become messages, other lines are indented
 cg_indent()
 {
     while IFS= read -r _cg_line || [ -n "$_cg_line" ]; do
@@ -51,7 +45,6 @@ cg_indent()
     done
 }
 
-# cg_stream TITLE COMMAND... runs an external command with its output (stdout and stderr) set off from the script's messages and returns the command's exit status unchanged
 cg_stream()
 {
     _cg_title=$1
@@ -65,7 +58,6 @@ cg_stream()
     return "$_cg_status"
 }
 
-# seconds since the script started, as "1m 05s" / "12s"
 cg_elapsed()
 {
     _cg_s=$(($(date +%s) - CG_START))

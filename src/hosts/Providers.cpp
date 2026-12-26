@@ -37,7 +37,6 @@ namespace cg
 			return j.is_discarded() ? Json::object() : j;
 		}
 
-		// short single-line response excerpt for diagnostics
 		std::string responseExcerpt(const std::string &body)
 		{
 			std::string s = trim(body.substr(0, 300));
@@ -320,7 +319,7 @@ namespace cg
 		{
 			if (r.status == 422 || r.status == 403)
 			{
-				dropCsrf(); // session expired, the next call re-fetches
+				dropCsrf();
 			}
 			throw errorFromHttp(id(), r);
 		}
@@ -361,7 +360,7 @@ namespace cg
 		}
 		if (gallery && !full && galleryFull(r.body))
 		{
-			// gallery holds 500 images: this and later uploads go without it, the queue remembers that
+			// a gallery holds 500 images, later uploads go without it
 			log::info("imgbox", "gallery " + gallery->galleryUrl + " is full, uploading without a gallery");
 			RemoteGallery standalone = *gallery;
 			standalone.extra["gallery_full"] = true;
@@ -390,7 +389,6 @@ namespace cg
 
 	ImageBamProvider::ImageBamProvider()
 	{
-		// skip the "Continue to your image" interstitial
 		m_http.setCookie("imagebam.com", "sfw_inter", "1");
 		m_http.setCookie("imagebam.com", "nsfw_inter", "1");
 	}
@@ -535,7 +533,7 @@ namespace cg
 		g.extra["upload_token"] = token;
 		g.extra["session"] = session;
 		g.extra["content_type"] = contentType();
-		g.extra["created_at"] = nowMs(); // session age when ImageBam stops accepting it
+		g.extra["created_at"] = nowMs();
 		log::info("imagebam", std::string("new ") + (galleryTitle ? "gallery" : "standalone") + " upload session " + session.substr(0, std::min<size_t>(6, session.size())) + "…");
 		return g;
 	}
@@ -585,7 +583,6 @@ namespace cg
 			}
 			throw HostError(id(), HostError::Kind::Rejected, msg);
 		}
-		// newest entry on the complete page: what the host made of the file
 		const HttpResponse cr = m_http.get(kBam + "/upload/complete?session=" + sessionId);
 		if (!cr.ok())
 		{
@@ -672,7 +669,6 @@ namespace cg
 	UploadedImage CatboxProvider::upload(const std::string &path, const RemoteGallery *, ProgressFn progress)
 	{
 		checkLocalFile(path);
-		// anonymous upload, bytes stored unchanged
 		const std::vector<MultipartField> fields = {
 			{"reqtype", "fileupload"},
 			{"fileToUpload", {}, path, fileName(path), mimeFor(path)},

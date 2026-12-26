@@ -69,12 +69,11 @@ namespace cg
 			{
 				const auto ownHosts = byImage.find(img.id);
 				const bool atLink = ownHosts != byImage.end() && std::any_of(ownHosts->second.begin(), ownHosts->second.end(), [](const ImageHostRow &h) { return h.hostId == kLinkHostId; });
-				const bool video = img.mime.rfind("video/", 0) == 0 && !atLink; // a link-only video is exported like a photo: its one link
+				const bool video = img.mime.rfind("video/", 0) == 0 && !atLink;
 				Json item = {{"id", img.id}, {"position", img.position}, {"original_filename", img.originalFilename}, {"sha256", img.sha256}, {"mime", img.mime},
 					{"width", img.width}, {"height", img.height}, {"size_bytes", img.sizeBytes}, {"created_at", img.createdAt}};
 				if (video)
 				{
-					// one Catbox link per part
 					Json parts = Json::array();
 					const auto media = mediaParts(img.id);
 					const auto partLinks = partHostsForImage(img.id);
@@ -110,7 +109,7 @@ namespace cg
 						{
 							if (ih.status != HostStatus::Ok || isVideoHost(ih.hostId))
 							{
-								continue; // Catbox never holds photos
+								continue;
 							}
 							Json l = {{"host_id", ih.hostId}, {"image_url", ih.imageUrl}, {"thumb_url", ih.thumbUrl}, {"page_url", ih.pageUrl}, {"extra", ih.extra}};
 							if (!ih.variantSha.empty())
@@ -191,7 +190,7 @@ namespace cg
 					const std::string hostId = jstr(h, "host_id");
 					if (hostId.empty() || isVideoHost(hostId))
 					{
-						continue; // Catbox has no galleries and never holds photos
+						continue;
 					}
 					GalleryHostRow row = galleryHost(gid, hostId).value_or(GalleryHostRow{gid, hostId, {}, {}, Json::object()});
 					if (row.galleryUrl.empty())
@@ -225,7 +224,7 @@ namespace cg
 				const bool known = image(iid).has_value();
 				if (!known && !video && !hasPhotoLink(im))
 				{
-					continue; // nothing to load it from
+					continue;
 				}
 				if (!known)
 				{
@@ -247,7 +246,6 @@ namespace cg
 				const bool hasParts = im.contains("parts") && im["parts"].is_array() && !im["parts"].empty();
 				if (video && hasParts)
 				{
-					// split video: every byte range and its links
 					if (im.contains("parts") && im["parts"].is_array())
 					{
 						for (const Json &p : im["parts"])
@@ -278,7 +276,7 @@ namespace cg
 								const std::string hostId = jstr(l, "host_id");
 								if (!isVideoHost(hostId))
 								{
-									continue; // video parts live on Catbox only
+									continue;
 								}
 								std::string url = jstr(l, "url");
 								if (url.empty())
@@ -289,7 +287,7 @@ namespace cg
 								auto it = std::find_if(localPartHosts.begin(), localPartHosts.end(), [&](const PartHostRow &h) { return h.hostId == hostId; });
 								if (it != localPartHosts.end() && it->status == HostStatus::Ok && !it->url.empty())
 								{
-									continue; // already have a working part link
+									continue;
 								}
 								if (it == localPartHosts.end())
 								{
@@ -323,12 +321,12 @@ namespace cg
 					const std::string hostId = jstr(l, "host_id");
 					if (hostId.empty() || isVideoHost(hostId) || (video && hostId != kLinkHostId))
 					{
-						continue; // photo links on Catbox (older exports) are dropped, a video without parts has only its source link
+						continue;
 					}
 					auto it = std::find_if(localHosts.begin(), localHosts.end(), [&](const ImageHostRow &h) { return h.hostId == hostId; });
 					if (it != localHosts.end() && it->status == HostStatus::Ok)
 					{
-						continue; // already have a working link
+						continue;
 					}
 					if (it == localHosts.end())
 					{

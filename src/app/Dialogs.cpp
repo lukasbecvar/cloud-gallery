@@ -171,7 +171,6 @@ namespace cg
 			}
 			case App::Dialog::AddLinks:
 			{
-				// links go into a list: typed one by one (Enter or +) or pasted several at once
 				auto take = [&d](const std::string &text)
 				{
 					for (const std::string &l : findLinks(text))
@@ -184,7 +183,7 @@ namespace cg
 				};
 				if (findLinks(d.text).size() > 1)
 				{
-					take(d.text); // a paste of several links
+					take(d.text);
 					d.text.clear();
 				}
 				const auto gal = app.m_db.gallery(d.targetId);
@@ -211,13 +210,13 @@ namespace cg
 				}
 				else if (enter && trim(d.text).empty() && !d.links.empty())
 				{
-					submitAll = true; // Enter on an empty field adds the list
+					submitAll = true;
 				}
 				float y = c.y + 50;
 				int removeAt = -1;
 				for (size_t i = 0; i < shown; ++i)
 				{
-					const size_t idx = d.links.size() - shown + i; // newest at the bottom, older ones fold into "more"
+					const size_t idx = d.links.size() - shown + i;
 					const Rect row{c.x, y, c.w, rowH - 4};
 					g.fillRect(row, t.surface2, t.radius);
 					g.textIn(FontWeight::Regular, 13, {row.x + 10, row.y, row.w - 48, row.h}, d.links[idx], t.text, 0, true);
@@ -251,7 +250,7 @@ namespace cg
 				const int f = footer(ui, c, label.c_str(), ok, false);
 				if (ok && (f == 1 || submitAll))
 				{
-					take(d.text); // a link still in the field counts too
+					take(d.text);
 					app.addFiles(d.targetId, d.links, d.linkOnly);
 					d.links.clear();
 					d.text.clear();
@@ -383,10 +382,9 @@ namespace cg
 				auto &s = app.m_settings;
 				const bool mobile = ui.W < 600;
 #ifdef SDL_PLATFORM_ANDROID
-				// phones and tablets: full screen, the desktop box leaves a strip on tall screens
 				const bool fullScreen = true;
 #else
-				const bool fullScreen = mobile || ui.H > ui.W; // narrow or portrait window: same reason
+				const bool fullScreen = mobile || ui.H > ui.W;
 #endif
 				const Rect c = frame(ui, "Settings", fullScreen ? ui.W - 16 : std::min(960.f, ui.W - 48), fullScreen ? ui.H - 16 : std::min(740.f, ui.H - 48), d.openedAt, uint64_t(d.kind), closeReq);
 				struct Tab
@@ -398,14 +396,12 @@ namespace cg
 				int &tab = d.settingsTab;
 				tab = std::clamp(tab, 0, nTabs - 1);
 
-				// navigation: list on the left (desktop) or icon row (phone)
 				Rect panel = c;
 				if (mobile)
 				{
 					const float bw = c.w / nTabs;
 					for (int i = 0; i < nTabs; ++i)
 					{
-						// icon with a short label under it
 						const Rect b{c.x + i * bw, c.y, bw, 54};
 						const Ui::Hit hh = ui.interact(ui.id("set-tab", uint64_t(i)), b);
 						g.fillRect(b.inset(2), i == tab ? t.accentSoft : t.hover.alpha(hh.hovered ? 1.f : 0.f), t.radius);
@@ -439,7 +435,6 @@ namespace cg
 					panel = {c.x + navW + 24, c.y, c.w - navW - 24, c.h};
 				}
 
-				// page height is measured while drawing, used next frame
 				static float measured[nTabs] = {};
 				const Ui::Id sid = ui.id("settings-scroll", uint64_t(tab));
 				const float off = ui.beginScroll(sid, {panel.x - 8, panel.y, panel.w + 16, panel.h}, std::max(panel.h, measured[tab]));
@@ -456,7 +451,6 @@ namespace cg
 					}
 					y += 16;
 				};
-				// group background uses the height of the last frame
 				static std::map<std::string, float> groupH;
 				std::string groupKey;
 				float groupY = 0;
@@ -483,7 +477,6 @@ namespace cg
 					y += 24;
 				};
 				const float pad = 16;
-				// title and description left, control right, returns the row height
 				auto rowText = [&](const std::string &title, const std::string &desc, float controlW) -> float
 				{
 					const float tw = std::max(80.f, w - 2 * pad - controlW - (controlW > 0 ? 16 : 0));
@@ -511,7 +504,6 @@ namespace cg
 					++rowNo;
 					return changed;
 				};
-				// slider with its value, below the text on a phone
 				auto sliderRow = [&](const char *idName, const std::string &title, const std::string &desc, float &value, float lo, float hi, float step, const std::string &valueText) -> bool
 				{
 					const float controlW = mobile ? 0.f : 300.f;
@@ -581,7 +573,6 @@ namespace cg
 						++rowNo;
 					}
 					endGroup();
-					// only Catbox for now, it cannot be switched off while it is the only one
 					beginGroup("video-hosts", "VIDEO HOSTS");
 					for (const std::string &id : s.videoHostOrder)
 					{
@@ -616,7 +607,6 @@ namespace cg
 					}
 					endGroup();
 
-					// own checksum per upload, the picture or video stays the same
 					beginGroup("unique", "UNIQUE FILE FOR EVERY UPLOAD");
 					if (toggleRow("set-unique-photos", "Photos", "Adds an invisible marker to each photo before it is sent. Helps when a host refuses one particular file.", s.uniquePhotoUploads))
 					{
@@ -630,9 +620,8 @@ namespace cg
 					}
 					endGroup();
 
-					// applied right away, saved on release
 					beginGroup("upload-speed", "SPEED");
-					static const int kSpeeds[] = {256, 512, 1024, 2048, 5120, 10240, 0}; // KB/s, 0 = unlimited
+					static const int kSpeeds[] = {256, 512, 1024, 2048, 5120, 10240, 0};
 					constexpr int nSpeeds = int(std::size(kSpeeds));
 					int speedIndex = nSpeeds - 1;
 					for (int i = 0; i < nSpeeds; ++i)
@@ -716,7 +705,6 @@ namespace cg
 				else if (tab == 3)
 				{
 					heading("Storage", "Downloaded photos and videos are kept in a local cache so they open without the hosts.");
-					// measured on a worker, never in the frame
 					static auto usageValue = std::make_shared<std::atomic<int64_t>>(-1);
 					static auto videoValue = std::make_shared<std::atomic<int64_t>>(0);
 					static auto usageBusy = std::make_shared<std::atomic<bool>>(false);
@@ -759,7 +747,6 @@ namespace cg
 					}
 					beginGroup("usage", "CACHE");
 					{
-						// used space bar, photos and videos against the limit
 						const float h = 92;
 						g.textIn(FontWeight::Regular, 14, {x + pad, y + 12, w - 2 * pad - 180, 22}, "Used space", t.text);
 						g.textIn(FontWeight::SemiBold, 14, {x + w - pad - 180, y + 12, 180, 22}, formatSize(usage) + " of " + std::string(lim), t.text, 2);

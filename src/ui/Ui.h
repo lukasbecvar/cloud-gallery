@@ -97,51 +97,45 @@ namespace cg
 			struct Hit
 			{
 				bool hovered = false, held = false, clicked = false, rightClicked = false, doubleClicked = false;
-				bool longPressed = false; // left button held ~0.4 s without moving, fires once
-				bool dragStarted = false; // moved after pressing (non-touch) or after a long press
-				float dx = 0, dy = 0; // movement since press
+				bool longPressed = false;
+				bool dragStarted = false;
+				float dx = 0, dy = 0;
 			};
 			Hit interact(Id id, const Rect &r, bool allowLongPress = false);
 			Id activeId() const { return m_active; }
 			bool pointerConsumed() const { return m_consumed; }
 			void consumePointer() { m_consumed = true; }
-			void setPointerBlocked(bool blocked) { m_pointerBlocked = blocked; } // pointer over an on-top overlay, lower layers must not get it
+			void setPointerBlocked(bool blocked) { m_pointerBlocked = blocked; }
 			bool pointerBlocked() const { return m_pointerBlocked; }
 
-			// exponential approach to target, redraws until settled
 			float anim(Id id, float target, float speed = 16.f, float initial = -1e9f);
 
-			// widgets
 			bool button(Id id, const Rect &r, std::string_view label, std::string_view icon = {}, ButtonStyle style = ButtonStyle::Flat);
 			bool iconButton(Id id, const Rect &r, std::string_view icon, std::string_view tip = {}, Color color = Color{0, 0, 0, 0}, Color hoverBg = Color{0, 0, 0, 0});
 			bool checkbox(Id id, const Rect &r, std::string_view label, bool &value);
 			bool toggle(Id id, const Rect &r, bool &value);
 			bool slider(Id id, const Rect &r, float &value, float lo, float hi, float step = 0);
 
-			// true when Enter was pressed
 			bool textField(Id id, const Rect &r, std::string &text, std::string_view placeholder, std::string_view icon = {});
 			void focus(Id id) { m_focusRequest = id; }
 			void blur();
 			bool focused(Id id) const { return m_focus == id; }
 			bool textInputActive() const { return m_focus != 0; }
 			void progressBar(const Rect &r, float v, Color c);
-			void tooltip(std::string_view text); // widget hovered right now
+			void tooltip(std::string_view text);
 			void label(const Rect &r, std::string_view s, Color c, float size = 14, FontWeight w = FontWeight::Regular, int align = 0);
 
-			// scroll area: returns the offset, draw content at y - offset inside the clip
 			float beginScroll(Id id, const Rect &view, float contentH, float step = 260.f);
 			void endScroll();
-			const std::vector<Rect> &scrollbars() const { return m_scrollbars; } // grab areas of this frame's scrollbars
+			const std::vector<Rect> &scrollbars() const { return m_scrollbars; }
 			void scrollTo(Id id, float offset, bool animate = true);
 			void scrollIntoView(Id id, float top, float bottom);
 			float scrollOffset(Id id) const;
 
-			// context menus, drawn on top at end()
 			void openMenu(float x, float y, std::vector<MenuItem> items, float width = 240);
 			bool menuOpen() const { return m_menuOpen; }
 			void closeMenu() { m_menuOpen = false; }
 
-			// clipboard
 			static void copy(const std::string &s) { SDL_SetClipboardText(s.c_str()); }
 
 		private:
@@ -149,8 +143,8 @@ namespace cg
 			{
 				float offset = 0, target = 0, contentH = 0, viewH = 0;
 				float velocity = 0;
-				bool flinging = false; // finger released with speed, coasting
-				double lastMove = 0; // last finger movement, stale speed is not flung
+				bool flinging = false;
+				double lastMove = 0;
 				bool dragging = false;
 				float grabY = 0, grabOffset = 0;
 				double lastWheel = 0;
@@ -168,7 +162,7 @@ namespace cg
 			SDL_SystemCursor m_cursor = SDL_SYSTEM_CURSOR_DEFAULT;
 			std::vector<uint64_t> m_idStack;
 			int m_layer = 0, m_modalLayer = 0;
-			Id m_active = 0; // pressed widget
+			Id m_active = 0;
 			float m_pressX = 0, m_pressY = 0;
 			double m_pressTime = 0;
 			bool m_longFired = false, m_dragStarted = false;
@@ -180,7 +174,7 @@ namespace cg
 			std::map<Id, Scroll> m_scrolls;
 			std::vector<ScrollFrame> m_scrollStack;
 			std::vector<Rect> m_scrollbars;
-			Id m_touchScroll = 0; // scroll area dragged by finger
+			Id m_touchScroll = 0;
 			Id m_focus = 0, m_focusRequest = 0;
 			size_t m_caret = 0, m_anchor = 0;
 			float m_textScroll = 0;

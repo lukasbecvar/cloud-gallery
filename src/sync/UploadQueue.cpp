@@ -83,11 +83,10 @@ namespace cg
 
 	void UploadQueue::tick()
 	{
-		// coalesced kicks, a pass over thousands of jobs is not free
 		const int64_t now = nowMs();
 		if (m_paused)
 		{
-			m_dirty = false; // nothing to schedule, also keeps busy() from asking for frames
+			m_dirty = false;
 			m_nextWake = 0;
 			return;
 		}
@@ -211,7 +210,6 @@ namespace cg
 		}
 		std::set<std::string> blocked;
 		std::map<std::string, std::optional<GalleryHostRow>> galleryHosts;
-		// one (image, host) job: start it now or note why it waits
 		auto consider = [&](const QueueJob &qj)
 		{
 			const ImageHostRow &job = qj.row;
@@ -294,13 +292,13 @@ namespace cg
 				{
 					if (int(m_restoring.size()) < kMaxRestores)
 					{
-						restoreSourceFor(job, *img); // async cache restore, never blocks the UI thread
+						restoreSourceFor(job, *img);
 					}
-					return; // waits for a free slot, a finished restore kicks the queue
+					return;
 				}
 				if (m_restoring.count(img->id))
 				{
-					return; // another host is restoring the shared original
+					return;
 				}
 				ImageHostRow r = job;
 				r.status = HostStatus::Failed;
@@ -325,7 +323,6 @@ namespace cg
 			}
 			startJob(job, *img, gh);
 		};
-		// only startable jobs: per photo host with a free slot, due jobs oldest first, a page at a time
 		constexpr int kPage = 100, kMaxPages = 20;
 		for (const std::string &hostId : m_registry.photoHostIds())
 		{
@@ -340,7 +337,6 @@ namespace cg
 			int64_t after = 0;
 			for (int page = 0; page < kMaxPages; ++page)
 			{
-				// the query leaves out galleries that cannot take a job now
 				std::vector<std::string> skip;
 				const std::string suffix = "|" + hostId;
 				for (const std::string &gk : blocked)
@@ -468,7 +464,7 @@ namespace cg
 		a.key = k;
 		m_active[k] = a;
 		++m_activePerHost[job.hostId];
-		rest(job.hostId, nowMs()); // spaces the starts, also with 2 uploads per host
+		rest(job.hostId, nowMs());
 		changed(img.galleryId, img.id);
 		log::info("queue", "part upload start " + job.hostId + " " + part.id);
 
@@ -543,7 +539,6 @@ namespace cg
 				}
 				else if (*a.cancel)
 				{
-					// stopped by the user: not a failure, not retried
 					r.status = HostStatus::Skipped;
 					r.error = kCancelled;
 					r.nextAttemptAt = 0;
@@ -685,13 +680,13 @@ namespace cg
 		{
 			m_verifyIds.insert(img.id);
 		}
-		verify = m_verifyIds.count(img.id) > 0; // also when it returns from the backlog
+		verify = m_verifyIds.count(img.id) > 0;
 		if (cachedOriginal && !verify)
 		{
 			const std::string cached = cachedOriginal(img.sha256);
 			if (!cached.empty() && fileExists(cached))
 			{
-				return; // already restored, local originals go through normal uploads
+				return;
 			}
 		}
 		if (int(m_restoring.size()) >= kMaxRestores)
@@ -774,7 +769,6 @@ namespace cg
 
 	bool UploadQueue::useBestCopy(const std::string &imageId, const std::string &sha)
 	{
-		// waiting uploads send this copy, recorded as the host variant with its own checksum
 		const auto img = m_db.image(imageId);
 		const std::string cached = cachedOriginal ? cachedOriginal(sha) : std::string();
 		const auto bytes = cached.empty() ? std::nullopt : readFile(cached);
@@ -833,7 +827,7 @@ namespace cg
 		{
 			std::string error;
 			bool ok = false;
-			std::string bestSha; // original gone: best copy there is, full size before compressed
+			std::string bestSha;
 			try
 			{
 				ok = restoreSource(imageId, &error);
@@ -881,7 +875,7 @@ namespace cg
 					{
 						continue;
 					}
-					if (!gone && ++h.attempts < kMaxAttempts) // host unreachable, retry later instead of failing
+					if (!gone && ++h.attempts < kMaxAttempts)
 					{
 						h.error = message;
 						h.nextAttemptAt = backoff(h.attempts);
@@ -921,7 +915,6 @@ namespace cg
 				dir = ".";
 			}
 			makeDirs(dir);
-			// copied on the worker, a multi-MB copy here froze the UI
 			providerPath = joinPath(dir, img.id + "." + job.hostId + ".source." + suffix);
 			temporaryUpload = providerPath;
 		}
@@ -933,7 +926,7 @@ namespace cg
 		m_active[k] = a;
 		++m_activePerHost[job.hostId];
 		++m_activePerGalleryHost[gk];
-		rest(job.hostId, nowMs()); // spaces the starts, also with 2 uploads per host
+		rest(job.hostId, nowMs());
 		changed(img.galleryId, img.id);
 		log::info("queue", "upload start " + job.hostId + " " + img.id);
 
@@ -960,9 +953,8 @@ namespace cg
 				temporaryCopy.clear();
 				sendPath = path;
 			}
-			if (unique && !fileSuffix(sendPath).empty()) // the suffixed copy may have failed
+			if (unique && !fileSuffix(sendPath).empty())
 			{
-				// own bytes for this upload, the picture stays the same, downloads strip the marker again
 				Bytes marked;
 				if (const auto bytes = readFile(sendPath); bytes && addUniqueMarker(*bytes, marked))
 				{
@@ -1031,7 +1023,7 @@ namespace cg
 						auto row = m_db.galleryHost(galleryId, job.hostId);
 						if (row && !row->extra.value("gallery_full", false))
 						{
-							row->extra["gallery_full"] = true; // later uploads skip the full gallery
+							row->extra["gallery_full"] = true;
 							m_db.saveGalleryHost(*row);
 							log::info("queue", "gallery on " + job.hostId + " is full, new uploads go without it: " + row->galleryUrl);
 						}
@@ -1055,7 +1047,6 @@ namespace cg
 				}
 				else if (*a.cancel)
 				{
-					// stopped by the user: not a failure, not retried
 					r.status = HostStatus::Skipped;
 					r.error = kCancelled;
 					r.nextAttemptAt = 0;
@@ -1080,7 +1071,6 @@ namespace cg
 						&& !hasSuffix(job.variantPath, ".format.jpg") && !m_compressing.count(k);
 					if (convertibleTypeRejected)
 					{
-						// ImageBam rejected the format: per-host JPEG variant, the original stays for other hosts
 						convertFormatFor(job, img, k);
 						log::warn("queue", "upload format rejected for " + job.hostId + " " + job.imageId + "; converting to JPEG: " + r.error);
 					}
@@ -1093,7 +1083,6 @@ namespace cg
 						log::warn("queue", "upload failed " + job.hostId + " " + job.imageId + ": " + r.error);
 						m_db.saveImageHost(r);
 						ensureMinCopies(job.imageId);
-						// report only below 2 copies, a failed extra host is a status bar warning
 						if ((!err || err->kind() != HostError::Kind::TooLarge) && onFailed && belowMinCopies(job.imageId))
 						{
 							onFailed(file, p->displayName(), r.error);
@@ -1120,7 +1109,7 @@ namespace cg
 		if (imageId.empty())
 		{
 			m_backlogIds.clear();
-			m_verifyIds.clear(); // a sync check of these is dropped with them
+			m_verifyIds.clear();
 		}
 		else
 		{
@@ -1133,7 +1122,7 @@ namespace cg
 	{
 		if (auto it = m_active.find(activeKey); it != m_active.end())
 		{
-			*it->second.cancel = true; // the result arrives as cancelled
+			*it->second.cancel = true;
 		}
 	}
 
@@ -1268,7 +1257,7 @@ namespace cg
 			bool converted = false;
 			if (const auto bytes = readFile(source); bytes)
 			{
-				const Bitmap bmp = decodeImage(*bytes); // first frame for GIF, original bytes untouched
+				const Bitmap bmp = decodeImage(*bytes);
 				if (bmp.valid())
 				{
 					const Bytes encoded = encodeJpeg(bmp, 95);
@@ -1441,7 +1430,7 @@ namespace cg
 				}
 				if (!ok)
 				{
-					return; // failed or skipped parts keep the local copy for retry
+					return;
 				}
 			}
 			if (onImageComplete)
@@ -1464,7 +1453,6 @@ namespace cg
 				++ok;
 			}
 		}
-		// keep the local copy below the minimum, allows retry
 		if (ok < std::min<int>(kMinCopies, int(hosts.size())))
 		{
 			return;

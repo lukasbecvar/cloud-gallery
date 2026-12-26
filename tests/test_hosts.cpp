@@ -1,4 +1,3 @@
-// host parsers against recorded responses (tests/fixtures)
 #include "core/Util.h"
 #include "hosts/Providers.h"
 #include "net/Html.h"
@@ -38,7 +37,7 @@ TEST_CASE("imgbox parsers")
 	}
 	catch (const HostError &err)
 	{
-		CHECK(err.message().find("response: {\"files\":[{\"name\":\"x.jpg\"}]}") != std::string::npos); // the log shows what the host said
+		CHECK(err.message().find("response: {\"files\":[{\"name\":\"x.jpg\"}]}") != std::string::npos);
 	}
 	const std::string full = R"({"files":[{"error":"Gallery size limit reached (500 images).","error_code":199,"url":"","name":"a.jpg","size":9}]})";
 	CHECK(ImgboxProvider::galleryFull(full));
@@ -67,7 +66,7 @@ TEST_CASE("imagebam parsers")
 	const std::string html = fixture("imagebam/upload_complete.html");
 	const auto e = ImageBamProvider::parseMediaList(html);
 	REQUIRE(e.size() == 2);
-	CHECK(e[0].duid == "ME1EJAEQ"); // newest first
+	CHECK(e[0].duid == "ME1EJAEQ");
 	CHECK(e[0].title == "test2.png");
 	CHECK(e[0].pageUrl == "https://imagebam.com/view/ME1EJAEQ");
 	CHECK(e[0].thumbUrl == "https://thumbs5.imagebam.com/13/2e/6c/ME1EJAEQ_t.png");
@@ -188,7 +187,7 @@ TEST_CASE("catbox stores video parts only")
 	CHECK(photoHosts == std::vector<std::string>{"pixhost", "imgbox", "imagebam"});
 	CHECK(registry.photoHost("catbox") == nullptr);
 	CHECK(registry.photoHost("pixhost") != nullptr);
-	CHECK(registry.largestLimit({"imagebam", "catbox"}) == 1'000'000); // Catbox does not raise the photo size limit
+	CHECK(registry.largestLimit({"imagebam", "catbox"}) == 1'000'000);
 }
 
 TEST_CASE("catbox refuses photo files before sending anything")

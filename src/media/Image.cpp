@@ -209,7 +209,7 @@ namespace cg
 		bmp.h = h;
 		bmp.rgba.assign(px, px + size_t(w) * h * 4);
 		stbi_image_free(px);
-		if (maxSide > 0 && std::max(w, h) > maxSide) // shrink before rotating, cheaper
+		if (maxSide > 0 && std::max(w, h) > maxSide)
 		{
 			bmp = fitInside(bmp, maxSide);
 		}
@@ -229,7 +229,6 @@ namespace cg
 		const double sx = double(src.w) / w, sy = double(src.h) / h;
 		if (sx >= 1.0 && sy >= 1.0)
 		{
-			// area averaging, premultiplied by alpha
 			for (int y = 0; y < h; ++y)
 			{
 				const double y0 = y * sy, y1 = y0 + sy;
@@ -264,7 +263,6 @@ namespace cg
 		}
 		else
 		{
-			// bilinear, upscaling is rare
 			for (int y = 0; y < h; ++y)
 			{
 				const double fy = std::clamp((y + 0.5) * sy - 0.5, 0.0, double(src.h - 1));
@@ -482,7 +480,7 @@ namespace cg
 			r.error = "Cannot write to " + stagingDir;
 			return r;
 		}
-		syncFile(r.stagedPath); // import worker only, keeps big imports from flooding the disk cache
+		syncFile(r.stagedPath);
 		probeSize(bytes, r.width, r.height);
 		r.sizeBytes = int64_t(bytes.size());
 		r.sha256 = sha256Hex(bytes);
@@ -539,7 +537,7 @@ namespace cg
 		}
 		else
 		{
-			best = searchQuality(bmp, 60, 97); // full resolution, quality only
+			best = searchQuality(bmp, 60, 97);
 			for (int i = 0; i < 8 && best.empty(); ++i)
 			{
 				const Bytes probe = encodeJpeg(bmp, 80);
@@ -573,11 +571,11 @@ namespace cg
 	namespace
 	{
 		constexpr char kMarkerTag[4] = {'C', 'G', 'U', 'Q'};
-		constexpr size_t kMarkerData = 20; // tag + 16 random bytes
-		constexpr size_t kJpegMarker = 4 + kMarkerData; // FF FE, length, data
-		constexpr size_t kPngMarker = 12 + kMarkerData; // length, type, data, crc
+		constexpr size_t kMarkerData = 20;
+		constexpr size_t kJpegMarker = 4 + kMarkerData;
+		constexpr size_t kPngMarker = 12 + kMarkerData;
 		constexpr char kPngMarkerType[4] = {'c', 'g', 'U', 'q'};
-		constexpr size_t kPngEnd = 12; // IEND chunk
+		constexpr size_t kPngEnd = 12;
 
 		uint32_t crc32(const uint8_t *p, size_t n)
 		{

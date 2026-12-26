@@ -57,7 +57,6 @@ namespace cg
 			{
 				return false;
 			}
-			// blocks right after the one the player reads now
 			const int64_t from = std::max<int64_t>(m_wanted, 0);
 			bool ready = true;
 			for (int64_t i = from; i <= std::min(last, from + blocks); ++i)
@@ -70,14 +69,13 @@ namespace cg
 			}
 			if (m_cv.wait_until(l, deadline) == std::cv_status::timeout)
 			{
-				return false; // play anyway, the read-ahead keeps going
+				return false;
 			}
 		}
 	}
 
 	bool RemotePartsSource::fetchBlock(int64_t index, std::vector<uint8_t> &out)
 	{
-		// a block can span two parts, fetch each piece from its own part
 		const int64_t begin = index * kBlock, end = std::min(m_total, begin + kBlock);
 		out.clear();
 		out.reserve(size_t(end - begin));
@@ -122,7 +120,7 @@ namespace cg
 	{
 		std::unique_lock l(m_mutex);
 		m_wanted = index;
-		m_cv.notify_all(); // read-ahead moves along
+		m_cv.notify_all();
 		for (;;)
 		{
 			if (m_cancelled)
@@ -138,7 +136,7 @@ namespace cg
 			{
 				break;
 			}
-			m_cv.wait(l); // read-ahead is fetching it already
+			m_cv.wait(l);
 		}
 		m_loading.insert(index);
 		l.unlock();
@@ -209,7 +207,7 @@ namespace cg
 			m_cv.notify_all();
 			if (!ok)
 			{
-				m_cv.wait_for(l, std::chrono::seconds(2)); // do not hammer a failing host
+				m_cv.wait_for(l, std::chrono::seconds(2));
 			}
 		}
 	}

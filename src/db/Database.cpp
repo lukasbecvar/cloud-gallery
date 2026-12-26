@@ -28,7 +28,7 @@ namespace cg
 		const char *kPartCols = "id, image_id, part_index, offset_bytes, size_bytes, sha256";
 		const char *kPartHostCols = "part_id, host_id, url, page_url, extra_json, status, error, attempts, next_attempt_at";
 
-		ImageRow readImage(Stmt &s, int c = 0) // kImageCols from column c
+		ImageRow readImage(Stmt &s, int c = 0)
 		{
 			ImageRow r;
 			r.id = s.text(c);
@@ -119,7 +119,7 @@ namespace cg
 
 	void Database::startCheckpointer(const std::string &path)
 	{
-		stopCheckpointer(); // one checkpointer at a time
+		stopCheckpointer();
 		m_cpStop = false;
 		exec("PRAGMA wal_autocheckpoint = 0"); // the main connection never checkpoints itself
 		m_checkpointer = std::thread([this, path]
@@ -264,26 +264,23 @@ namespace cg
 		{
 			return false;
 		}
-		// v5: Catbox keeps video parts only, photos below 2 copies are requeued in App::init
+		// v5: Catbox keeps video parts only
 		if (version < 5 && !step(5,
 		{
 			"DELETE FROM image_hosts WHERE host_id = 'catbox'",
 			"DELETE FROM gallery_hosts WHERE host_id = 'catbox'",
 			"DELETE FROM image_hosts WHERE image_id IN (SELECT id FROM images WHERE COALESCE(mime, '') LIKE 'video/%')",
 			"DELETE FROM part_hosts WHERE host_id <> 'catbox'",
-			// size refusals of photos already on >= 2 hosts are not failures
 			"UPDATE image_hosts SET status = 'skipped', error = 'Too large for this host – skipped, the image is on ' || (SELECT COUNT(*) FROM image_hosts o WHERE o.image_id = image_hosts.image_id AND o.status = 'ok') || ' other hosts' "
 				"WHERE status = 'failed' AND too_large > 0 AND (SELECT COUNT(*) FROM image_hosts o WHERE o.image_id = image_hosts.image_id AND o.status = 'ok') >= 2",
 		}))
 		{
 			return false;
 		}
-		// v6: duplicate check by content
 		if (version < 6 && !step(6, {"CREATE INDEX IF NOT EXISTS images_sha ON images(sha256)"}))
 		{
 			return false;
 		}
-		// v7: due jobs per host
 		if (version < 7 && !step(7, {"CREATE INDEX IF NOT EXISTS image_hosts_host_status ON image_hosts(host_id, status)"}))
 		{
 			return false;
@@ -318,8 +315,7 @@ namespace cg
 			r.pendingCount = s.int32(8);
 			out.push_back(std::move(r));
 		}
-		// failed copies per gallery: problem when below minimum (photo 2, video part 1), else warning
-		std::map<std::string, std::pair<int, int>> failed; // gallery -> (failed, warning)
+		std::map<std::string, std::pair<int, int>> failed;
 		auto count = [&](const char *sql, int64_t minCopies)
 		{
 			Stmt f(m_db, sql);
@@ -479,7 +475,6 @@ namespace cg
 			Stmt(m_db, "DELETE FROM image_hosts WHERE host_id = ? AND status IN ('pending','failed')").bind(hostId).run();
 			return 0;
 		}
-		// photos only, videos go to the video host; link-only media stays at its link
 		Stmt(m_db, "INSERT OR IGNORE INTO image_hosts(image_id, host_id, status) SELECT id, ?, 'pending' FROM images WHERE (mime IS NULL OR mime NOT LIKE 'video/%') "
 			"AND id NOT IN (SELECT image_id FROM image_hosts WHERE host_id = ?)").bind(hostId, std::string(kLinkHostId)).run();
 		return sqlite3_changes(m_db);
@@ -545,7 +540,7 @@ namespace cg
 			return;
 		}
 		Transaction tx(m_db);
-		std::map<std::string, int> nextPosition; // per gallery
+		std::map<std::string, int> nextPosition;
 		Stmt insImage(m_db, std::string("INSERT INTO images(") + kImageCols + ") VALUES(?,?,?,?,?,?,?,?,?,?,?)");
 		Stmt insHost(m_db, "INSERT INTO image_hosts(image_id, host_id, status) VALUES(?,?,'pending')");
 		for (ImageRow &r : rows)
@@ -649,7 +644,6 @@ namespace cg
 			sources.insert(img->galleryId);
 			++moved;
 		}
-		// moved cover is replaced by the first image left, the target takes one if it had none
 		for (const std::string &g : sources)
 		{
 			Stmt(m_db, "UPDATE galleries SET cover_image_id = (SELECT id FROM images WHERE gallery_id = ?1 ORDER BY position LIMIT 1), updated_at = ?2 "
@@ -851,7 +845,7 @@ namespace cg
 
 	std::vector<WaitingUpload> Database::waitingUploads(int limit) const
 	{
-		std::vector<std::pair<int64_t, WaitingUpload>> all; // created_at, item
+		std::vector<std::pair<int64_t, WaitingUpload>> all;
 		auto collect = [&](const char *sql)
 		{
 			Stmt s(m_db, sql);
@@ -886,7 +880,6 @@ namespace cg
 
 	int Database::cancelUploads(const std::string &imageId, const std::string &error)
 	{
-		// running copies stay 'uploading', the queue marks them when their request has stopped
 		Transaction tx(m_db);
 		int changed = 0;
 		if (imageId.empty())
@@ -968,7 +961,6 @@ namespace cg
 
 	StatusCounts Database::statusCounts(int minPhotoCopies) const
 	{
-		// per item: failed is a problem only below the minimum (stored + queued < needed), else a warning
 		StatusCounts c;
 		auto count = [&](const char *sql, int minCopies)
 		{

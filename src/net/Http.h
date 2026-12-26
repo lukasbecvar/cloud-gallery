@@ -11,12 +11,12 @@ namespace cg
 {
 	struct HttpResponse
 	{
-		long status = 0; // 0 = network failure
+		long status = 0;
 		std::string body;
-		std::string url; // final URL after redirects
+		std::string url;
 		std::string contentType;
-		std::string error; // network error text
-		int64_t receivedBytes = 0; // body bytes received, partial on failure
+		std::string error;
+		int64_t receivedBytes = 0;
 
 		bool networkFailed() const { return status == 0; }
 		bool ok() const { return status >= 200 && status < 300; }
@@ -28,31 +28,27 @@ namespace cg
 	struct MultipartField
 	{
 		std::string name;
-		std::string value; // text field value
-		std::string filePath; // if set, a file field
+		std::string value;
+		std::string filePath;
 		std::string fileName;
 		std::string contentType;
 	};
 
-	// blocking libcurl client, one session = one cookie jar, thread-safe
 	class HttpSession
 	{
 		public:
 			static constexpr long kPageTimeoutMs = 30'000;
-			static constexpr int64_t kMaxBodyBytes = 256 * 1024 * 1024; // in-memory responses (pages, images)
+			static constexpr int64_t kMaxBodyBytes = 256 * 1024 * 1024;
 			HttpSession();
 			~HttpSession();
 			HttpSession(const HttpSession &) = delete;
 			HttpSession &operator=(const HttpSession &) = delete;
 			static std::string userAgent();
 			static void globalInit();
-			// total upload speed for all uploads in bytes/s, 0 = unlimited, split equally at start
 			static void setUploadLimit(int64_t bytesPerSec);
-			// app shutdown: running transfers stop at once, new ones fail, worker threads can be joined
 			static void abortAll();
-			// transfers started on this thread stop once *flag is true (one cancelled upload), nullptr = none
 			static void setThreadCancel(const std::atomic<bool> *flag);
-			struct CancelScope // setThreadCancel for one block, cleared again also when it throws
+			struct CancelScope
 			{
 				explicit CancelScope(const std::atomic<bool> *flag) { setThreadCancel(flag); }
 				~CancelScope() { setThreadCancel(nullptr); }
@@ -62,7 +58,6 @@ namespace cg
 			HttpResponse get(const std::string &url, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs);
 			HttpResponse getToFile(const std::string &url, const std::string &path, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs, std::function<bool()> cancel = {}, ProgressFn progress = {});
 			HttpResponse getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel = {}); // bytes first..last (inclusive) into memory, expects 206
-			// type, size and range support of a link without fetching the file; body holds at most its first 64 KiB, size -1 = unknown
 			HttpResponse probe(const std::string &url, int64_t *size, bool *ranges);
 			HttpResponse postForm(const std::string &url, const Form &form, const Headers &headers = {});
 			HttpResponse postMultipart(const std::string &url, const std::vector<MultipartField> &fields, const Headers &headers = {}, ProgressFn progress = {});

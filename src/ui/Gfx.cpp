@@ -68,7 +68,6 @@ namespace cg
 		m_regular = std::make_unique<Font>(m_r, reg.data, reg.size);
 		m_semibold = std::make_unique<Font>(m_r, semi.data, semi.size);
 
-		// soft shadow, blurred rounded square drawn as a 9-slice
 		const int S = 96, pad = 24;
 		std::vector<float> a(size_t(S) * S, 0.f);
 		for (int y = pad; y < S - pad; ++y)
@@ -278,7 +277,6 @@ namespace cg
 		{
 			return;
 		}
-		// enough segments to look round on output pixels
 		const int segments = std::clamp(int(std::ceil(radius * m_scale * sweepTurns * 1.6f)), 6, 160);
 		const float ro = radius, ri = std::max(0.f, radius - thickness);
 		const SDL_FColor col{c.r / 255.f, c.g / 255.f, c.b / 255.f, c.a / 255.f};
@@ -528,7 +526,7 @@ namespace cg
 				std::vector<uint8_t> rgba(size_t(px) * px * 4, 0);
 				const float sc = px / std::max(img->width, img->height);
 				nsvgRasterize(rast, img, 0, 0, sc, rgba.data(), px, px, px * 4);
-				if (white) // monochrome glyph, alpha = coverage, tinted at draw time
+				if (white)
 				{
 					for (size_t i = 0; i < rgba.size(); i += 4)
 					{
@@ -612,7 +610,7 @@ namespace cg
 			}
 		}
 		SDL_RenderTexture(m_r, tex, &src, &out);
-		if (radius > 0 && bg.a > 0) // mask the corners with the background color
+		if (radius > 0 && bg.a > 0)
 		{
 			drawCorners({out.x, out.y, out.w, out.h}, radius, bg, 0, true);
 		}
@@ -637,7 +635,7 @@ namespace cg
 		applyClip(c);
 	}
 
-	// sdl keeps the clip in logical units and multiplies it by the render scale itself, also on every SDL_SetRenderScale
+	// sdl multiplies the clip by the render scale itself
 	void Gfx::applyClip(const Rect &c)
 	{
 		const int x = int(std::floor(c.x)), y = int(std::floor(c.y));

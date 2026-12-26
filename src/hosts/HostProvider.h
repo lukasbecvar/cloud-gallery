@@ -11,14 +11,14 @@ namespace cg
 	{
 		public:
 			virtual ~HostProvider() = default;
-			virtual std::string id() const = 0; // "pixhost", "imgbox", "imagebam", "catbox"
+			virtual std::string id() const = 0;
 			virtual std::string displayName() const = 0;
 			virtual bool supportsGalleries() const = 0;
 			virtual int64_t maxFileSize() const = 0;
 			virtual std::vector<std::string> acceptedExtensions() const = 0;
 			virtual int maxParallelUploadsPerGallery() const { return 2; }
 			virtual int maxParallelUploadsPerHost() const { return 2; }
-			virtual bool storesPhotos() const { return true; } // false: video parts only
+			virtual bool storesPhotos() const { return true; }
 			void setRating(ContentRating r) { m_adult = r == ContentRating::Adult; }
 			bool adult() const { return m_adult; }
 			virtual RemoteGallery createGallery(const std::string &title) = 0;

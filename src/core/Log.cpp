@@ -17,7 +17,6 @@ namespace cg::log
 		bool g_debug = false;
 		constexpr long kMaxLogBytes = 2 * 1024 * 1024;
 
-		// keeps one previous file (".1"), called under g_mutex
 		void rotateIfLarge(std::FILE *&file, const std::string &path)
 		{
 			if (!file || path.empty() || std::ftell(file) <= kMaxLogBytes)

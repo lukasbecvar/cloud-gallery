@@ -125,7 +125,6 @@ namespace cg
 			uint64_t serial = 0;
 		};
 
-		// decoded frame to straight RGBA, rotated and scaled
 		struct Scaler
 		{
 			SwsContext *sws = nullptr;
@@ -225,7 +224,6 @@ namespace cg
 			}
 		};
 
-		// small synchronous reader for probe and thumbnails
 		struct Reader
 		{
 			AVFormatContext *fmt = nullptr;
@@ -326,7 +324,6 @@ namespace cg
 				return true;
 			}
 
-			// reads packets until a video frame at or after `seconds`
 			bool readAt(double seconds, int maxSide, Picture &out, double *pts, std::string *error)
 			{
 				if (!seek(seconds) && seconds > 0.01)
@@ -495,7 +492,6 @@ namespace cg
 		{
 			return 0.f;
 		}
-		// sample about 64x64 points: share of near-black / near-white pixels and the luma spread
 		const int stepX = std::max(1, bmp.w / 64), stepY = std::max(1, bmp.h / 64);
 		int n = 0, extreme = 0;
 		double sum = 0, sum2 = 0;
@@ -541,7 +537,6 @@ namespace cg
 			}
 			return false;
 		}
-		// a few points spread over the video, intros and fades are usually at the very start
 		std::vector<double> at{0.1};
 		const double duration = r.fmt->duration > 0 ? double(r.fmt->duration) / AV_TIME_BASE : 0.0;
 		if (duration > 0)
@@ -614,8 +609,8 @@ namespace cg
 		mutable std::mutex clockMu;
 		double clockBase = 0;
 		uint64_t clockStartNs = 0;
-		bool audioSubsystem = false; // SDL audio initialised by this player, released in close()
-		std::shared_ptr<MediaSource> source; // streaming instead of a local file
+		bool audioSubsystem = false;
+		std::shared_ptr<MediaSource> source;
 		AVIOContext *avio = nullptr;
 		int64_t ioPos = 0;
 
@@ -682,7 +677,7 @@ namespace cg
 			stop = true;
 			if (source)
 			{
-				source->cancel(); // a network read must not hold up the join
+				source->cancel();
 			}
 			if (worker.joinable())
 			{
@@ -696,7 +691,7 @@ namespace cg
 			}
 			if (audioSubsystem)
 			{
-				SDL_QuitSubSystem(SDL_INIT_AUDIO); // balances the init of this player
+				SDL_QuitSubSystem(SDL_INIT_AUDIO);
 				audioSubsystem = false;
 			}
 			swr_free(&swr);
@@ -946,7 +941,7 @@ namespace cg
 				std::lock_guard<std::mutex> l(frameMu);
 				if (!queue.empty())
 				{
-					return true; // paused, one picture is enough
+					return true;
 				}
 			}
 			{
@@ -959,7 +954,7 @@ namespace cg
 			if (device)
 			{
 				std::lock_guard<std::mutex> l(audioMu);
-				if (audioBytes.size() >= size_t(kAudioRate) * kAudioChannels * 2 * 2) // two seconds
+				if (audioBytes.size() >= size_t(kAudioRate) * kAudioChannels * 2 * 2)
 				{
 					return true;
 				}

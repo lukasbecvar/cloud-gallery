@@ -11,7 +11,7 @@
 #include <cstdio>
 #include <mutex>
 
-// curl handshakes run on several threads, the PSA keystore of TLS 1.3 needs the Mbed TLS mutexes (see Dockerfile)
+// the PSA keystore of TLS 1.3 needs the Mbed TLS mutexes (see Dockerfile)
 #if !defined(MBEDTLS_THREADING_C) || !defined(MBEDTLS_THREADING_PTHREAD)
 #error "Mbed TLS must be built with MBEDTLS_THREADING_C and MBEDTLS_THREADING_PTHREAD"
 #endif
@@ -21,8 +21,8 @@ namespace cg
 	namespace
 	{
 		std::once_flag g_initOnce;
-		std::atomic<bool> g_abort{false}; // app shutdown: every transfer stops
-		thread_local const std::atomic<bool> *t_cancel = nullptr; // this thread's transfer was cancelled
+		std::atomic<bool> g_abort{false};
+		thread_local const std::atomic<bool> *t_cancel = nullptr;
 
 		bool stopped()
 		{
@@ -76,7 +76,7 @@ namespace cg
 			}
 			if (line.rfind("http/", 0) == 0)
 			{
-				*pr = Probe(); // next response after a redirect
+				*pr = Probe();
 			}
 			else if (line.rfind("content-range:", 0) == 0)
 			{
@@ -99,7 +99,7 @@ namespace cg
 			auto *pr = static_cast<Probe *>(userdata);
 			if (pr->body.size() >= 64 * 1024)
 			{
-				return 0; // enough, a server without ranges would send the whole file
+				return 0;
 			}
 			pr->body.append(ptr, size * n);
 			return size * n;
@@ -137,13 +137,13 @@ namespace cg
 			CURL *c = curl_easy_init();
 			curl_easy_setopt(c, CURLOPT_URL, url.c_str());
 			curl_easy_setopt(c, CURLOPT_SHARE, share);
-			curl_easy_setopt(c, CURLOPT_COOKIEFILE, ""); // cookie engine
+			curl_easy_setopt(c, CURLOPT_COOKIEFILE, "");
 			curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
 			curl_easy_setopt(c, CURLOPT_MAXREDIRS, 10L);
 			// links come from hosts and imports, never local files or other protocols
 			curl_easy_setopt(c, CURLOPT_PROTOCOLS_STR, "http,https");
 			curl_easy_setopt(c, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-			curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(kMaxBodyBytes)); // bodies are kept in memory
+			curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(kMaxBodyBytes));
 			curl_easy_setopt(c, CURLOPT_USERAGENT, userAgent().c_str());
 			curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
 			curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT_MS, 15'000L);
@@ -153,7 +153,6 @@ namespace cg
 			}
 			curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
 			curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 60L);
-			// lets abortAll() stop the transfer, calls with own callbacks replace it and check the flag too
 			curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, &abortCb);
 			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
 			const Asset ca = asset("cacert.pem");
@@ -240,7 +239,6 @@ namespace cg
 
 	std::string HttpSession::userAgent()
 	{
-		// desktop Chrome, the web upload flows expect a browser
 		return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36";
 	}
 
@@ -274,7 +272,7 @@ namespace cg
 		curl_slist *hdrs = nullptr;
 		CURL *c = d->newHandle(url, timeoutMs, &discard, &hdrs, headers);
 		curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
-		curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0)); // streamed to disk, the caller checks the size
+		curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0));
 		curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, &writeBodyFile);
 		curl_easy_setopt(c, CURLOPT_WRITEDATA, file);
 		Transfer transfer{cancel, progress};
@@ -285,7 +283,6 @@ namespace cg
 			curl_easy_setopt(c, CURLOPT_NOPROGRESS, 0L);
 		}
 
-		// large video parts: tolerate a slow server, stop when nothing moves
 		curl_easy_setopt(c, CURLOPT_LOW_SPEED_LIMIT, 1L);
 		curl_easy_setopt(c, CURLOPT_LOW_SPEED_TIME, 120L);
 		const CURLcode rc = curl_easy_perform(c);
@@ -347,7 +344,7 @@ namespace cg
 		curl_slist *hdrs = nullptr;
 		CURL *c = d->newHandle(url, kPageTimeoutMs, &unused, &hdrs, {{"Range", "bytes=0-0"}});
 		curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
-		curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0)); // the size is what we ask for, the body is cut anyway
+		curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0));
 		Probe pr;
 		curl_easy_setopt(c, CURLOPT_HEADERFUNCTION, &probeHeader);
 		curl_easy_setopt(c, CURLOPT_HEADERDATA, &pr);
@@ -356,7 +353,7 @@ namespace cg
 		HttpResponse r;
 		const CURLcode rc = curl_easy_perform(c);
 		curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &r.status);
-		if (rc != CURLE_OK && !(rc == CURLE_WRITE_ERROR && r.status > 0)) // a cut body is not an error
+		if (rc != CURLE_OK && !(rc == CURLE_WRITE_ERROR && r.status > 0))
 		{
 			r.error = curl_easy_strerror(rc);
 			r.status = 0;
@@ -398,7 +395,7 @@ namespace cg
 
 	namespace
 	{
-		std::atomic<int64_t> g_uploadLimit{0}; // bytes/s for all uploads together
+		std::atomic<int64_t> g_uploadLimit{0};
 		std::atomic<int> g_activeUploads{0};
 	}
 
@@ -409,7 +406,6 @@ namespace cg
 
 	HttpResponse HttpSession::postMultipart(const std::string &url, const std::vector<MultipartField> &fields, const Headers &headers, ProgressFn progress)
 	{
-		// share of the upload limit, fixed when the request starts
 		struct ActiveUpload
 		{
 			int count = ++g_activeUploads;

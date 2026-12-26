@@ -18,7 +18,7 @@ namespace cg
 			t.hover = Color::rgb(0xffffff, 0x12);
 			t.border = Color::rgb(0x2a303c);
 			t.text = Color::rgb(0xe9ebf1);
-			t.textDim = Color::rgb(0xa9b0bf); // secondary text, readable at small sizes on every surface
+			t.textDim = Color::rgb(0xa9b0bf);
 			t.accentSoft = Color::rgb(0x8b5cf6, 0x33);
 			t.scrim = Color::rgb(0x000000, 0xc8);
 		}
@@ -64,7 +64,7 @@ namespace cg
 		{
 			m_focus = m_focusRequest;
 			m_focusRequest = 0;
-			m_caret = m_anchor = std::string::npos; // resolved by textField
+			m_caret = m_anchor = std::string::npos;
 		}
 		if (in.pressed[0] || in.pressed[1] || in.pressed[2])
 		{
@@ -80,13 +80,12 @@ namespace cg
 		}
 		if (m_active && in.down[0] && !m_longFired && time - m_pressTime > 0.4)
 		{
-			redraw(); // long-press timer needs a frame
+			redraw();
 		}
 	}
 
 	void Ui::end()
 	{
-		// menu and tooltip float above everything
 		if (m_menuOpen)
 		{
 			drawMenu();
@@ -190,7 +189,6 @@ namespace cg
 			{
 				h.rightClicked = true;
 			}
-			// touch: long press without moving = right click
 			if (in.released[0] && in.touch && m_longFired && !m_dragStarted && hovering(r))
 			{
 				h.rightClicked = true;
@@ -478,7 +476,7 @@ namespace cg
 		if (foc && (m_caret == std::string::npos || m_caret > text.size()))
 		{
 			m_caret = text.size();
-			m_anchor = 0; // focus request, select all
+			m_anchor = 0;
 		}
 		if (foc && h.held && in.down[0] && !in.pressed[0])
 		{
@@ -609,7 +607,7 @@ namespace cg
 		}
 		g.pushClip(inner);
 		const float caretX = g.textWidth(FontWeight::Regular, size, std::string_view(text).substr(0, std::min(m_caret, text.size())));
-		if (foc) // keep the caret visible
+		if (foc)
 		{
 			if (caretX - m_textScroll > inner.w - 2)
 			{
@@ -641,7 +639,7 @@ namespace cg
 		g.popClip();
 		if (foc)
 		{
-			redraw(); // caret blink
+			redraw();
 		}
 		return submitted;
 	}
@@ -663,27 +661,25 @@ namespace cg
 			{
 				s.target = std::clamp(s.target - in.wheelY * step, 0.f, maxOff);
 			}
-			in.wheelY = 0; // consumed by the innermost area
+			in.wheelY = 0;
 			s.flinging = false;
 		}
-		// touch: drag content with inertia
 		if (in.touch && in.pressed[0] && hovering(view) && !m_touchScroll)
 		{
 			s.grabY = in.my, s.grabOffset = s.offset, s.velocity = 0;
-			s.flinging = false; // a touch stops the coasting list
+			s.flinging = false;
 			s.target = s.offset;
 		}
 		if (in.touch && in.down[0] && !m_touchScroll && hovering(view) && std::abs(in.my - m_pressY) > 12 && !m_longFired && s.grabOffset >= 0)
 		{
 			m_touchScroll = id;
-			m_active = 0; // cancel the press on the item below
+			m_active = 0;
 		}
 		if (m_touchScroll == id)
 		{
 			const float off = std::clamp(s.grabOffset - (in.my - s.grabY), 0.f, maxOff);
 			if (off != s.offset && dt > 0)
 			{
-				// smoothed speed, a single frame is too noisy
 				const float v = (off - s.offset) / dt;
 				s.velocity = time - s.lastMove < 0.1 ? s.velocity * 0.3f + v * 0.7f : v;
 				s.lastMove = time;
@@ -692,13 +688,12 @@ namespace cg
 			m_consumed = true;
 			if (in.released[0])
 			{
-				s.flinging = time - s.lastMove < 0.1 && std::abs(s.velocity) > 60.f; // finger stopped before lifting: no fling
+				s.flinging = time - s.lastMove < 0.1 && std::abs(s.velocity) > 60.f;
 				m_touchScroll = 0;
 			}
 		}
 		else if (s.flinging)
 		{
-			// coast and slow down
 			s.offset = s.target = std::clamp(s.offset + s.velocity * dt, 0.f, maxOff);
 			s.velocity *= std::exp(-2.2f * dt);
 			if (std::abs(s.velocity) < 30.f || s.offset <= 0.f || s.offset >= maxOff)
@@ -736,13 +731,12 @@ namespace cg
 		{
 			return;
 		}
-		// scrollbar
 		const float trackH = f.view.h - 8;
 		const float thumbH = std::max(32.f, trackH * f.view.h / s.contentH);
 		const float maxOff = s.contentH - f.view.h;
 		const float thumbY = f.view.y + 4 + (trackH - thumbH) * (s.offset / maxOff);
 		const Rect hit{f.view.right() - 12, f.view.y, 12, f.view.h};
-		m_scrollbars.push_back(hit); // the window keeps its resize border thin here (main hit test)
+		m_scrollbars.push_back(hit);
 		const Id bar = f.id ^ 0x5a5a5a5a;
 		const Hit h = interact(bar, hit);
 		if (h.held && in.down[0])
@@ -836,7 +830,6 @@ namespace cg
 		g.fillRect(r, t.surface.alpha(a), 8);
 		g.strokeRect(r, t.border.alpha(a), 8);
 
-		// runs after the frame, check the pointer directly
 		const bool clickInside = r.contains(in.mx, in.my);
 		float y = r.y + pad;
 		std::function<void()> fire;
@@ -880,7 +873,7 @@ namespace cg
 		}
 		else if (m_menuOpenAtFrameStart && (in.pressed[0] || in.pressed[2]) && !clickInside)
 		{
-			m_menuOpen = false; // click outside closes
+			m_menuOpen = false;
 			redraw();
 		}
 		else if (in.key(SDLK_ESCAPE))

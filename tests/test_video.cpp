@@ -1,4 +1,3 @@
-// video: probing, split parts, remote playback, sync and upload queue
 #include "core/Tasks.h"
 #include "core/Util.h"
 #include "hosts/Providers.h"
@@ -57,7 +56,7 @@ namespace
 	struct Received
 	{
 		std::mutex mutex;
-		std::vector<std::pair<std::string, Bytes>> files; // path, bytes as sent
+		std::vector<std::pair<std::string, Bytes>> files;
 	};
 
 	class CapturingProvider final : public HostProvider
@@ -99,7 +98,7 @@ namespace
 			RemoteGallery createGallery(const std::string &) override { return {}; }
 			UploadedImage upload(const std::string &localPath, const RemoteGallery *, ProgressFn) override
 			{
-				checkLocalFile(localPath); // the real providers check this before sending anything
+				checkLocalFile(localPath);
 				m_received->push_back(localPath);
 				UploadedImage out;
 				out.imageUrl = "https://example.invalid/" + fileName(localPath);
@@ -189,7 +188,6 @@ TEST_CASE("folder import lists only images and videos of the folder itself")
 
 namespace
 {
-	// RemotePartsSource fetch serving byte ranges of local part files ("url" = path)
 	RemotePartsSource::Fetch fileFetch(std::atomic<int> *calls = nullptr)
 	{
 		return [calls](const std::string &url, int64_t first, int64_t last, std::vector<uint8_t> &out, const std::function<bool()> &)
@@ -232,7 +230,7 @@ TEST_CASE("a remote video reads the right bytes across parts and blocks")
 	{
 		data[i] = uint8_t((i * 131) ^ (i >> 9));
 	}
-	const auto parts = splitToFiles(data, dir, 3'000'001); // part ends fall inside blocks
+	const auto parts = splitToFiles(data, dir, 3'000'001);
 	std::atomic<int> calls{0};
 	RemotePartsSource src(parts, int64_t(data.size()), fileFetch(&calls));
 	CHECK(src.size() == int64_t(data.size()));
@@ -250,7 +248,7 @@ TEST_CASE("a remote video reads the right bytes across parts and blocks")
 	}
 	CHECK(src.read(int64_t(data.size()), buf.data(), 10) == 0);
 	src.cancel();
-	CHECK(src.read(0, buf.data(), 10) == -1); // after cancel() a read returns at once
+	CHECK(src.read(0, buf.data(), 10) == -1);
 	fs::remove_all(dir);
 }
 
@@ -335,7 +333,7 @@ TEST_CASE("blank video frames are recognised")
 	};
 	CHECK(isBlankFrame(solid(0)));
 	CHECK(isBlankFrame(solid(255)));
-	CHECK(isBlankFrame(solid(128))); // one flat colour
+	CHECK(isBlankFrame(solid(128)));
 	Bitmap varied = solid(0);
 	for (int y = 0; y < varied.h; ++y)
 	{
@@ -349,7 +347,6 @@ TEST_CASE("blank video frames are recognised")
 		}
 	}
 	CHECK_FALSE(isBlankFrame(varied));
-	// mostly black with a small bright corner is still blank
 	Bitmap letterbox = solid(0);
 	for (int y = 0; y < 10; ++y)
 	{
@@ -701,7 +698,6 @@ TEST_CASE("sync checks photo copies on every host and retries recoverable failur
 
 	const auto ids = registry.photoHostIds();
 	REQUIRE(ids.size() >= 2);
-	// one copy kept, one transiently failed, the rest missing
 	db.ensureImageHost(img.id, ids[0]);
 	auto hosts = db.imageHosts(img.id);
 	for (auto &h : hosts)
@@ -744,7 +740,7 @@ TEST_CASE("sync checks photo copies on every host and retries recoverable failur
 		REQUIRE(it != hosts.end());
 		if (id == ids[0])
 		{
-			CHECK(it->status == HostStatus::Ok); // existing backup copy is preserved
+			CHECK(it->status == HostStatus::Ok);
 		}
 		else
 		{
@@ -781,7 +777,7 @@ TEST_CASE("photos under the copy minimum are queued on the other photo hosts")
 		}
 		return img.id;
 	};
-	const std::string single = addPhoto("single.jpg", {"pixhost"}); // its Catbox copy was removed
+	const std::string single = addPhoto("single.jpg", {"pixhost"});
 	const std::string twice = addPhoto("twice.jpg", {"pixhost", "imgbox"});
 
 	ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
@@ -791,7 +787,7 @@ TEST_CASE("photos under the copy minimum are queued on the other photo hosts")
 	const SyncReport report = sync.queueUnderReplicated();
 	CHECK(report.checked == 1);
 	CHECK(report.queued == 2);
-	CHECK(report.failed == 0); // Pixhost copy can restore the original before uploading
+	CHECK(report.failed == 0);
 
 	const auto hosts = db.imageHosts(single);
 	REQUIRE(hosts.size() == 3);
@@ -800,7 +796,7 @@ TEST_CASE("photos under the copy minimum are queued on the other photo hosts")
 		CHECK(h.hostId != "catbox");
 		CHECK(h.status == (h.hostId == "pixhost" ? HostStatus::Ok : HostStatus::Pending));
 	}
-	CHECK(db.imageHosts(twice).size() == 2); // already on 2 hosts, untouched
+	CHECK(db.imageHosts(twice).size() == 2);
 	fs::remove_all(dir);
 }
 
@@ -841,7 +837,7 @@ TEST_CASE("video parts are joined only when every part and the whole file verify
 				return "read failed";
 			}
 			CHECK(fileSize(piece) > p.sizeBytes);
-			CHECK(sha256FileRange(piece, 0, p.sizeBytes) == p.sha256); // range reads see the original bytes
+			CHECK(sha256FileRange(piece, 0, p.sizeBytes) == p.sha256);
 			shas.insert(sha256Hex(*readFile(piece)));
 			return {};
 		};
@@ -909,7 +905,7 @@ TEST_CASE("image loader reports host downloads only while they run")
 	ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
 	ImageSource src;
 	src.sha256 = "missing-sha";
-	src.urls.push_back({"pixhost", "http://127.0.0.1:9/never.jpg", "missing-sha"}); // connection refused
+	src.urls.push_back({"pixhost", "http://127.0.0.1:9/never.jpg", "missing-sha"});
 	loader.setSource("photo", src);
 	CHECK_FALSE(loader.downloading("photo"));
 	bool done = false;
@@ -976,17 +972,17 @@ TEST_CASE("sync leaves skipped copies alone once a photo has 2 copies")
 	SyncService sync(db, registry, loader, queue);
 	const SyncReport report = sync.checkAndQueue();
 	CHECK(report.skipped == 1);
-	CHECK(report.complete == 1); // the safe photo needs nothing
+	CHECK(report.complete == 1);
 	for (const ImageHostRow &h : db.imageHosts(safe))
 	{
-		CHECK(h.status != HostStatus::Pending); // no upload, no original download either
+		CHECK(h.status != HostStatus::Pending);
 	}
 	int pending = 0;
 	for (const ImageHostRow &h : db.imageHosts(single))
 	{
 		pending += h.status == HostStatus::Pending;
 	}
-	CHECK(pending == 2); // below the minimum: failed and skipped hosts are retried
+	CHECK(pending == 2);
 	fs::remove_all(dir);
 }
 
@@ -998,7 +994,7 @@ TEST_CASE("an unreachable host does not make the original count as lost")
 	ImageLoader loader(joinPath(dir, "cache"), 1024 * 1024);
 	ImageSource src;
 	src.sha256 = "sha";
-	src.urls.push_back({"pixhost", "http://127.0.0.1:9/a.jpg", "sha"}); // connection refused
+	src.urls.push_back({"pixhost", "http://127.0.0.1:9/a.jpg", "sha"});
 	loader.setSource("img", src);
 	std::string error;
 	CHECK_FALSE(loader.ensureCached("img", &error));
@@ -1067,7 +1063,7 @@ TEST_CASE("an upload uses the best copy when the original is gone")
 	Bitmap bmp;
 	bmp.w = bmp.h = 8;
 	bmp.rgba.assign(8 * 8 * 4, 200);
-	const Bytes copy = encodeJpeg(bmp, 70); // compressed Pixhost copy, still cached
+	const Bytes copy = encodeJpeg(bmp, 70);
 	const std::string copySha = sha256Hex(copy);
 	REQUIRE(writeFileAtomic(loader.fullPath(copySha), copy));
 	for (ImageHostRow h : db.imageHosts(img.id))
@@ -1112,7 +1108,7 @@ TEST_CASE("an upload uses the best copy when the original is gone")
 	{
 		if (h.hostId == "imgbox")
 		{
-			CHECK(h.variantSha == copySha); // recorded as a copy, loading checks the right checksum
+			CHECK(h.variantSha == copySha);
 		}
 	}
 	fs::remove_all(dir);
@@ -1154,10 +1150,10 @@ TEST_CASE("video posters survive clearing the cache")
 	CHECK(loadThumb().valid());
 	CHECK(fileExists(joinPath(dir, "posters/video-sha_256.jpg")));
 	loader.clearCache();
-	removeFile(staged); // remote-only now
+	removeFile(staged);
 	src.stagedPath.clear();
 	loader.setSource("v", src);
-	CHECK(loadThumb().valid()); // still shown, nothing downloaded
+	CHECK(loadThumb().valid());
 	loader.removePosters("video-sha");
 	CHECK_FALSE(fileExists(joinPath(dir, "posters/video-sha_256.jpg")));
 	fs::remove_all(dir);
@@ -1197,7 +1193,7 @@ TEST_CASE("paused uploads wait until resumed")
 		return db.imageHosts(img.id).front().status;
 	};
 	CHECK(run(300) == HostStatus::Pending);
-	CHECK_FALSE(queue.busy()); // a paused queue does not keep the UI drawing
+	CHECK_FALSE(queue.busy());
 	queue.setPaused(false);
 	std::string status;
 	for (int i = 0; i < 50 && status != HostStatus::Ok; ++i)
@@ -1272,7 +1268,7 @@ TEST_CASE("extensionless cached originals get a correctly suffixed provider copy
 	const auto gallery = db.createGallery("Suffix", {"pixhost"});
 	const Bytes original{1, 2, 3};
 	const std::string sha = sha256Hex(original);
-	const std::string cached = joinPath(dir, sha); // cache names are SHA-256 without extension
+	const std::string cached = joinPath(dir, sha);
 	REQUIRE(writeFileAtomic(cached, original));
 
 	ImageRow img;
@@ -1314,8 +1310,8 @@ TEST_CASE("extensionless cached originals get a correctly suffixed provider copy
 	REQUIRE(received.size() == 1);
 	CHECK(fileSuffix(received.front()) == "jpg");
 	CHECK(fileName(received.front()).find(".source.jpg") != std::string::npos);
-	CHECK(readFile(received.front()) == std::nullopt); // temporary provider copy is removed
-	CHECK(readFile(cached) == original); // cached original remains untouched
+	CHECK(readFile(received.front()) == std::nullopt);
+	CHECK(readFile(cached) == original);
 	fs::remove_all(dir);
 }
 
@@ -1378,14 +1374,14 @@ TEST_CASE("ImageBam type rejection retries with per-host JPEG without changing o
 	}
 	REQUIRE(done);
 	CHECK(std::find(received.begin(), received.end(), "png") != received.end());
-	CHECK(std::find(received.begin(), received.end(), "jpg") != received.end()); // converted retry
+	CHECK(std::find(received.begin(), received.end(), "jpg") != received.end());
 	CHECK(received.size() == 2);
 	const auto originalBytes = readFile(source);
 	REQUIRE(originalBytes);
-	CHECK(*originalBytes == originalPng); // original for other hosts is untouched
+	CHECK(*originalBytes == originalPng);
 	const auto hosts = db.imageHosts(img.id);
 	REQUIRE(!hosts.empty());
-	CHECK(!hosts.front().variantSha.empty()); // a per-host JPEG copy was created
+	CHECK(!hosts.front().variantSha.empty());
 	fs::remove_all(dir);
 }
 
@@ -1419,7 +1415,7 @@ TEST_CASE("sync retries and uploads missing video parts from local source")
 	video.galleryId = gallery.id;
 	video.originalFilename = "clip.mp4";
 	video.mime = "video/mp4";
-	video.sha256 = sha256Hex(bytes); // not the split-part hash, integrity is checked per part
+	video.sha256 = sha256Hex(bytes);
 	video.sizeBytes = int64_t(bytes.size());
 	video.stagedPath = source;
 	std::vector<MediaPart> parts(1);
@@ -1427,7 +1423,7 @@ TEST_CASE("sync retries and uploads missing video parts from local source")
 	parts[0].offsetBytes = 0;
 	parts[0].sizeBytes = int64_t(bytes.size());
 	parts[0].sha256 = sha256FileRange(source, 0, int64_t(bytes.size()));
-	db.insertVideo(video, parts); // assigns image/part ids, adds pending Catbox copies
+	db.insertVideo(video, parts);
 	REQUIRE(db.mediaParts(video.id).size() == 1);
 	const std::string partId = db.mediaParts(video.id).front().id;
 
@@ -1488,12 +1484,11 @@ TEST_CASE("sync scans complete and recoverable/permanently rejected video parts"
 	video.sha256 = "video-sha";
 	MediaPart part;
 	part.id = "part-id";
-	part.imageId = video.id; // insertVideo assigns a real image id
+	part.imageId = video.id;
 	part.partIndex = 0;
 	part.offsetBytes = 0;
 	part.sizeBytes = 4;
 	part.sha256 = "part-sha";
-	// insertVideo creates the image id, then inspect its part
 	video.id = newUuid();
 	part.imageId = video.id;
 	std::vector<MediaPart> parts{part};
@@ -1528,7 +1523,7 @@ TEST_CASE("sync scans complete and recoverable/permanently rejected video parts"
 	CHECK(links.front().attempts == 0);
 	CHECK(links.front().nextAttemptAt == 0);
 	CHECK(links.front().error.empty());
-	CHECK(retryReport.failed >= 1); // source not local, no remote video is downloaded
+	CHECK(retryReport.failed >= 1);
 
 	h.status = HostStatus::Failed;
 	h.error = "catbox: rejected: type .part not accepted";
@@ -1606,13 +1601,13 @@ TEST_CASE("unique uploads send marked bytes and keep the original")
 		CHECK(bytes != original);
 		shas.insert(sha256Hex(bytes));
 		CHECK(stripUniqueMarker(bytes));
-		CHECK(bytes == original); // downloads strip the marker and get the exact original
-		CHECK_FALSE(fileExists(path)); // the marked copy is removed after the upload
+		CHECK(bytes == original);
+		CHECK_FALSE(fileExists(path));
 	}
-	CHECK(shas.size() == received.files.size()); // every host got its own checksum
+	CHECK(shas.size() == received.files.size());
 	for (const ImageHostRow &h : db.imageHosts(img.id))
 	{
-		CHECK(h.variantSha.empty()); // still counts as the original
+		CHECK(h.variantSha.empty());
 	}
 	CHECK(readFile(img.stagedPath) == original);
 	fs::remove_all(dir);

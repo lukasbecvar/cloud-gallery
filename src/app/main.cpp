@@ -140,7 +140,7 @@ namespace
 		bool maximized = (SDL_GetWindowFlags(win) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) != 0;
 		if (!maximized)
 		{
-			// a window that covers its display has no edges to drag (flags can lag behind on Wayland)
+			// flags can lag behind on Wayland
 			SDL_Rect db;
 			if (SDL_GetDisplayBounds(SDL_GetDisplayForWindow(win), &db) && ww >= db.w && wh >= db.h)
 			{
@@ -149,7 +149,6 @@ namespace
 		}
 		if (!maximized)
 		{
-			// thin edges so buttons near them stay clickable, larger corners so they are easy to hit
 			const bool overScrollbar = std::any_of(c.scrollbars.begin(), c.scrollbars.end(), [&](const Rect &sb) { return sb.contains(x, y); });
 			const float b = 5, side = overScrollbar ? 3.f : b, corner = 16;
 			const bool l = x < side, r = x >= W - side, t = y < b, bo = y >= H - b;
@@ -201,8 +200,6 @@ namespace
 		return SDL_HITTEST_NORMAL;
 	}
 
-	/** part of the window the ui draws into, in ui units: on android the space between the status and navigation bars
-	   (full screen viewer: the whole window), elsewhere the whole window */
 	SDL_Rect uiArea(SDL_Window *win, float uw, float uh)
 	{
 		const SDL_Rect all{0, 0, int(std::floor(uw)), int(std::floor(uh))};
@@ -222,7 +219,6 @@ namespace
 #endif
 	}
 
-	/** draws one frame into the ui area, the pointer moved into its coordinates */
 	void runFrame(SDL_Renderer *r, App &app, Ui &ui, const Input &in, SDL_Window *win, float uw, float uh, float dt)
 	{
 		const SDL_Rect area = uiArea(win, uw, uh);
@@ -239,7 +235,6 @@ namespace
 	}
 
 #ifdef SDL_PLATFORM_ANDROID
-	// status and navigation bars take the app background, dark icons on the light theme
 	void setSystemBars(const Theme &t)
 	{
 		auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
@@ -263,7 +258,6 @@ namespace
 		env->DeleteLocalRef(activity);
 	}
 
-	// full screen: the navigation bar slides in over the photo with the viewer controls, out with them
 	void setNavigationBar(bool shown)
 	{
 		auto *env = static_cast<JNIEnv *>(SDL_GetAndroidJNIEnv());
@@ -286,7 +280,6 @@ namespace
 		env->DeleteLocalRef(activity);
 	}
 
-	// full screen: the room the shown navigation bar takes on each side, in ui units
 	void navigationInsets(SDL_Window *win, float uw, float uh, Chrome &c)
 	{
 		c.navLeft = c.navRight = c.navBottom = 0;
@@ -381,7 +374,6 @@ int main(int argc, char **argv)
 	SDL_SetAppMetadata(kAppName, kAppVersion, "app.cloudgallery");
 	SDL_SetHint(SDL_HINT_VIDEO_WAYLAND_PREFER_LIBDECOR, "0");
 #ifdef SDL_PLATFORM_ANDROID
-	// double tap: fingers land less precisely than a mouse (radius in pixels), same window as the viewer's single tap delay
 	SDL_SetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_RADIUS, "90");
 	SDL_SetHint(SDL_HINT_MOUSE_DOUBLE_CLICK_TIME, "300");
 #endif
@@ -396,7 +388,7 @@ int main(int argc, char **argv)
 	log::setDebug(SDL_getenv("CG_DEBUG") != nullptr);
 	HttpSession::globalInit();
 #ifdef SDL_PLATFORM_ANDROID
-	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY; // not full screen: status and navigation bars stay visible
+	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #else
 	const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN | (opt.phone ? 0 : SDL_WINDOW_BORDERLESS);
 #endif
@@ -520,15 +512,15 @@ int main(int argc, char **argv)
 	float pinchStartDist = 0;
 	std::vector<std::string> dropped;
 #ifdef SDL_PLATFORM_ANDROID
-	int barsDark = -1; // theme the system bars were last colored for
-	bool navShown = false; // navigation bar last asked for over the full screen viewer
-	bool wasFullscreen = false; // full screen came or went: the bars are set again after sdl changed the window style
+	int barsDark = -1;
+	bool navShown = false;
+	bool wasFullscreen = false;
 #endif
 
 	while (running)
 	{
 		SDL_Event e;
-		// an animation renders right away and vsync paces it (waiting for an event first made frames uneven), busy work keeps ~60 fps
+		// vsync paces animations, waiting for an event first made frames uneven
 		const bool animating = dirty || ui.wantsRedraw();
 		const int sinceMs = int((SDL_GetTicksNS() - last) / 1'000'000);
 		const int waitMs = animating ? std::max(0, (vsync ? 4 : 16) - sinceMs) : app.busy() ? 16 : 1000;
@@ -560,7 +552,6 @@ int main(int argc, char **argv)
 						in.touch = e.motion.which == SDL_TOUCH_MOUSEID;
 						break;
 					case SDL_EVENT_WINDOW_MOUSE_LEAVE:
-						// pointer left the window, nothing stays hovered (kept while dragging)
 						if (!in.down[0] && !in.down[1] && !in.down[2])
 						{
 							in.mx = in.my = -1e6f;
@@ -614,7 +605,7 @@ int main(int argc, char **argv)
 							dropped.emplace_back(e.drop.data);
 						}
 						break;
-					case SDL_EVENT_DROP_TEXT: // a picture or link dragged from a browser
+					case SDL_EVENT_DROP_TEXT:
 						if (e.drop.data)
 						{
 							for (std::string &link : findLinks(e.drop.data))
@@ -649,7 +640,6 @@ int main(int argc, char **argv)
 							if (e.type == SDL_EVENT_FINGER_DOWN && fingers.empty())
 							{
 								edgeSwipeActive = false;
-								// android sidebar: swipe right from the left edge
 								if (wx <= 32 || e.tfinger.x <= 0.03f)
 								{
 									edgeSwipeActive = true;
@@ -710,11 +700,11 @@ int main(int argc, char **argv)
 		}
 		dirty = false;
 
-		in.mods = SDL_GetModState(); // ctrl/shift held while clicking, also when pressed before focus
+		in.mods = SDL_GetModState();
 		const Uint64 frameStart = SDL_GetTicksNS();
 #ifdef SDL_PLATFORM_ANDROID
 		navigationInsets(window, pw / scale, ph / scale, app.chrome());
-		app.chrome().navBar = false; // the viewer asks for it again while its controls show
+		app.chrome().navBar = false;
 #endif
 		runFrame(renderer, app, ui, in, window, pw / scale, ph / scale, dt);
 #ifdef SDL_PLATFORM_ANDROID
@@ -732,12 +722,12 @@ int main(int argc, char **argv)
 		}
 #endif
 		app.chrome().scrollbars = ui.scrollbars();
-		const Uint64 frameNs = SDL_GetTicksNS() - frameStart; // own work, without vsync
+		const Uint64 frameNs = SDL_GetTicksNS() - frameStart;
 		SDL_RenderPresent(renderer);
-		static const Uint64 slowFrameNs = Uint64(std::max(1, SDL_getenv("CG_SLOW_FRAME_MS") ? std::atoi(SDL_getenv("CG_SLOW_FRAME_MS")) : 100)) * 1'000'000; // CG_SLOW_FRAME_MS threshold
+		static const Uint64 slowFrameNs = Uint64(std::max(1, SDL_getenv("CG_SLOW_FRAME_MS") ? std::atoi(SDL_getenv("CG_SLOW_FRAME_MS")) : 100)) * 1'000'000;
 		if (frameNs > slowFrameNs)
 		{
-			log::warn("perf", "slow frame: " + std::to_string(frameNs / 1'000'000) + " ms"); // logs when and how long the UI stood still
+			log::warn("perf", "slow frame: " + std::to_string(frameNs / 1'000'000) + " ms");
 		}
 		in.pressed[0] = in.pressed[1] = in.pressed[2] = false;
 		in.released[0] = in.released[1] = in.released[2] = false;
@@ -746,7 +736,6 @@ int main(int argc, char **argv)
 		in.keys.clear();
 		in.moved = false;
 
-		// cursor
 		SDL_SystemCursor c = ui.cursor();
 		if (c == SDL_SYSTEM_CURSOR_COUNT)
 		{
@@ -766,7 +755,7 @@ int main(int argc, char **argv)
 			bool onEdge = false;
 #ifndef SDL_PLATFORM_ANDROID
 			{
-				// on a window edge SDL shows its own resize cursor (it knows tiled and maximized states), leave it alone
+				// SDL shows its own resize cursor on window edges
 				float mx = 0, my = 0;
 				SDL_GetMouseState(&mx, &my);
 				const SDL_Point p{int(mx), int(my)};
@@ -784,14 +773,12 @@ int main(int argc, char **argv)
 			}
 		}
 
-		// text input (IME, on-screen keyboard)
 		if (ui.textInputActive() != textInput)
 		{
 			textInput = ui.textInputActive();
 			textInput ? SDL_StartTextInput(window) : SDL_StopTextInput(window);
 		}
 
-		// automation
 		const double elapsedMs = double(nowNs - start) / 1e6;
 		if (opt.openFirst && !openedFirst && elapsedMs > 1500)
 		{
@@ -818,7 +805,6 @@ int main(int argc, char **argv)
 		}
 	}
 
-	// remember the window
 	auto &s = app.settings();
 	s.windowMaximized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0;
 	if (!s.windowMaximized && opt.width == 0)
@@ -829,7 +815,7 @@ int main(int argc, char **argv)
 	{
 		s.save();
 	}
-	SDL_HideWindow(window); // the shutdown below must not look like a frozen window
+	SDL_HideWindow(window);
 	for (auto &[k, c] : cursors)
 	{
 		SDL_DestroyCursor(c);

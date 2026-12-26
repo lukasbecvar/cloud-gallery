@@ -98,7 +98,6 @@ namespace cg
 				return false;
 			}
 		}
-		// permanent provider rejections are not repeated
 		if (has(e, "not accepted") || (has(e, "rejected") && !has(e, "rate limited") && !has(e, "429")))
 		{
 			return false;
@@ -114,7 +113,6 @@ namespace cg
 
 	std::vector<std::string> SyncService::targetHosts() const
 	{
-		// only enabled hosts get new copies, disabled ones keep theirs
 		const std::vector<std::string> all = m_registry.photoHostIds();
 		std::vector<std::string> out;
 		for (const std::string &h : m_photoHosts)
@@ -135,7 +133,7 @@ namespace cg
 		{
 			if (linkOnly(img.id))
 			{
-				continue; // kept at its link by choice, no host copies to check or add
+				continue;
 			}
 			if (isVideoMime(img.mime))
 			{
@@ -143,7 +141,7 @@ namespace cg
 			}
 			else
 			{
-				m_queue.restoreCache(img, true); // async in UploadQueue: check every host copy, cache the best, never blocks the UI
+				m_queue.restoreCache(img, true);
 				checkPhoto(img, photoHosts, report);
 			}
 		}
@@ -201,7 +199,7 @@ namespace cg
 			const ImageHostRow *old = it != hosts.end() ? &*it : nullptr;
 			if (old && old->status == HostStatus::Skipped && copies >= UploadQueue::kMinCopies)
 			{
-				++report.skipped; // too large or cleared, safe on enough other hosts
+				++report.skipped;
 				continue;
 			}
 			wasComplete = false;
@@ -232,7 +230,6 @@ namespace cg
 		{
 			++report.complete;
 		}
-		// UploadQueue restores the original from a host copy before uploading
 		if (needsSource && !localPhotoSource(img, m_loader) && std::none_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return copyPresent(h); }))
 		{
 			record(report, img, {}, "source", "original is not cached, staged, or available on any host");
@@ -293,7 +290,6 @@ namespace cg
 		}
 		else if (localVideoSource(img, m_loader).empty())
 		{
-			// missing part needs a local original, remote-only videos are not downloaded for it
 			record(report, img, hostId, "source", "video original is not staged or cached locally; remote-only videos are not downloaded for re-upload; parts=" + std::to_string(missingParts));
 		}
 	}

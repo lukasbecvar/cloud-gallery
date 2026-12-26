@@ -40,7 +40,7 @@ namespace cg
 		bool empty() const { return w <= 0 || h <= 0; }
 	};
 
-	SDL_Surface *createAppIconSurface(int px); // caller owns, from embedded assets/icons/app.svg
+	SDL_Surface *createAppIconSurface(int px);
 
 	enum class FontWeight { Regular, SemiBold };
 	class Font;
@@ -59,11 +59,11 @@ namespace cg
 			void strokeRect(const Rect &r, Color c, float radius = 0, float width = 1);
 			void gradientV(const Rect &r, Color top, Color bottom);
 			void gradientH(const Rect &r, Color left, Color right);
-			void ring(float cx, float cy, float radius, float thickness, float startTurns, float sweepTurns, Color c); // arc in turns (1 = full circle), clockwise from 12 o'clock
+			void ring(float cx, float cy, float radius, float thickness, float startTurns, float sweepTurns, Color c);
 			void shadow(const Rect &r, float radius, float spread, Color c);
 			void line(float x1, float y1, float x2, float y2, Color c, float width = 1);
 			float textWidth(FontWeight w, float size, std::string_view s);
-			float readable(float size) const { return (size < 13.f ? size + 1.f : size) * m_textScale; } // small text drawn a pixel larger, the text size setting scales all of it
+			float readable(float size) const { return (size < 13.f ? size + 1.f : size) * m_textScale; }
 			void setTextScale(float s) { m_textScale = std::clamp(s, 0.8f, 1.4f); }
 			float lineHeight(float size) const { return readable(size) * 1.3f; }
 			void text(FontWeight w, float size, float x, float y, std::string_view s, Color c);

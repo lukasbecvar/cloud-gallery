@@ -14,7 +14,6 @@ IMAGE=${IMAGE:-cloud-gallery-compiler}
 JOBS=${JOBS:-2}
 VERSION=${VERSION:-$(sed -n 's/^project(CloudGallery VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)}
 
-# inside the container
 if [ "${1:-}" = "--inside" ]; then
     shift
     cg_mark step "build cg_tests"
@@ -25,12 +24,10 @@ if [ "${1:-}" = "--inside" ]; then
     exit 0
 fi
 
-# on the host
 if ! docker image inspect "$IMAGE:linux" >/dev/null 2>&1; then
     cg_warn "compiler image $IMAGE:linux is missing; building it first (takes a few minutes)"
     ./build.sh image linux
 fi
-# docker refuses --cpus above the machine's CPU count
 cpus=$(awk -v want="${CPUS:-1.5}" -v have="$(nproc)" 'BEGIN { print (want + 0 > have + 0) ? have : want }')
 cg_step "unit tests (offline)"
 cg_info "${CG_DIM}limits: JOBS=$JOBS CPUS=$cpus MEM=${MEM:-4g} · no network · image $IMAGE:linux${CG_RESET}"

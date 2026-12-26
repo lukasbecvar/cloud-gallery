@@ -10,7 +10,7 @@
 namespace cg
 {
 	HostError errorFromHttp(const std::string &host, const HttpResponse &r);
-	bool isTypeRejection(const std::string &error); // host refused the file type, any provider
+	bool isTypeRejection(const std::string &error);
 	class PixhostProvider final : public HostProvider
 	{
 		public:
@@ -41,7 +41,7 @@ namespace cg
 			static std::string parseCsrfToken(const std::string &homeHtml);
 			static RemoteGallery parseTokenResponse(const std::string &json, bool isGallery);
 			static UploadedImage parseUploadResponse(const std::string &json);
-			static bool galleryFull(const std::string &json); // error 199: 500 images per gallery
+			static bool galleryFull(const std::string &json);
 			static std::vector<std::pair<std::string, std::string>> parseGalleryPage(const std::string &html);
 			static std::string parseImagePage(const std::string &html);
 
@@ -88,11 +88,10 @@ namespace cg
 			std::string m_csrf;
 	};
 
-	// video parts only, uploaded as "<id>.part" files
 	class CatboxProvider final : public HostProvider
 	{
 		public:
-			static constexpr int64_t kMaxFileSize = 190 * 1024 * 1024 + 1024; // a full part plus room for the unique marker
+			static constexpr int64_t kMaxFileSize = 190 * 1024 * 1024 + 1024;
 			std::string id() const override { return kVideoHostId; }
 			std::string displayName() const override { return "Catbox"; }
 			bool supportsGalleries() const override { return false; }
@@ -113,9 +112,9 @@ namespace cg
 		public:
 			ProviderRegistry();
 			const std::vector<std::unique_ptr<HostProvider>> &all() const { return m_providers; }
-			std::vector<std::string> photoHostIds() const; // registration order
+			std::vector<std::string> photoHostIds() const;
 			HostProvider *get(const std::string &id) const;
-			HostProvider *photoHost(const std::string &id) const; // nullptr for unknown and video-only hosts
+			HostProvider *photoHost(const std::string &id) const;
 			HostProvider *videoHost() const { return get(kVideoHostId); }
 			void replaceProvider(std::unique_ptr<HostProvider> provider);
 			void setRating(ContentRating r);

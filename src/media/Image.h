@@ -39,19 +39,13 @@ namespace cg
 	Bytes stripJpegMetadata(const Bytes &jpeg);
 	Bytes stripPngMetadata(const Bytes &png);
 
-	/**
-	  unique upload copy: same picture, other bytes, so every upload has its own checksum
-	   jpeg: comment segment right after SOI
-	   png: private ancillary chunk right before IEND
-	   other formats: false, nothing changes
-	 */
 	bool addUniqueMarker(const Bytes &in, Bytes &out);
-	bool stripUniqueMarker(Bytes &b); // exact inverse of addUniqueMarker, false if there is none
-	Bytes newUniqueMarker(); // "CGUQ" + 16 random bytes
+	bool stripUniqueMarker(Bytes &b);
+	Bytes newUniqueMarker();
 
 	struct ImportOptions
 	{
-		int64_t maxBytes = 10'000'000; // largest limit of the target hosts
+		int64_t maxBytes = 10'000'000;
 		bool stripMetadata = true;
 	};
 
@@ -61,7 +55,7 @@ namespace cg
 		std::string error;
 		std::string stagedPath;
 		std::string originalFilename;
-		std::string sha256; // of the staged bytes, hosts must serve these back
+		std::string sha256;
 		std::string mime;
 		int width = 0, height = 0;
 		int64_t sizeBytes = 0;

@@ -29,7 +29,6 @@ import java.io.OutputStream;
 // android app entrypoint
 public class CloudGalleryActivity extends SDLActivity
 {
-    // safe area = status bar, navigation bar and notch only, without the gesture margins sdl adds
     static class Surface extends SDLSurface
     {
         Surface(Context context)
@@ -62,14 +61,11 @@ public class CloudGalleryActivity extends SDLActivity
         return new Surface(context);
     }
 
-    // app colors of the bars, the navigation bar over the full screen viewer is dark and see-through instead
     private static int sBarsColor = 0xff000000;
     private static boolean sBarsLight = false;
 
-    // full screen viewer: the navigation bar is shown with its controls, sdl must not hide it again
     private static boolean sNavShown = false;
 
-    // called from native code: bars in the app background color, dark icons on a light background
     public static void setSystemBars(final int argb, final boolean light)
     {
         final Activity activity = mSingleton;
@@ -98,7 +94,6 @@ public class CloudGalleryActivity extends SDLActivity
         });
     }
 
-    // navigation bar in the app colors, over the full screen viewer dark and see-through with light icons
     private static void navigationBarColors(Window w)
     {
         boolean overPhoto = sNavShown && mFullscreenModeActive;
@@ -106,7 +101,6 @@ public class CloudGalleryActivity extends SDLActivity
         barsAppearance(w, !overPhoto && sBarsLight, View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR, Build.VERSION.SDK_INT >= 30 ? WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0);
     }
 
-    // dark icons on a light bar: old flag before android 11, insets controller from it on
     private static void barsAppearance(Window w, boolean light, int oldFlag, int appearance)
     {
         if (Build.VERSION.SDK_INT >= 30)
@@ -125,7 +119,6 @@ public class CloudGalleryActivity extends SDLActivity
         }
     }
 
-    // called from native code: in full screen the navigation bar slides in over the photo (layout stays), or hides again
     public static void setNavigationBar(final boolean shown)
     {
         final Activity activity = mSingleton;
@@ -157,7 +150,6 @@ public class CloudGalleryActivity extends SDLActivity
     private static final int FULLSCREEN_FLAGS = View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
     private static final int HIDDEN_FLAGS = View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.INVISIBLE;
 
-    // bars that show in full screen hide again after 2 s, checked when it runs: the viewer may be closed by then
     private final Runnable mRehideBars = () ->
     {
         Window w = getWindow();
@@ -167,7 +159,6 @@ public class CloudGalleryActivity extends SDLActivity
         }
     };
 
-    // replaces the sdl handler, its delayed hide also ran after full screen ended and took the bars from the file list
     @Override
     public void onSystemUiVisibilityChange(int visibility)
     {
@@ -185,7 +176,6 @@ public class CloudGalleryActivity extends SDLActivity
         }
     }
 
-    // called from native code on a worker thread: copies a finished file into the public Download folder (optional subfolder)
     public static boolean saveToDownloads(String source, String folder, String name, String mime)
     {
         final Activity activity = mSingleton;
@@ -222,7 +212,6 @@ public class CloudGalleryActivity extends SDLActivity
                 resolver.update(uri, values, null, null);
                 return true;
             }
-            // android 9: plain file in the public folder, needs the storage permission
             if (activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED)
             {
                 activity.runOnUiThread(() -> activity.requestPermissions(new String[] {Manifest.permission.WRITE_EXTERNAL_STORAGE}, 7301));
