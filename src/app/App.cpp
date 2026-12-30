@@ -1073,7 +1073,7 @@ namespace cg
 		return g.id;
 	}
 
-	void App::addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly, bool replace)
+	void App::addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly)
 	{
 		if (galleryId.empty() || paths.empty())
 		{
@@ -1084,13 +1084,13 @@ namespace cg
 		std::map<std::string, std::vector<std::string>> existing;
 		for (const ImageRow &img : m_db.images(galleryId))
 		{
-			if (replace)
+			if (isVideoMime(img.mime))
 			{
-				existing[toLower(img.originalFilename)].push_back(img.id);
+				taken.insert(toLower(img.originalFilename));
 			}
 			else
 			{
-				taken.insert(toLower(img.originalFilename));
+				existing[toLower(img.originalFilename)].push_back(img.id);
 			}
 		}
 		for (const auto &[imageId, rows] : m_db.imageHostsForGallery(galleryId))
@@ -3029,7 +3029,7 @@ namespace cg
 		}
 		const std::string gid = existing->id;
 		selectGallery(gid);
-		addFiles(gid, files, false, false);
+		addFiles(gid, files);
 	}
 
 	void App::chooseImportFolder()

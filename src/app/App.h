@@ -112,7 +112,7 @@ namespace cg
 			Chrome &chrome() { return m_chrome; }
 			Settings &settings() { return m_settings; }
 			std::string createGallery(const std::string &name);
-			void addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly = false, bool replace = true);
+			void addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly = false);
 			bool exportLibrary(const std::string &path, bool secrets, std::string *message);
 			bool importLibrary(const std::string &path, std::string *message);
 			void openViewer(int index, bool present = false);
