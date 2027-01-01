@@ -563,6 +563,7 @@ namespace cg
 	App::~App()
 	{
 		*m_alive = false;
+		*m_videoChecks.cancel = true;
 		HttpSession::abortAll();
 		if (m_settingsSaveAt)
 		{
@@ -578,6 +579,7 @@ namespace cg
 		}
 		*m_alive = false;
 		m_importPool.reset();
+		m_videoCheckPool.reset();
 		m_preparePool.reset();
 		m_queue.reset();
 		m_loader.reset();
@@ -623,6 +625,7 @@ namespace cg
 		};
 		m_preparePool = std::make_unique<ThreadPool>(2, false, true);
 		m_importPool = std::make_unique<ThreadPool>(2, false, true);
+		m_videoCheckPool = std::make_unique<ThreadPool>(2, false, true);
 		m_queue->cachedOriginal = [this](const std::string &sha)
 		{
 			return m_loader->fullPath(sha);
@@ -760,7 +763,7 @@ namespace cg
 	bool App::busy() const
 	{
 		const bool restoring = std::any_of(m_videoRestores.begin(), m_videoRestores.end(), [](const auto &kv) { return kv.second->state == VideoRestore::State::Running && kv.second->downloading(); });
-		return restoring || !m_downloadVideos.empty() || m_queue->busy() || m_importing > 0 || m_listingFolders > 0 || m_viewer.playing || m_viewer.slideshow
+		return restoring || m_videoChecks.left > 0 || !m_downloadVideos.empty() || m_queue->busy() || m_importing > 0 || m_listingFolders > 0 || m_viewer.playing || m_viewer.slideshow
 			|| std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
 	}
 
@@ -1912,6 +1915,7 @@ namespace cg
 
 	void App::cancelAllDownloads()
 	{
+		cancelVideoChecks();
 		m_downloadVideos.clear();
 		m_queue->dropRestore({});
 		std::vector<const VideoRestore *> running = runningDownloads();
@@ -1970,7 +1974,117 @@ namespace cg
 		});
 	}
 
-	void App::syncAll()
+	int App::checkVideos(const std::vector<ImageRow> &images)
+	{
+		if (m_videoChecks.left == 0)
+		{
+			m_videoChecks = {};
+		}
+		int added = 0;
+		for (const ImageRow &img : images)
+		{
+			if (!isVideoMime(img.mime) || !m_videoChecks.ids.insert(img.id).second)
+			{
+				continue;
+			}
+			++added;
+			++m_videoChecks.left;
+			m_videoCheckPool->submit([this, alive = m_alive, cancel = m_videoChecks.cancel, loader = m_loader.get(), job = makeVideoCheck(m_db, *m_loader, img)]
+			{
+				if (*cancel)
+				{
+					return;
+				}
+				VideoCheckResult result = runVideoCheck(job, *loader, *cancel);
+				MainQueue::post([this, alive, cancel, job, result = std::move(result)]
+				{
+					if (*alive && !*cancel)
+					{
+						finishVideoCheck(job, result);
+					}
+				});
+			});
+		}
+		return added;
+	}
+
+	void App::cancelVideoChecks()
+	{
+		*m_videoChecks.cancel = true;
+		m_videoCheckPool->clearPending();
+		m_videoChecks = {};
+	}
+
+	void App::finishVideoCheck(const VideoCheckJob &job, const VideoCheckResult &result)
+	{
+		VideoChecks &c = m_videoChecks;
+		const std::string &id = job.image.id;
+		--c.left;
+		++c.videos;
+		c.ids.erase(id);
+		c.gone += int(result.gone.size());
+		c.requeued += job.localPath.empty() ? 0 : int(result.gone.size());
+		c.unknown += result.unknown;
+		c.hostDown = result.hostDown ? c.hostDown + 1 : result.present.empty() ? c.hostDown : 0;
+		for (const auto &p : result.gone)
+		{
+			log::fail("sync", "media=\"" + job.image.originalFilename + "\" id=" + id + " phase=verify part=" + p.partId + " error=" + p.problem + " url=" + p.url);
+		}
+		if (result.posterAdded)
+		{
+			++c.posters;
+			retryTexture(id, 256);
+			retryTexture(id, 512);
+		}
+		else if (!result.posterError.empty())
+		{
+			++c.posterErrors;
+			log::warn("sync", "no thumbnail for " + job.image.originalFilename + ": " + result.posterError);
+		}
+		if (applyVideoCheck(m_db, job, result))
+		{
+			refreshImage(id);
+			m_galleriesDirty = true;
+			m_lastStats = 0;
+			m_queue->kick();
+		}
+		if (c.hostDown >= 3)
+		{
+			cancelVideoChecks();
+			toast("The video host cannot be reached, the check of the videos was stopped. Try it again later.");
+			return;
+		}
+		if (c.left > 0)
+		{
+			return;
+		}
+		const int lost = c.gone - c.requeued;
+		std::string msg = std::to_string(c.videos) + (c.videos == 1 ? " video checked" : " videos checked");
+		msg += c.gone == 0 && c.unknown == 0 ? ": every part is available" : "";
+		if (c.requeued > 0)
+		{
+			msg += "\n" + std::to_string(c.requeued) + (c.requeued == 1 ? " missing part is" : " missing parts are") + " uploaded again";
+		}
+		if (lost > 0)
+		{
+			msg += "\n" + std::to_string(lost) + (lost == 1 ? " part is" : " parts are") + " gone and not stored on this computer – " + log::failedLogPath();
+		}
+		if (c.unknown > 0)
+		{
+			msg += "\n" + std::to_string(c.unknown) + (c.unknown == 1 ? " part" : " parts") + " could not be checked now";
+		}
+		if (c.posters > 0)
+		{
+			msg += "\n" + std::to_string(c.posters) + (c.posters == 1 ? " thumbnail" : " thumbnails") + " added";
+		}
+		if (c.posterErrors > 0)
+		{
+			msg += "\n" + std::to_string(c.posterErrors) + (c.posterErrors == 1 ? " thumbnail" : " thumbnails") + " could not be made";
+		}
+		toast(msg);
+	}
+
+	void App::syncAll(const std::string &galleryId)
 	{
 		if (!m_registry || !m_loader || !m_queue)
 		{
@@ -1978,7 +2092,8 @@ namespace cg
 		}
 		SyncService sync(m_db, *m_registry, *m_loader, *m_queue);
 		sync.setPhotoHosts(m_settings.enabledInOrder());
-		const SyncReport report = sync.checkAndQueue();
+		const SyncReport report = sync.checkAndQueue(galleryId);
+		checkVideos(galleryId.empty() ? m_db.allImages() : m_db.images(galleryId));
 		reloadImages();
 		reloadGalleries();
 		m_galleriesDirty = m_imagesDirty = true;
@@ -1992,16 +2107,18 @@ namespace cg
 		toast(msg);
 	}
 
-	void App::downloadAll()
+	void App::downloadAll(const std::string &galleryId)
 	{
 		if (!m_loader || !m_queue || m_downloadScanning)
 		{
 			return;
 		}
 		m_downloadScanning = true;
+		std::vector<ImageRow> all = galleryId.empty() ? m_db.allImages() : m_db.images(galleryId);
+		const int checkedVideos = checkVideos(all);
 		ImageLoader *loader = m_loader.get();
 		auto alive = m_alive;
-		m_preparePool->submit([this, loader, alive, images = m_db.allImages(), videoCache = m_settings.videoCache]
+		m_preparePool->submit([this, loader, alive, checkedVideos, images = std::move(all), videoCache = m_settings.videoCache]
 		{
 			std::vector<ImageRow> photos;
 			std::vector<std::string> videos;
@@ -2034,24 +2151,25 @@ namespace cg
 					photos.push_back(img);
 				}
 			}
-			MainQueue::post([this, alive, photos = std::move(photos), videos = std::move(videos), missingBytes, cachedBytes, skippedVideos]
+			MainQueue::post([this, alive, photos = std::move(photos), videos = std::move(videos), missingBytes, cachedBytes, skippedVideos, checkedVideos]
 			{
 				if (!*alive)
 				{
 					return;
 				}
 				m_downloadScanning = false;
-				startDownloads(photos, videos, missingBytes, cachedBytes, skippedVideos);
+				startDownloads(photos, videos, missingBytes, cachedBytes, skippedVideos, checkedVideos);
 			});
 		});
 	}
 
-	void App::startDownloads(const std::vector<ImageRow> &photos, const std::vector<std::string> &videos, int64_t missingBytes, int64_t cachedBytes, int skippedVideos)
+	void App::startDownloads(const std::vector<ImageRow> &photos, const std::vector<std::string> &videos, int64_t missingBytes, int64_t cachedBytes, int skippedVideos, int checkedVideos)
 	{
 		const std::string videoNote = skippedVideos > 0 ? " · videos are not kept in the cache (Settings → Storage)" : "";
+		const std::string checkNote = checkedVideos > 0 ? "\nChecking " + std::to_string(checkedVideos) + (checkedVideos == 1 ? " video" : " videos") + " and getting missing thumbnails" : "";
 		if (photos.empty() && videos.empty())
 		{
-			toast("Everything is already in the cache" + videoNote);
+			toast("Everything is already in the cache" + videoNote + checkNote);
 			return;
 		}
 		const int64_t limit = int64_t(m_settings.cacheLimitMb) * 1024 * 1024;
@@ -2074,7 +2192,7 @@ namespace cg
 		{
 			what += (what.empty() ? "" : " and ") + std::to_string(v) + (v == 1 ? " video" : " videos");
 		}
-		toast("Downloading " + what + " into the cache (" + formatSize(missingBytes) + ")" + videoNote);
+		toast("Downloading " + what + " into the cache (" + formatSize(missingBytes) + ")" + videoNote + checkNote);
 	}
 
 	void App::setImageHostEnabled(const std::string &hostId, bool enabled)

@@ -233,7 +233,39 @@ namespace cg
 			int rotation = 0;
 			AVPacket *pkt = nullptr;
 			AVFrame *frame = nullptr;
+			AVIOContext *avio = nullptr;
+			std::shared_ptr<MediaSource> source;
+			int64_t ioPos = 0;
 			Scaler scaler;
+
+			static int ioRead(void *opaque, uint8_t *buf, int size)
+			{
+				auto *r = static_cast<Reader *>(opaque);
+				const int n = r->source->read(r->ioPos, buf, size);
+				if (n < 0)
+				{
+					return AVERROR(EIO);
+				}
+				r->ioPos += n;
+				return n > 0 ? n : AVERROR_EOF;
+			}
+
+			static int64_t ioSeek(void *opaque, int64_t offset, int whence)
+			{
+				auto *r = static_cast<Reader *>(opaque);
+				if (whence & AVSEEK_SIZE)
+				{
+					return r->source->size();
+				}
+				const int mode = whence & ~AVSEEK_FORCE;
+				const int64_t pos = mode == SEEK_SET ? offset : mode == SEEK_CUR ? r->ioPos + offset : mode == SEEK_END ? r->source->size() + offset : -1;
+				if (pos < 0)
+				{
+					return AVERROR(EINVAL);
+				}
+				r->ioPos = pos;
+				return pos;
+			}
 
 			~Reader()
 			{
@@ -250,12 +282,38 @@ namespace cg
 				{
 					avformat_close_input(&fmt);
 				}
+				if (avio)
+				{
+					av_freep(&avio->buffer);
+					avio_context_free(&avio);
+				}
 				vstream = astream = -1;
 			}
 
 			bool open(const std::string &path, bool needAudio, std::string *error)
 			{
-				int ret = avformat_open_input(&fmt, path.c_str(), nullptr, nullptr);
+				if (source)
+				{
+					constexpr int kIoBuffer = 256 * 1024;
+					auto *buffer = static_cast<uint8_t *>(av_malloc(kIoBuffer));
+					avio = buffer ? avio_alloc_context(buffer, kIoBuffer, 0, this, &Reader::ioRead, nullptr, &Reader::ioSeek) : nullptr;
+					fmt = avio ? avformat_alloc_context() : nullptr;
+					if (!fmt)
+					{
+						if (!avio)
+						{
+							av_free(buffer);
+						}
+						if (error)
+						{
+							*error = "out of memory";
+						}
+						return false;
+					}
+					fmt->pb = avio;
+					fmt->flags |= AVFMT_FLAG_CUSTOM_IO;
+				}
+				int ret = avformat_open_input(&fmt, source ? nullptr : path.c_str(), nullptr, nullptr);
 				if (ret < 0)
 				{
 					if (error)
@@ -525,9 +583,8 @@ namespace cg
 		return frameInterest(bmp) < 0.2f;
 	}
 
-	bool videoPoster(const std::string &path, int maxSide, Bitmap &out, std::string *error)
+	static bool findPoster(Reader &r, const std::string &path, int maxSide, Bitmap &out, std::string *error)
 	{
-		Reader r;
 		std::string why;
 		if (!r.open(path, false, &why))
 		{
@@ -579,10 +636,35 @@ namespace cg
 		}
 		if (!best.valid())
 		{
-			return videoFrameAt(path, 0.0, maxSide, out, error);
+			Picture pic;
+			if (!r.readAt(0.0, maxSide, pic, nullptr, &why))
+			{
+				if (error)
+				{
+					*error = why;
+				}
+				return false;
+			}
+			best.w = pic.w;
+			best.h = pic.h;
+			best.rgba = std::move(pic.rgba);
 		}
 		out = std::move(best);
 		return true;
+	}
+
+	bool videoPoster(const std::string &path, int maxSide, Bitmap &out, std::string *error)
+	{
+		Reader r;
+		return findPoster(r, path, maxSide, out, error);
+	}
+
+	bool videoPoster(std::shared_ptr<MediaSource> source, int maxSide, Bitmap &out, std::string *error)
+	{
+		av_log_set_level(AV_LOG_ERROR);
+		Reader r;
+		r.source = std::move(source);
+		return findPoster(r, {}, maxSide, out, error);
 	}
 
 	struct VideoPlayer::Impl

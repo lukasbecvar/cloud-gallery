@@ -7,6 +7,7 @@
 #include "sync/RemoteVideo.h"
 #include "sync/SyncService.h"
 #include "sync/UploadQueue.h"
+#include "sync/VideoCheck.h"
 #include "sync/VideoParts.h"
 #include <doctest.h>
 #include <SDL3/SDL.h>
@@ -1728,4 +1729,146 @@ TEST_CASE("an encrypted copy the host re-encoded is replaced by a smaller one")
 		Bytes plain;
 		CHECK(decryptPhoto(bytes, t.img.encKey, plain));
 	}
+}
+
+namespace
+{
+	struct RemoteVideoFixture
+	{
+		std::string dir = joinPath(std::string("/tmp"), "cg-video-check-" + newUuid());
+		Database db;
+		std::unique_ptr<ImageLoader> loader;
+		ImageRow video;
+		Bytes bytes;
+		std::vector<RemotePart> files;
+		std::map<std::string, long> answers;
+		std::map<std::string, int64_t> sizes;
+		std::atomic<bool> cancelled{false};
+		RemoteVideoFixture()
+		{
+			REQUIRE(makeDirs(dir));
+			REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+			loader = std::make_unique<ImageLoader>(joinPath(dir, "cache"), 64 * 1024 * 1024);
+			loader->setPosterDir(joinPath(dir, "posters"));
+			bytes = readFile(clip()).value_or(Bytes{});
+			files = splitToFiles(bytes, dir, int64_t(bytes.size() / 3 + 1));
+			video.galleryId = db.createGallery("Videos", {}).id;
+			video.originalFilename = "clip.mp4";
+			video.mime = "video/mp4";
+			video.sha256 = sha256Hex(bytes);
+			video.sizeBytes = int64_t(bytes.size());
+			std::vector<MediaPart> parts;
+			for (const RemotePart &f : files)
+			{
+				parts.push_back({{}, {}, int(parts.size()), f.offset, f.size, "sha"});
+			}
+			db.insertVideo(video, parts);
+			for (const MediaPart &p : db.mediaParts(video.id))
+			{
+				PartHostRow h = db.partHosts(p.id).front();
+				h.status = HostStatus::Ok;
+				h.url = files[size_t(p.partIndex)].url;
+				db.savePartHost(h);
+			}
+		}
+		~RemoteVideoFixture() { std::filesystem::remove_all(dir); }
+		VideoCheckResult check()
+		{
+			const VideoCheckJob job = makeVideoCheck(db, *loader, *db.image(video.id));
+			const VideoCheckResult r = runVideoCheck(job, *loader, cancelled, [this](const std::string &url, int64_t *size, bool *ranges)
+			{
+				HttpResponse a;
+				a.status = answers.count(url) ? answers[url] : 206;
+				*ranges = a.status == 206;
+				*size = sizes.count(url) ? sizes[url] : fileSize(url);
+				return a;
+			}, fileFetch());
+			applyVideoCheck(db, job, r);
+			return r;
+		}
+		std::string status(size_t part) const { return db.partHosts(db.mediaParts(video.id)[part].id).front().status; }
+	};
+}
+
+TEST_CASE("a remote video gets its thumbnail without being downloaded")
+{
+	RemoteVideoFixture t;
+	REQUIRE(t.files.size() == 3);
+	const VideoCheckResult r = t.check();
+	CHECK(r.present.size() == 3);
+	CHECK(r.gone.empty());
+	CHECK_MESSAGE(r.posterAdded, r.posterError);
+	CHECK(t.loader->hasPoster(t.video.sha256));
+	CHECK_FALSE(fileExists(t.loader->fullPath(t.video.sha256)));
+	CHECK(decodeImage(readFile(joinPath(t.dir, "posters/" + t.video.sha256 + "_256.jpg")).value_or(Bytes{})).valid());
+	CHECK_FALSE(t.check().posterAdded);
+}
+
+TEST_CASE("a missing video part is reported and comes back after an outage")
+{
+	RemoteVideoFixture t;
+	const std::string url = t.files[1].url;
+	t.answers[url] = 404;
+	const VideoCheckResult r = t.check();
+	CHECK(r.gone.size() == 1);
+	CHECK_FALSE(r.posterAdded);
+	CHECK_FALSE(r.posterError.empty());
+	CHECK(t.status(0) == HostStatus::Ok);
+	CHECK(t.status(1) == HostStatus::Failed);
+	CHECK(t.db.partHosts(t.db.mediaParts(t.video.id)[1].id).front().url == url);
+
+	ProviderRegistry registry;
+	UploadQueue queue(t.db, registry);
+	SyncService(t.db, registry, *t.loader, queue).checkAndQueue();
+	CHECK(t.status(1) == HostStatus::Failed);
+
+	t.answers.clear();
+	CHECK(t.check().posterAdded);
+	CHECK(t.status(1) == HostStatus::Ok);
+
+	t.sizes[url] = 5;
+	CHECK(t.check().gone.size() == 1);
+	CHECK(t.status(1) == HostStatus::Failed);
+}
+
+TEST_CASE("a missing part of a local video is uploaded again")
+{
+	RemoteVideoFixture t;
+	REQUIRE(writeFileAtomic(t.loader->fullPath(t.video.sha256), t.bytes));
+	t.answers[t.files[2].url] = 404;
+	const VideoCheckResult r = t.check();
+	CHECK(r.gone.size() == 1);
+	CHECK(r.posterAdded);
+	CHECK(t.status(1) == HostStatus::Ok);
+	CHECK(t.status(2) == HostStatus::Pending);
+}
+
+TEST_CASE("an unreachable video host changes nothing")
+{
+	for (const long answer : {0L, 200L, 403L, 429L, 503L})
+	{
+		RemoteVideoFixture t;
+		t.answers[t.files[0].url] = answer;
+		t.sizes[t.files[0].url] = 5;
+		const VideoCheckResult r = t.check();
+		CHECK(r.gone.empty());
+		CHECK((r.unknown > 0) == (answer != 200));
+		CHECK(r.hostDown == (answer == 0 || answer >= 429));
+		for (size_t i = 0; i < 3; ++i)
+		{
+			CHECK(t.status(i) == HostStatus::Ok);
+		}
+	}
+}
+
+TEST_CASE("sync can be limited to one gallery")
+{
+	RemoteVideoFixture t;
+	const std::string other = t.db.createGallery("Other", {}).id;
+	ProviderRegistry registry;
+	UploadQueue queue(t.db, registry);
+	SyncService sync(t.db, registry, *t.loader, queue);
+	CHECK(sync.checkAndQueue(other).checked == 0);
+	CHECK(sync.checkAndQueue(t.video.galleryId).checked == 1);
+	CHECK(sync.checkAndQueue().checked == 1);
 }

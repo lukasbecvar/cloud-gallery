@@ -8,6 +8,8 @@
 
 namespace cg
 {
+	class MediaSource;
+
 	struct VideoInfo
 	{
 		bool ok = false;
@@ -31,6 +33,7 @@ namespace cg
 	VideoInfo probeVideo(const std::string &path);
 	bool videoFrameAt(const std::string &path, double seconds, int maxSide, Bitmap &out, std::string *error = nullptr);
 	bool videoPoster(const std::string &path, int maxSide, Bitmap &out, std::string *error = nullptr);
+	bool videoPoster(std::shared_ptr<MediaSource> source, int maxSide, Bitmap &out, std::string *error = nullptr);
 	float frameInterest(const Bitmap &bmp); // 0 = blank (black, white, one colour) .. 1 = varied picture
 	bool isBlankFrame(const Bitmap &bmp);
 

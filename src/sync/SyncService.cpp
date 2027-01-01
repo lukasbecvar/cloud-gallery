@@ -125,11 +125,11 @@ namespace cg
 		return out.empty() ? all : out;
 	}
 
-	SyncReport SyncService::checkAndQueue()
+	SyncReport SyncService::checkAndQueue(const std::string &galleryId)
 	{
 		SyncReport report;
 		const std::vector<std::string> photoHosts = targetHosts();
-		for (const ImageRow &img : m_db.allImages())
+		for (const ImageRow &img : galleryId.empty() ? m_db.allImages() : m_db.images(galleryId))
 		{
 			if (linkOnly(img.id))
 			{
@@ -253,6 +253,7 @@ namespace cg
 			return;
 		}
 		const std::vector<PartHostRow> links = m_db.partHostsForImage(img.id);
+		const bool local = !localVideoSource(img, m_loader).empty();
 		int missingParts = 0;
 		for (const MediaPart &part : parts)
 		{
@@ -267,6 +268,10 @@ namespace cg
 			{
 				++report.alreadyPending;
 				continue;
+			}
+			if (old && !old->url.empty() && !local)
+			{
+				continue; // found gone by a video check, the next check tells whether it is back
 			}
 			if (old && (old->status == HostStatus::Failed || old->status == HostStatus::Skipped || (old->status == HostStatus::Ok && old->url.empty())))
 			{
@@ -288,7 +293,7 @@ namespace cg
 		{
 			++report.complete;
 		}
-		else if (localVideoSource(img, m_loader).empty())
+		else if (!local)
 		{
 			record(report, img, hostId, "source", "video original is not staged or cached locally; remote-only videos are not downloaded for re-upload; parts=" + std::to_string(missingParts));
 		}

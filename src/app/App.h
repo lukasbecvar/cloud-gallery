@@ -6,6 +6,7 @@
 #include "media/Video.h"
 #include "sync/ImageLoader.h"
 #include "sync/UploadQueue.h"
+#include "sync/VideoCheck.h"
 #include "ui/Ui.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
@@ -99,8 +100,10 @@ namespace cg
 			void frame(Ui &ui);
 			bool busy() const;
 			void openDrawer() { m_drawerOpen = true; }
-			void syncAll();
-			void downloadAll();
+			void syncAll(const std::string &galleryId = {});
+			void downloadAll(const std::string &galleryId = {});
+			int videoChecksLeft() const { return m_videoChecks.left; }
+			void cancelVideoChecks();
 			bool requestQuit();
 			bool quitConfirmed() const { return m_quit; }
 			void dropFiles(const std::vector<std::string> &paths);
@@ -189,7 +192,7 @@ namespace cg
 			bool videoRestoring(const std::string &imageId) const;
 			void expireVideoRestores();
 			void pumpVideoDownloads();
-			void startDownloads(const std::vector<ImageRow> &photos, const std::vector<std::string> &videos, int64_t missingBytes, int64_t cachedBytes, int skippedVideos);
+			void startDownloads(const std::vector<ImageRow> &photos, const std::vector<std::string> &videos, int64_t missingBytes, int64_t cachedBytes, int skippedVideos, int checkedVideos);
 			int downloadsWaiting() const { return m_queue->restoreBacklog() + int(m_downloadVideos.size()); }
 			std::shared_ptr<MediaSource> streamSource(const std::string &imageId);
 			void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play);
@@ -239,6 +242,16 @@ namespace cg
 			std::string m_downloadVideo;
 			bool m_downloadScanning = false;
 			std::map<std::string, std::vector<std::function<void(std::string source, std::string error)>>> m_videoSourceWaiters;
+			struct VideoChecks
+			{
+				std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
+				std::set<std::string> ids;
+				int left = 0, videos = 0, gone = 0, requeued = 0, unknown = 0, posters = 0, posterErrors = 0, hostDown = 0;
+			};
+			VideoChecks m_videoChecks;
+			std::unique_ptr<ThreadPool> m_videoCheckPool;
+			int checkVideos(const std::vector<ImageRow> &images);
+			void finishVideoCheck(const VideoCheckJob &job, const VideoCheckResult &result);
 			std::unique_ptr<ThreadPool> m_preparePool;
 			std::unique_ptr<ThreadPool> m_importPool;
 			std::deque<TexUpload> m_texUploads;

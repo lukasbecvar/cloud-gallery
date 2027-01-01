@@ -31,7 +31,7 @@ namespace cg
 			static constexpr int kReadAhead = 8;
 			static constexpr int kFetchThreads = 2;
 			using Fetch = std::function<bool(const std::string &url, int64_t first, int64_t last, std::vector<uint8_t> &out, const std::function<bool()> &cancelled)>;
-			RemotePartsSource(std::vector<RemotePart> parts, int64_t total, Fetch fetch = {});
+			RemotePartsSource(std::vector<RemotePart> parts, int64_t total, Fetch fetch = {}, int readAhead = kReadAhead);
 			~RemotePartsSource() override;
 			int64_t size() const override { return m_total; }
 			int read(int64_t offset, uint8_t *buf, int size) override;
@@ -47,6 +47,7 @@ namespace cg
 			std::vector<RemotePart> m_parts;
 			int64_t m_total;
 			Fetch m_fetch;
+			int m_readAhead;
 			std::unique_ptr<HttpSession> m_http;
 			std::mutex m_mutex;
 			std::condition_variable m_cv;

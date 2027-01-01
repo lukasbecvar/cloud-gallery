@@ -7,7 +7,7 @@
 
 namespace cg
 {
-	RemotePartsSource::RemotePartsSource(std::vector<RemotePart> parts, int64_t total, Fetch fetch): m_parts(std::move(parts)), m_total(total), m_fetch(std::move(fetch))
+	RemotePartsSource::RemotePartsSource(std::vector<RemotePart> parts, int64_t total, Fetch fetch, int readAhead): m_parts(std::move(parts)), m_total(total), m_fetch(std::move(fetch)), m_readAhead(readAhead)
 	{
 		std::sort(m_parts.begin(), m_parts.end(), [](const RemotePart &a, const RemotePart &b) { return a.offset < b.offset; });
 		if (!m_fetch)
@@ -25,7 +25,7 @@ namespace cg
 				return true;
 			};
 		}
-		for (int i = 0; i < kFetchThreads; ++i)
+		for (int i = 0; i < (m_readAhead > 0 ? kFetchThreads : 0); ++i)
 		{
 			m_prefetch.emplace_back([this] { prefetchLoop(); });
 		}
@@ -181,7 +181,7 @@ namespace cg
 		while (!m_cancelled)
 		{
 			int64_t next = -1;
-			for (int64_t i = m_wanted + 1; m_wanted >= 0 && i <= m_wanted + kReadAhead && i < blocks; ++i)
+			for (int64_t i = m_wanted + 1; m_wanted >= 0 && i <= m_wanted + m_readAhead && i < blocks; ++i)
 			{
 				if (!m_blocks.count(i) && !m_loading.count(i))
 				{
