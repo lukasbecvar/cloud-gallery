@@ -92,12 +92,12 @@ namespace cg
 			{
 				out.gone.push_back({p.partId, p.url, "removed from the host (HTTP " + std::to_string(r.status) + ")"});
 			}
-			// a 200 may be an error page, only a range answer tells the size of the file
-			else if (ranges && size >= 0 && size < p.size && !p.partId.empty())
+			// an emptied file answers a range with 200, any other short 200 may be an error page
+			else if (r.ok() && !p.partId.empty() && (size == 0 || (ranges && size > 0 && size < p.size)))
 			{
 				out.gone.push_back({p.partId, p.url, "the host has only " + std::to_string(size) + " of " + std::to_string(p.size) + " bytes"});
 			}
-			else if (r.ok())
+			else if (r.ok() && (p.partId.empty() || size >= p.size))
 			{
 				out.present.push_back({p.partId, p.url, {}});
 			}

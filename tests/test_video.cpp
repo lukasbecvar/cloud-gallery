@@ -1831,6 +1831,18 @@ TEST_CASE("a missing video part is reported and comes back after an outage")
 	CHECK(t.status(1) == HostStatus::Failed);
 }
 
+TEST_CASE("a part emptied on the host is not reported as available")
+{
+	RemoteVideoFixture t;
+	t.answers[t.files[0].url] = 200;
+	t.sizes[t.files[0].url] = 0;
+	const VideoCheckResult r = t.check();
+	CHECK(r.gone.size() == 1);
+	CHECK(r.present.size() == 2);
+	CHECK(t.status(0) == HostStatus::Failed);
+	CHECK(t.status(1) == HostStatus::Ok);
+}
+
 TEST_CASE("a missing part of a local video is uploaded again")
 {
 	RemoteVideoFixture t;
@@ -1852,7 +1864,7 @@ TEST_CASE("an unreachable video host changes nothing")
 		t.sizes[t.files[0].url] = 5;
 		const VideoCheckResult r = t.check();
 		CHECK(r.gone.empty());
-		CHECK((r.unknown > 0) == (answer != 200));
+		CHECK(r.unknown > 0);
 		CHECK(r.hostDown == (answer == 0 || answer >= 429));
 		for (size_t i = 0; i < 3; ++i)
 		{
