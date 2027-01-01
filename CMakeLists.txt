@@ -136,8 +136,10 @@ endif()
 
 if(CG_BUILD_TESTS AND NOT ANDROID AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
-    add_executable(cg_tests tests/test_main.cpp tests/test_hosts.cpp tests/test_core.cpp tests/test_video.cpp)
+    add_executable(cg_tests tests/test_main.cpp tests/test_hosts.cpp tests/test_core.cpp tests/test_video.cpp tests/test_ui.cpp
+        src/ui/Gfx.cpp src/ui/Font.cpp src/ui/Ui.cpp)
     target_include_directories(cg_tests PRIVATE third_party/doctest)
+    target_include_directories(cg_tests SYSTEM PRIVATE third_party/nanosvg)
     target_compile_definitions(cg_tests PRIVATE CG_FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(cg_tests PRIVATE cg_core)
     add_test(NAME unit COMMAND cg_tests)

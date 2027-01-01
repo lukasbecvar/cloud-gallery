@@ -78,7 +78,8 @@ namespace cg
 		{
 			m_active = 0;
 		}
-		if (m_active && in.down[0] && !m_longFired && time - m_pressTime > 0.4)
+		// time only runs while frames are drawn, a still finger sends no events
+		if (in.down[0] && !m_longFired && time - m_pressTime < 0.6)
 		{
 			redraw();
 		}
@@ -174,6 +175,7 @@ namespace cg
 			{
 				m_longFired = true;
 				h.longPressed = true;
+				h.rightClicked = in.touch;
 				redraw();
 			}
 			if (in.down[0] && movedFar && !m_dragStarted && (!in.touch || m_longFired))
@@ -186,10 +188,6 @@ namespace cg
 				h.clicked = true;
 			}
 			if (in.released[2] && hovering(r))
-			{
-				h.rightClicked = true;
-			}
-			if (in.released[0] && in.touch && m_longFired && !m_dragStarted && hovering(r))
 			{
 				h.rightClicked = true;
 			}
@@ -796,6 +794,7 @@ namespace cg
 	{
 		m_menu = std::move(items);
 		m_menuOpen = true;
+		m_menuPressed = false;
 		m_menuX = x;
 		m_menuY = y;
 		m_menuW = width;
@@ -831,6 +830,7 @@ namespace cg
 		g.strokeRect(r, t.border.alpha(a), 8);
 
 		const bool clickInside = r.contains(in.mx, in.my);
+		m_menuPressed = m_menuPressed || (m_menuOpenAtFrameStart && in.pressed[0]);
 		float y = r.y + pad;
 		std::function<void()> fire;
 		for (size_t i = 0; i < m_menu.size(); ++i)
@@ -843,7 +843,7 @@ namespace cg
 				continue;
 			}
 			const Rect ir{r.x + pad, y, r.w - 2 * pad, itemH};
-			const bool hov = m.enabled && ir.contains(in.mx, in.my);
+			const bool hov = m.enabled && ir.contains(in.mx, in.my) && (m_menuPressed || !in.touch);
 			if (hov)
 			{
 				g.fillRect(ir, t.hover, 5);
@@ -859,7 +859,7 @@ namespace cg
 				g.icon(m.icon, {ir.x + 8, ir.cy() - 8, 16, 16}, m.danger ? t.danger : t.textDim);
 			}
 			g.textIn(FontWeight::Regular, 14, {ir.x + 34, ir.y, ir.w - 40, ir.h}, m.label, fg);
-			if (hov && in.released[0] && m_menuOpenAtFrameStart && time - m_menuOpenedAt > 0.15)
+			if (hov && in.released[0] && m_menuPressed && time - m_menuOpenedAt > 0.15)
 			{
 				fire = m.action;
 			}

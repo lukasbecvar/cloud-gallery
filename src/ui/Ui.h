@@ -179,7 +179,7 @@ namespace cg
 			size_t m_caret = 0, m_anchor = 0;
 			float m_textScroll = 0;
 			double m_caretBlink = 0;
-			bool m_menuOpen = false, m_menuOpenAtFrameStart = false;
+			bool m_menuOpen = false, m_menuOpenAtFrameStart = false, m_menuPressed = false;
 			float m_menuX = 0, m_menuY = 0, m_menuW = 240;
 			std::vector<MenuItem> m_menu;
 			double m_menuOpenedAt = 0;

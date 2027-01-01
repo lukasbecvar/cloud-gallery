@@ -581,6 +581,7 @@ namespace cg
 			{
 				if (canReorder)
 				{
+					ui.closeMenu();
 					drag = {};
 					drag.active = true;
 					drag.gallery = true;
@@ -1269,6 +1270,7 @@ namespace cg
 		}
 		if (app.imageSort() == "custom" && !app.virtualView() && ((h.longPressed && !ui.in.touch) || h.dragStarted))
 		{
+			ui.closeMenu();
 			app.m_drag = {};
 			app.m_drag.active = true;
 			app.m_drag.from = app.m_drag.to = index;
@@ -1494,6 +1496,7 @@ namespace cg
 			}
 			if (app.imageSort() == "custom" && !app.virtualView() && ((h.longPressed && !ui.in.touch) || h.dragStarted))
 			{
+				ui.closeMenu();
 				drag = {};
 				drag.active = true;
 				drag.from = drag.to = i;
