@@ -20,6 +20,7 @@ namespace cg
 			bool darkTheme = true;
 			bool stripMetadata = true;
 			bool adultContent = false;
+			bool encryptPhotos = false;
 			bool imageDock = true;
 			bool uploadsPaused = false;
 			bool videoCache = false;

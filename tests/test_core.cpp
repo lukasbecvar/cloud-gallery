@@ -3,6 +3,7 @@
 #include "core/Tasks.h"
 #include "core/Util.h"
 #include "db/Database.h"
+#include "media/Cipher.h"
 #include "media/Image.h"
 #include "net/Http.h"
 #include "sync/ImageLoader.h"
@@ -524,7 +525,7 @@ TEST_CASE("split-part storage for videos")
 	Database db;
 	std::string err;
 	REQUIRE(db.open(dir.file("video.sqlite"), &err));
-	CHECK(Database::kSchemaVersion == 7);
+	CHECK(Database::kSchemaVersion == 8);
 
 	const auto g = db.createGallery("Videos", {});
 	ImageRow video;
@@ -655,7 +656,7 @@ TEST_CASE("schema v5 turns size refusals of images already on 2 hosts into skipp
 			}
 			db.saveImageHost(h);
 		}
-		REQUIRE(sqlite3_exec(db.handle(), "UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK);
+		REQUIRE(sqlite3_exec(db.handle(), "ALTER TABLE images DROP COLUMN enc_key; UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK);
 	}
 	Database db;
 	REQUIRE(db.open(dir.file("t.sqlite"), nullptr));
@@ -870,7 +871,7 @@ TEST_CASE("split-video export / import round trip")
 
 	int count = 0;
 	const Json exported = a.exportData(true, &count);
-	CHECK(exported["version"] == Database::kExportVersion);
+	CHECK(exported["version"] == 2);
 	CHECK(exported["schema"] == Database::kSchemaVersion);
 	CHECK(count == 1);
 	REQUIRE(exported["galleries"].is_array());
@@ -946,7 +947,7 @@ TEST_CASE("schema v5 removes Catbox photo copies and keeps video parts")
 		videoId = video.id;
 		partId = db.mediaParts(video.id).front().id;
 		CHECK(db.ensureImageHost(video.id, "pixhost"));
-		REQUIRE(sqlite3_exec(db.handle(), "UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK);
+		REQUIRE(sqlite3_exec(db.handle(), "ALTER TABLE images DROP COLUMN enc_key; UPDATE schema_version SET v = 4", nullptr, nullptr, nullptr) == SQLITE_OK);
 	}
 
 	Database db;
@@ -1267,4 +1268,115 @@ TEST_CASE("links in pasted text")
 	CHECK(findLinks("(see https://a.com/x.jpg).") == std::vector<std::string>{"https://a.com/x.jpg"});
 	CHECK(findLinks("https://en.wikipedia.org/wiki/Foo_(bar), ok") == std::vector<std::string>{"https://en.wikipedia.org/wiki/Foo_(bar)"});
 	CHECK(findLinks("<a href=\"https://x.org/p?a=1&amp;b=2\">") == std::vector<std::string>{"https://x.org/p?a=1&b=2"});
+}
+
+TEST_CASE("encrypted photos are noise that only their key opens")
+{
+	const std::string key = newPhotoKey(), other = newPhotoKey();
+	REQUIRE(key.size() == 64);
+	CHECK(key != other);
+	for (const size_t size : {size_t(1), size_t(2), size_t(3), size_t(12'251), size_t(12'252), size_t(12'253), size_t(65'535), size_t(1'000'003)})
+	{
+		Bytes original(size);
+		for (size_t i = 0; i < size; ++i)
+		{
+			original[i] = uint8_t(i * 31 + i / 256);
+		}
+		Bytes picture, again, plain;
+		REQUIRE(encryptPhoto(original, key, picture));
+		REQUIRE(encryptPhoto(original, key, again));
+		CHECK(picture != again);
+		CHECK(detectFormat(picture) == ImageFormat::Png);
+		CHECK(picture.size() < size + 16 * 1024);
+		REQUIRE(decryptPhoto(picture, key, plain));
+		CHECK(plain == original);
+		CHECK_FALSE(decryptPhoto(picture, other, plain));
+		CHECK_FALSE(decryptPhoto(picture, "", plain));
+		CHECK(decryptPhoto(encodePng(decodeImage(picture)), key, plain));
+		CHECK(plain == original);
+		CHECK_FALSE(decryptPhoto(encodeJpeg(decodeImage(picture), 95), key, plain));
+	}
+	Bytes out;
+	CHECK_FALSE(encryptPhoto({1, 2, 3}, "", out));
+	CHECK_FALSE(encryptPhoto({1, 2, 3}, std::string(64, 'x'), out));
+}
+
+TEST_CASE("an encrypted host copy restores the exact original")
+{
+	TempDir dir;
+	const Bytes original = encodeJpeg(gradient(200, 100), 90);
+	const std::string key = newPhotoKey(), sha = sha256Hex(original);
+	Bytes picture;
+	REQUIRE(encryptPhoto(original, key, picture));
+	for (const bool intact : {true, false})
+	{
+		FileServer server(intact ? picture : encodeJpeg(decodeImage(picture), 90), 3);
+		ImageLoader loader(dir.file(intact ? "cache1" : "cache2"), 64 * 1024 * 1024);
+		ImageSource src;
+		src.sha256 = sha;
+		src.width = 200;
+		src.height = 100;
+		src.encKey = key;
+		src.urls.push_back({"imgbox", server.url(), sha});
+		loader.setSource("img", src);
+		std::string error;
+		CHECK(loader.ensureCached("img", &error) == intact);
+		CHECK((readFile(loader.fullPath(sha)) == original) == intact);
+		CHECK(loader.verifyCopies("img").size() == (intact ? 0 : 1));
+		CHECK(loader.checkEncrypted(server.url(), key, sha) == std::optional<bool>(intact));
+	}
+}
+
+TEST_CASE("photo keys are stored, exported and imported")
+{
+	TempDir dir;
+	Database a, b;
+	REQUIRE(a.open(dir.file("a.sqlite"), nullptr));
+	REQUIRE(b.open(dir.file("b.sqlite"), nullptr));
+	const auto g = a.createGallery("Keys", {});
+	ImageRow img;
+	img.galleryId = g.id;
+	img.originalFilename = "a.jpg";
+	img.sha256 = "sha";
+	img.mime = "image/jpeg";
+	img.encKey = newPhotoKey();
+	a.insertImage(img, {"pixhost"});
+	CHECK(a.image(img.id)->encKey == img.encKey);
+	const auto due = a.dueJobs("pixhost", nowMs(), 10);
+	REQUIRE(due.size() == 1);
+	CHECK(due.front().image.encKey == img.encKey);
+	CHECK(due.front().rowid > 0);
+	CHECK(a.queueJobs().front().image.encKey == img.encKey);
+	ImageHostRow h = a.imageHosts(img.id).front();
+	h.status = HostStatus::Ok;
+	h.imageUrl = "https://example.invalid/a.png";
+	a.saveImageHost(h);
+	const Json exported = a.exportData(false);
+	CHECK(exported["version"] == Database::kExportVersion);
+	REQUIRE(b.importData(exported, nullptr, nullptr));
+	CHECK(b.image(img.id)->encKey == img.encKey);
+}
+
+TEST_CASE("a v7 library opens with its photos unencrypted")
+{
+	TempDir dir;
+	std::string id;
+	{
+		Database db;
+		REQUIRE(db.open(dir.file("old.sqlite"), nullptr));
+		const auto g = db.createGallery("Old", {});
+		ImageRow img;
+		img.galleryId = g.id;
+		img.originalFilename = "old.jpg";
+		img.sha256 = "sha";
+		db.insertImage(img, {"pixhost"});
+		id = img.id;
+		REQUIRE(sqlite3_exec(db.handle(), "ALTER TABLE images DROP COLUMN enc_key; UPDATE schema_version SET v = 7", nullptr, nullptr, nullptr) == SQLITE_OK);
+	}
+	Database db;
+	REQUIRE(db.open(dir.file("old.sqlite"), nullptr));
+	REQUIRE(db.image(id));
+	CHECK(db.image(id)->originalFilename == "old.jpg");
+	CHECK(db.image(id)->encKey.empty());
+	CHECK_FALSE(Settings().encryptPhotos);
 }

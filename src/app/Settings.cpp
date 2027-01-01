@@ -40,6 +40,7 @@ namespace cg
 				get("darkTheme", darkTheme);
 				get("stripMetadata", stripMetadata);
 				get("adultContent", adultContent);
+				get("encryptPhotos", encryptPhotos);
 				get("imageDock", imageDock);
 				get("uploadsPaused", uploadsPaused);
 				get("videoCache", videoCache);
@@ -94,7 +95,7 @@ namespace cg
 
 	bool Settings::save() const
 	{
-		const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"enabledVideoHosts", enabledVideoHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent},
+		const Json j = {{"hostOrder", hostOrder}, {"enabledHosts", enabledHosts}, {"enabledVideoHosts", enabledVideoHosts}, {"cacheLimitMb", cacheLimitMb}, {"darkTheme", darkTheme}, {"stripMetadata", stripMetadata}, {"adultContent", adultContent}, {"encryptPhotos", encryptPhotos},
 			{"imageDock", imageDock}, {"uploadsPaused", uploadsPaused}, {"videoCache", videoCache}, {"uploadSpeedKBs", uploadSpeedKBs}, {"uploadsPerHost", uploadsPerHost},
 			{"uploadPauseSec", uploadPauseSec}, {"uniquePhotoUploads", uniquePhotoUploads}, {"uniqueVideoUploads", uniqueVideoUploads},
 			{"thumbSize", thumbSize}, {"textScale", textScale}, {"gallerySort", gallerySort}, {"imageSort", imageSort}, {"allImageSort", allImageSort}, {"viewMode", viewMode},

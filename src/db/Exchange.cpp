@@ -46,6 +46,7 @@ namespace cg
 	{
 		Json galleriesJson = Json::array();
 		int images = 0;
+		bool encrypted = false;
 		for (const GalleryRow &g : galleries())
 		{
 			Json hosts = Json::array();
@@ -72,6 +73,10 @@ namespace cg
 				const bool video = img.mime.rfind("video/", 0) == 0 && !atLink;
 				Json item = {{"id", img.id}, {"position", img.position}, {"original_filename", img.originalFilename}, {"sha256", img.sha256}, {"mime", img.mime},
 					{"width", img.width}, {"height", img.height}, {"size_bytes", img.sizeBytes}, {"created_at", img.createdAt}};
+				if (!img.encKey.empty())
+				{
+					item["enc_key"] = img.encKey;
+				}
 				if (video)
 				{
 					Json parts = Json::array();
@@ -129,6 +134,7 @@ namespace cg
 					}
 					item["hosts"] = std::move(links);
 				}
+				encrypted = encrypted || !img.encKey.empty();
 				imgs.push_back(std::move(item));
 				++images;
 			}
@@ -138,7 +144,8 @@ namespace cg
 		{
 			*imageCount = images;
 		}
-		return {{"format", kFormat}, {"version", kExportVersion}, {"schema", kSchemaVersion}, {"exported_at", nowMs()}, {"includes_secrets", includeSecrets}, {"galleries", galleriesJson}};
+		// older versions can read everything but encrypted photos
+		return {{"format", kFormat}, {"version", encrypted ? kExportVersion : 2}, {"schema", kSchemaVersion}, {"exported_at", nowMs()}, {"includes_secrets", includeSecrets}, {"galleries", galleriesJson}};
 	}
 
 	bool Database::importData(const Json &data, ImportStats *stats, std::string *error)
@@ -228,10 +235,10 @@ namespace cg
 				}
 				if (!known)
 				{
-					Stmt s(m_db, std::string("INSERT INTO images(id, gallery_id, position, original_filename, sha256, mime, width, height, size_bytes, created_at) VALUES(?,?,")
-						+ (galleryIsNew ? "?" : "(SELECT COALESCE(MAX(position), -1) + 1 FROM images WHERE gallery_id = ?)") + ",?,?,?,?,?,?,?)");
+					Stmt s(m_db, std::string("INSERT INTO images(id, gallery_id, position, original_filename, sha256, mime, width, height, size_bytes, created_at, enc_key) VALUES(?,?,")
+						+ (galleryIsNew ? "?" : "(SELECT COALESCE(MAX(position), -1) + 1 FROM images WHERE gallery_id = ?)") + ",?,?,?,?,?,?,?,?)");
 					s.bind(iid, gid, galleryIsNew ? Stmt::Value(jint(im, "position")) : Stmt::Value(gid), jstr(im, "original_filename"), jstr(im, "sha256"), jstr(im, "mime"),
-						jint(im, "width"), jint(im, "height"), jint(im, "size_bytes"), jint(im, "created_at"));
+						jint(im, "width"), jint(im, "height"), jint(im, "size_bytes"), jint(im, "created_at"), Stmt::nullIfEmpty(jstr(im, "enc_key")));
 					if (!s.run())
 					{
 						if (error)

@@ -1254,7 +1254,7 @@ namespace cg
 			float y = p.y + 22;
 			const float px = p.x + 20, pw = infoW - 40;
 			y += g.textBlock(FontWeight::SemiBold, 17, {px, y, pw, 200}, it.row.originalFilename, white) + 6;
-			g.text(FontWeight::Regular, 13, px, y, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + " px  ·  " + formatSize(it.row.sizeBytes), Color::rgb(0xb7becc));
+			g.text(FontWeight::Regular, 13, px, y, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + " px  ·  " + formatSize(it.row.sizeBytes) + (it.row.encKey.empty() ? "" : "  ·  encrypted"), Color::rgb(0xb7becc));
 			y += 22;
 			g.text(FontWeight::Regular, 12, px, y, "Added " + formatDateTime(it.row.createdAt), Color::rgb(0xb7becc));
 			y += 36;

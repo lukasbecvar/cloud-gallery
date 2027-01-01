@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -20,6 +21,7 @@ namespace cg
 		std::string stagedPath;
 		bool isVideo = false;
 		int width = 0, height = 0;
+		std::string encKey;
 		struct Url
 		{
 			std::string hostId, url, sha256;
@@ -62,6 +64,8 @@ namespace cg
 			std::string bestCopy(const std::string &imageId, std::string *error = nullptr);
 
 			std::vector<GoneCopy> verifyCopies(const std::string &imageId);
+			// nullopt = the host did not serve it
+			std::optional<bool> checkEncrypted(const std::string &url, const std::string &key, const std::string &sha256);
 
 		private:
 			Bytes obtainBytes(const std::string &imageId, std::string *error, bool *originalGone = nullptr, bool fullSizeOnly = false, std::string *gotSha = nullptr);

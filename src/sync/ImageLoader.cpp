@@ -1,6 +1,7 @@
 #include "sync/ImageLoader.h"
 #include "core/Log.h"
 #include "core/Util.h"
+#include "media/Cipher.h"
 #include "media/Video.h"
 #include "net/Http.h"
 #include <algorithm>
@@ -16,6 +17,24 @@ namespace cg
 	{
 		constexpr long kDownloadTimeoutMs = 120'000;
 		constexpr int64_t kCooldownMs = 60'000;
+
+		std::string openCopy(Bytes &b, const std::string &key, const std::string &wanted)
+		{
+			if (!key.empty())
+			{
+				if (Bytes plain; decryptPhoto(b, key, plain))
+				{
+					b = std::move(plain);
+				}
+				return sha256Hex(b);
+			}
+			std::string sha = sha256Hex(b);
+			if (sha != wanted && stripUniqueMarker(b))
+			{
+				sha = sha256Hex(b);
+			}
+			return sha;
+		}
 	}
 
 	ImageLoader::ImageLoader(std::string cacheDir, int64_t limitBytes): m_dir(std::move(cacheDir)), m_limit(limitBytes), m_http(std::make_unique<HttpSession>())
@@ -244,15 +263,11 @@ namespace cg
 					originalMaybeThere = originalMaybeThere || originals;
 					continue;
 				}
-				std::string gotSha = sha256Hex(b);
-				if (gotSha != u.sha256 && stripUniqueMarker(b))
-				{
-					gotSha = sha256Hex(b);
-				}
+				const std::string gotSha = openCopy(b, src.encKey, u.sha256);
 				if (gotSha != u.sha256)
 				{
 					int w = 0, h = 0;
-					const bool fullSize = originals && src.width > 0 && probeSize(b, w, h) && w == src.width && h == src.height;
+					const bool fullSize = originals && src.encKey.empty() && src.width > 0 && probeSize(b, w, h) && w == src.width && h == src.height;
 					problems.push_back(u.hostId + (fullSize ? ": host changed the file (re-encoded copy)" : ": host returned different data"));
 					log::warn("loader", "sha256 mismatch from " + u.hostId + " for " + imageId + (fullSize ? " (re-encoded full-size copy)" : ""));
 					if (fullSize && !modified)
@@ -387,11 +402,7 @@ namespace cg
 				continue; // 403/429/5xx: rate limit or server problem, retry on the next sync
 			}
 			Bytes b(r.body.begin(), r.body.end());
-			std::string got = sha256Hex(b);
-			if (got != u.sha256 && stripUniqueMarker(b))
-			{
-				got = sha256Hex(b);
-			}
+			const std::string got = openCopy(b, src.encKey, u.sha256);
 			if (got == u.sha256)
 			{
 				if (u.sha256 == src.sha256 ? !fileExists(fullPath(src.sha256)) : (u.fullSize && !fullSizeCached))
@@ -405,6 +416,11 @@ namespace cg
 			int w = 0, h = 0;
 			if (!probeSize(b, w, h))
 			{
+				continue;
+			}
+			if (!src.encKey.empty())
+			{
+				gone.push_back({u.hostId, u.url, "the host changed the encrypted picture, it cannot be opened any more"});
 				continue;
 			}
 			if (u.sha256 == src.sha256 && src.width > 0 && w == src.width && h == src.height)
@@ -441,6 +457,16 @@ namespace cg
 			noteAdded(added);
 		}
 		return gone;
+	}
+
+	std::optional<bool> ImageLoader::checkEncrypted(const std::string &url, const std::string &key, const std::string &sha256)
+	{
+		Bytes b = download(url, nullptr);
+		if (b.empty())
+		{
+			return std::nullopt;
+		}
+		return openCopy(b, key, sha256) == sha256;
 	}
 
 	bool ImageLoader::cacheBest(const std::string &imageId, std::string *error)

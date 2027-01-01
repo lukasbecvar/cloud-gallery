@@ -81,6 +81,7 @@ namespace cg
 			std::function<void(const ImageRow &img, const std::vector<GoneCopy> &gone)> onCopiesGone;
 			std::function<void()> onVerifyDone;
 			std::function<std::string(const std::string &imageId, std::string *error)> bestCopy;
+			std::function<std::optional<bool>(const std::string &url, const std::string &key, const std::string &sha256)> checkEncrypted;
 			std::string workDir;
 
 		private:

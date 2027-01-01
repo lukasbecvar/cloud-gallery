@@ -23,7 +23,7 @@ namespace cg
 			R"(CREATE INDEX image_hosts_status ON image_hosts(status))",
 		};
 
-		const char *kImageCols = "id, gallery_id, position, original_filename, sha256, mime, width, height, size_bytes, created_at, staged_path";
+		const char *kImageCols = "id, gallery_id, position, original_filename, sha256, mime, width, height, size_bytes, created_at, staged_path, enc_key";
 		const char *kHostCols = "ih.image_id, ih.host_id, ih.image_url, ih.thumb_url, ih.page_url, ih.delete_url, ih.extra_json, " "ih.status, ih.error, ih.attempts, ih.next_attempt_at, ih.variant_sha, ih.variant_path, ih.too_large";
 		const char *kPartCols = "id, image_id, part_index, offset_bytes, size_bytes, sha256";
 		const char *kPartHostCols = "part_id, host_id, url, page_url, extra_json, status, error, attempts, next_attempt_at";
@@ -42,6 +42,7 @@ namespace cg
 			r.sizeBytes = s.int64(c + 8);
 			r.createdAt = s.int64(c + 9);
 			r.stagedPath = s.text(c + 10);
+			r.encKey = s.text(c + 11);
 			return r;
 		}
 
@@ -282,6 +283,10 @@ namespace cg
 			return false;
 		}
 		if (version < 7 && !step(7, {"CREATE INDEX IF NOT EXISTS image_hosts_host_status ON image_hosts(host_id, status)"}))
+		{
+			return false;
+		}
+		if (version < 8 && !step(8, {"ALTER TABLE images ADD COLUMN enc_key TEXT"}))
 		{
 			return false;
 		}
@@ -541,7 +546,7 @@ namespace cg
 		}
 		Transaction tx(m_db);
 		std::map<std::string, int> nextPosition;
-		Stmt insImage(m_db, std::string("INSERT INTO images(") + kImageCols + ") VALUES(?,?,?,?,?,?,?,?,?,?,?)");
+		Stmt insImage(m_db, std::string("INSERT INTO images(") + kImageCols + ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
 		Stmt insHost(m_db, "INSERT INTO image_hosts(image_id, host_id, status) VALUES(?,?,'pending')");
 		for (ImageRow &r : rows)
 		{
@@ -559,7 +564,7 @@ namespace cg
 			}
 			r.createdAt = nowMs();
 			insImage.reset();
-			insImage.bind(r.id, r.galleryId, int64_t(r.position), r.originalFilename, r.sha256, r.mime, int64_t(r.width), int64_t(r.height), r.sizeBytes, r.createdAt, Stmt::nullIfEmpty(r.stagedPath)).run();
+			insImage.bind(r.id, r.galleryId, int64_t(r.position), r.originalFilename, r.sha256, r.mime, int64_t(r.width), int64_t(r.height), r.sizeBytes, r.createdAt, Stmt::nullIfEmpty(r.stagedPath), Stmt::nullIfEmpty(r.encKey)).run();
 			for (const auto &h : hostIds)
 			{
 				insHost.reset();
@@ -590,8 +595,8 @@ namespace cg
 			p.bind(r.galleryId);
 			r.position = p.step() ? p.int32(0) : 0;
 		}
-		Stmt insImage(m_db, std::string("INSERT INTO images(") + kImageCols + ") VALUES(?,?,?,?,?,?,?,?,?,?,?)");
-		insImage.bind(r.id, r.galleryId, int64_t(r.position), r.originalFilename, r.sha256, r.mime, int64_t(r.width), int64_t(r.height), r.sizeBytes, r.createdAt, Stmt::nullIfEmpty(r.stagedPath)).run();
+		Stmt insImage(m_db, std::string("INSERT INTO images(") + kImageCols + ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
+		insImage.bind(r.id, r.galleryId, int64_t(r.position), r.originalFilename, r.sha256, r.mime, int64_t(r.width), int64_t(r.height), r.sizeBytes, r.createdAt, Stmt::nullIfEmpty(r.stagedPath), Stmt::nullIfEmpty(r.encKey)).run();
 		Stmt insPart(m_db, std::string("INSERT INTO media_parts(") + kPartCols + ") VALUES(?,?,?,?,?,?)");
 		Stmt insHost(m_db, "INSERT INTO part_hosts(part_id, host_id, status) VALUES(?,?,'pending')");
 		for (MediaPart &part : parts)
@@ -829,7 +834,7 @@ namespace cg
 
 	std::vector<QueueJob> Database::queueJobs() const
 	{
-		Stmt s(m_db, std::string("SELECT ") + kHostCols + ", i.id, i.gallery_id, i.position, i.original_filename, i.sha256, i.mime, i.width, i.height, i.size_bytes, i.created_at, i.staged_path FROM image_hosts ih JOIN images i ON i.id = ih.image_id "
+		Stmt s(m_db, std::string("SELECT ") + kHostCols + ", i.id, i.gallery_id, i.position, i.original_filename, i.sha256, i.mime, i.width, i.height, i.size_bytes, i.created_at, i.staged_path, i.enc_key FROM image_hosts ih JOIN images i ON i.id = ih.image_id "
 			"WHERE ih.status IN ('pending','uploading') ORDER BY i.created_at, i.position");
 		std::vector<QueueJob> out;
 		while (s.step())
@@ -908,7 +913,7 @@ namespace cg
 			skip += i ? ",?" : "?";
 		}
 		Stmt s(m_db, std::string("SELECT ") + kHostCols
-			+ ", i.id, i.gallery_id, i.position, i.original_filename, i.sha256, i.mime, i.width, i.height, i.size_bytes, i.created_at, i.staged_path, ih.rowid FROM image_hosts ih JOIN images i ON i.id = ih.image_id "
+			+ ", i.id, i.gallery_id, i.position, i.original_filename, i.sha256, i.mime, i.width, i.height, i.size_bytes, i.created_at, i.staged_path, i.enc_key, ih.rowid FROM image_hosts ih JOIN images i ON i.id = ih.image_id "
 			"WHERE ih.host_id = ? AND ih.status = 'pending' AND (ih.next_attempt_at IS NULL OR ih.next_attempt_at <= ?) AND ih.rowid > ? " + (skip.empty() ? std::string() : "AND i.gallery_id NOT IN (" + skip + ") ") + "ORDER BY ih.rowid LIMIT ?");
 		s.bind(hostId, now, afterRowid);
 		int next = 4;
@@ -924,7 +929,7 @@ namespace cg
 			j.row = readHost(s);
 			j.image = readImage(s, 14);
 			j.galleryId = j.image.galleryId;
-			j.rowid = s.int64(25);
+			j.rowid = s.int64(26);
 			out.push_back(std::move(j));
 		}
 		return out;
