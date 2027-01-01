@@ -11,7 +11,7 @@ SHA-256 checksums. C++20 · custom UI on SDL3 · SQLite · libcurl + Mbed TLS. O
 The host only needs Docker. Everything else is in the compiler image (`Dockerfile`).
 ```sh
 ./build.sh            # native Linux binary for this machine -> dist/cloud-gallery
-./start.sh            # runs it (builds it first if it is missing)
+./start.sh            # runs it (builds it first if it is missing or older than the sources)
 ./build.sh test       # unit tests
 ./clean.sh            # removes build/ and dist/   (--image also removes the compiler images)
 ```
