@@ -61,6 +61,7 @@ namespace cg
 		int64_t sizeBytes = 0;
 		int64_t createdAt = 0;
 		std::string stagedPath;
+		std::string encKey;
 	};
 
 	struct ImageHostRow
@@ -137,9 +138,9 @@ namespace cg
 	class Database
 	{
 		public:
-			static constexpr int kSchemaVersion = 7;
+			static constexpr int kSchemaVersion = 8;
 			static constexpr int kMinPhotoCopies = 2;
-			static constexpr int kExportVersion = 2;
+			static constexpr int kExportVersion = 3;
 			Database() = default;
 			~Database();
 			Database(const Database &) = delete;

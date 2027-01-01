@@ -2,6 +2,7 @@
 #include "core/Log.h"
 #include "core/Util.h"
 #include "hosts/Providers.h"
+#include "media/Cipher.h"
 #include "media/Image.h"
 #include "media/Video.h"
 #include "net/Http.h"
@@ -905,7 +906,8 @@ namespace cg
 		const std::string path = uploadPath(job, img);
 		std::string providerPath = path;
 		std::string temporaryUpload;
-		if (!isVideoMime(img.mime) && !path.empty() && fileSuffix(path).empty())
+		const bool encrypt = !img.encKey.empty() && !isVideoMime(img.mime);
+		if (!encrypt && !isVideoMime(img.mime) && !path.empty() && fileSuffix(path).empty())
 		{
 			// cache originals have no extension, checkLocalFile() needs a suffixed per-host copy
 			const std::string suffix = photoSuffix(img);
@@ -937,8 +939,9 @@ namespace cg
 		}
 		auto alive = m_alive;
 		const std::string galleryId = img.galleryId;
-		const bool unique = m_uniquePhotos && !isVideoMime(img.mime) && !fileSuffix(providerPath).empty();
+		const bool unique = m_uniquePhotos && !encrypt && !isVideoMime(img.mime) && !fileSuffix(providerPath).empty();
 		const std::string uniqueDir = !workDir.empty() ? workDir : parentDir(providerPath);
+		const std::string encKey = img.encKey;
 		m_pool.submit([=, this]
 		{
 			std::optional<UploadedImage> up;
@@ -973,6 +976,20 @@ namespace cg
 			try
 			{
 				const HttpSession::CancelScope cancelScope(a.cancel.get());
+				std::string plainSha;
+				if (encrypt)
+				{
+					Bytes picture;
+					const auto bytes = readFile(path);
+					const std::string out = joinPath(uniqueDir.empty() ? "." : uniqueDir, job.imageId + "." + job.hostId + ".enc.png");
+					uniqueCopy = out;
+					if (!bytes || !encryptPhoto(*bytes, encKey, picture) || !writeFileAtomic(out, picture))
+					{
+						throw HostError(job.hostId, HostError::Kind::LocalFile, "cannot encrypt the photo, it was not uploaded");
+					}
+					sendPath = out;
+					plainSha = sha256Hex(*bytes);
+				}
 				up = p->upload(sendPath, remote ? &*remote : nullptr, [a](int64_t sent, int64_t total)
 				{
 					*a.sent = sent;
@@ -981,6 +998,20 @@ namespace cg
 						*a.total = total;
 					}
 				});
+				if (encrypt && checkEncrypted && !up->imageUrl.empty())
+				{
+					// a re-encoded copy cannot be decrypted, hosts do that to big files: a smaller one may pass
+					const auto intact = checkEncrypted(up->imageUrl, encKey, plainSha);
+					if (intact && !*intact)
+					{
+						up.reset();
+						throw HostError(job.hostId, HostError::Kind::TooLarge, "the host changed the encrypted picture");
+					}
+					if (!intact)
+					{
+						log::warn("queue", "cannot check the encrypted copy of " + job.imageId + " on " + job.hostId + " yet");
+					}
+				}
 			}
 			catch (const HostError &e)
 			{
@@ -1041,7 +1072,7 @@ namespace cg
 							}
 						}
 					}
-					log::info("queue", "upload ok " + job.hostId + " " + job.imageId + (job.variantSha.empty() ? "" : " (compressed copy)") + (uniqueCopy.empty() ? "" : " (unique bytes)"));
+					log::info("queue", "upload ok " + job.hostId + " " + job.imageId + (job.variantSha.empty() ? "" : " (compressed copy)") + (encrypt ? " (encrypted)" : uniqueCopy.empty() ? "" : " (unique bytes)"));
 					ensureMinCopies(job.imageId);
 					maybeComplete(job.imageId);
 				}
@@ -1060,7 +1091,7 @@ namespace cg
 					{
 						++r.tooLarge;
 						const int64_t sent = fileSize(path);
-						if (sent > 0 && sent <= p->maxFileSize())
+						if (!encrypt && sent > 0 && sent <= p->maxFileSize())
 						{
 							auto it = m_learnedLimit.find(job.hostId);
 							m_learnedLimit[job.hostId] = std::min(it == m_learnedLimit.end() ? sent : it->second, sent - 1);

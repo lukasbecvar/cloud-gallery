@@ -35,6 +35,7 @@ namespace cg
 	Bitmap fitInside(const Bitmap &src, int maxSide);
 	Bytes encodeJpeg(const Bitmap &bmp, int quality);
 	Bytes encodePng(const Bitmap &bmp);
+	Bytes storePng(const Bytes &rgb, int w, int h);
 	bool hasTransparency(const Bitmap &bmp);
 	Bytes stripJpegMetadata(const Bytes &jpeg);
 	Bytes stripPngMetadata(const Bytes &png);

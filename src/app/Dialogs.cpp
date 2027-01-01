@@ -607,6 +607,13 @@ namespace cg
 					}
 					endGroup();
 
+					beginGroup("encrypt", "ENCRYPTION");
+					if (toggleRow("set-encrypt", "Encrypt new photos", "Hosts get a picture of noise that only this library can open. Every photo has its own key in the database: without the database or an export the photos are lost. Shared links show only noise. Videos and photos added earlier stay as they are.", s.encryptPhotos))
+					{
+						s.save();
+					}
+					endGroup();
+
 					beginGroup("unique", "UNIQUE FILE FOR EVERY UPLOAD");
 					if (toggleRow("set-unique-photos", "Photos", "Adds an invisible marker to each photo before it is sent. Helps when a host refuses one particular file.", s.uniquePhotoUploads))
 					{

@@ -88,7 +88,7 @@ add_library(cg_core STATIC
     src/net/Http.cpp src/net/Html.cpp
     src/hosts/Providers.cpp
     src/db/Database.cpp src/db/Exchange.cpp
-    src/media/Image.cpp src/media/Video.cpp src/media/StbImpl.cpp
+    src/media/Image.cpp src/media/Cipher.cpp src/media/Video.cpp src/media/StbImpl.cpp
     src/sync/UploadQueue.cpp src/sync/VideoParts.cpp src/sync/RemoteVideo.cpp src/sync/ImageLoader.cpp
     src/sync/SyncService.cpp
     src/app/Settings.cpp

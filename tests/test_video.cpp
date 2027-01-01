@@ -1,6 +1,7 @@
 #include "core/Tasks.h"
 #include "core/Util.h"
 #include "hosts/Providers.h"
+#include "media/Cipher.h"
 #include "media/Video.h"
 #include "sync/ImageLoader.h"
 #include "sync/RemoteVideo.h"
@@ -1611,4 +1612,120 @@ TEST_CASE("unique uploads send marked bytes and keep the original")
 	}
 	CHECK(readFile(img.stagedPath) == original);
 	fs::remove_all(dir);
+}
+
+namespace
+{
+	struct EncryptedUpload
+	{
+		std::string dir = joinPath(std::string("/tmp"), "cg-encrypted-" + newUuid());
+		Database db;
+		Received received;
+		ProviderRegistry registry;
+		ImageRow img;
+		Bytes original;
+		EncryptedUpload(const std::string &key, int side)
+		{
+			REQUIRE(makeDirs(dir));
+			REQUIRE(db.open(joinPath(dir, "test.sqlite"), nullptr));
+			Bitmap bmp;
+			bmp.w = bmp.h = side;
+			bmp.rgba.resize(size_t(side) * size_t(side) * 4);
+			for (size_t i = 0; i < bmp.rgba.size(); ++i)
+			{
+				bmp.rgba[i] = i % 4 == 3 ? 255 : uint8_t(i * 7919 >> 5);
+			}
+			original = encodeJpeg(bmp, 95);
+			for (const char *id : {"pixhost", "imgbox"})
+			{
+				registry.replaceProvider(std::make_unique<CapturingProvider>(id, &received));
+			}
+			img.galleryId = db.createGallery("Encrypted", {}).id;
+			img.originalFilename = "secret name.jpg";
+			img.sha256 = sha256Hex(original);
+			img.mime = "image/jpeg";
+			img.sizeBytes = int64_t(original.size());
+			img.stagedPath = joinPath(dir, "staged.jpg");
+			img.encKey = key;
+			REQUIRE(writeFileAtomic(img.stagedPath, original));
+			db.insertImage(img, {"pixhost", "imgbox"});
+		}
+		~EncryptedUpload() { std::filesystem::remove_all(dir); }
+		bool run(UploadQueue &queue, const std::string &status)
+		{
+			queue.workDir = dir;
+			queue.start();
+			for (int i = 0; i < 1000; ++i)
+			{
+				MainQueue::drain();
+				queue.tick();
+				const auto hosts = db.imageHosts(img.id);
+				if (std::all_of(hosts.begin(), hosts.end(), [&](const ImageHostRow &h) { return h.status == status; }))
+				{
+					return true;
+				}
+				SDL_Delay(10);
+			}
+			return false;
+		}
+	};
+}
+
+TEST_CASE("encrypted uploads never send the photo itself")
+{
+	EncryptedUpload t(newPhotoKey(), 8);
+	UploadQueue queue(t.db, t.registry);
+	queue.setUniqueUploads(true, false);
+	queue.checkEncrypted = [&](const std::string &url, const std::string &key, const std::string &sha) -> std::optional<bool>
+	{
+		if (url.find("imgbox") != std::string::npos)
+		{
+			return std::nullopt;
+		}
+		return key == t.img.encKey && sha == t.img.sha256;
+	};
+	CHECK(t.run(queue, HostStatus::Ok));
+	std::lock_guard<std::mutex> lock(t.received.mutex);
+	CHECK(t.received.files.size() == 2);
+	for (const auto &[path, bytes] : t.received.files)
+	{
+		Bytes plain;
+		CHECK(path.find("secret") == std::string::npos);
+		CHECK(fileSuffix(path) == "png");
+		CHECK(decryptPhoto(bytes, t.img.encKey, plain));
+		CHECK(plain == t.original);
+		CHECK_FALSE(fileExists(path));
+	}
+	CHECK(readFile(t.img.stagedPath) == t.original);
+}
+
+TEST_CASE("a photo that cannot be encrypted is not uploaded")
+{
+	EncryptedUpload t("broken key", 8);
+	UploadQueue queue(t.db, t.registry);
+	CHECK(t.run(queue, HostStatus::Failed));
+	std::lock_guard<std::mutex> lock(t.received.mutex);
+	CHECK(t.received.files.empty());
+}
+
+TEST_CASE("an encrypted copy the host re-encoded is replaced by a smaller one")
+{
+	EncryptedUpload t(newPhotoKey(), 400);
+	UploadQueue queue(t.db, t.registry);
+	queue.checkEncrypted = [&](const std::string &url, const std::string &, const std::string &sha)
+	{
+		return std::optional<bool>(url.find("imgbox") == std::string::npos || sha != t.img.sha256);
+	};
+	CHECK(t.run(queue, HostStatus::Ok));
+	for (const ImageHostRow &h : t.db.imageHosts(t.img.id))
+	{
+		CHECK(h.variantSha.empty() == (h.hostId == "pixhost"));
+	}
+	std::lock_guard<std::mutex> lock(t.received.mutex);
+	CHECK(t.received.files.size() == 3);
+	for (const auto &[path, bytes] : t.received.files)
+	{
+		Bytes plain;
+		CHECK(decryptPhoto(bytes, t.img.encKey, plain));
+	}
 }

@@ -4,6 +4,7 @@
 #include "core/Tasks.h"
 #include "core/Util.h"
 #include "hosts/Providers.h"
+#include "media/Cipher.h"
 #include "media/Video.h"
 #include "net/Html.h"
 #include "net/Http.h"
@@ -387,6 +388,7 @@ namespace cg
 	{
 		std::string galleryId;
 		bool linkOnly = false;
+		bool encrypt = false;
 		std::vector<std::string> hosts;
 		int total = 0, done = 0, added = 0, converted = 0;
 		int alreadyThere = 0;
@@ -651,6 +653,10 @@ namespace cg
 		{
 			return m_loader->ensureCached(imageId, error);
 		};
+		m_queue->checkEncrypted = [this](const std::string &url, const std::string &key, const std::string &sha256)
+		{
+			return m_loader->checkEncrypted(url, key, sha256);
+		};
 		m_queue->workDir = stagingDir();
 		m_queue->onImageComplete = [this](const ImageRow &img)
 		{
@@ -784,6 +790,7 @@ namespace cg
 		src.isVideo = isVideoMime(img.mime);
 		src.width = img.width;
 		src.height = img.height;
+		src.encKey = img.encKey;
 
 		auto rank = [](const ImageHostRow &h)
 		{
@@ -1173,12 +1180,18 @@ namespace cg
 		const auto hosts = linkOnly ? std::vector<std::string>{kLinkHostId} : m_settings.enabledInOrder();
 		ImportOptions opts;
 		opts.maxBytes = linkOnly ? std::numeric_limits<int64_t>::max() : m_registry->largestLimit(hosts);
+		const bool encrypt = m_settings.encryptPhotos && !linkOnly;
+		if (encrypt)
+		{
+			opts.maxBytes -= 16 * 1024; // room for the picture around the encrypted data
+		}
 		opts.stripMetadata = m_settings.stripMetadata && !linkOnly;
 		const std::string staging = stagingDir();
 		m_importing += int(fresh.size());
 		auto batch = std::make_shared<ImportBatch>();
 		batch->galleryId = galleryId;
 		batch->linkOnly = linkOnly;
+		batch->encrypt = encrypt;
 		batch->hosts = hosts;
 		batch->total = int(fresh.size());
 		batch->alreadyThere = skipped;
@@ -1356,6 +1369,12 @@ namespace cg
 					}
 					else
 					{
+						if (b.encrypt && (row.encKey = newPhotoKey()).empty())
+						{
+							removeFile(row.stagedPath);
+							b.errors.push_back(row.originalFilename + ": cannot create an encryption key");
+							continue;
+						}
 						rows.push_back(std::move(row));
 					}
 					b.converted += r.p.converted;

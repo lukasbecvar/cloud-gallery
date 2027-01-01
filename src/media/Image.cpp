@@ -630,6 +630,61 @@ namespace cg
 		}
 	}
 
+	Bytes storePng(const Bytes &rgb, int w, int h)
+	{
+		const size_t row = size_t(w) * 3;
+		if (w <= 0 || h <= 0 || rgb.size() != row * size_t(h))
+		{
+			return {};
+		}
+		Bytes raw;
+		raw.reserve(rgb.size() + size_t(h));
+		for (int y = 0; y < h; ++y)
+		{
+			raw.push_back(0);
+			raw.insert(raw.end(), rgb.begin() + long(row * size_t(y)), rgb.begin() + long(row * size_t(y + 1)));
+		}
+		// stored deflate blocks, noise does not compress
+		constexpr size_t kBlock = 65535;
+		Bytes z{0x78, 0x01};
+		z.reserve(raw.size() + raw.size() / kBlock * 5 + 16);
+		uint32_t a = 1, b = 0;
+		for (size_t at = 0; at < raw.size(); at += kBlock)
+		{
+			const size_t n = std::min(kBlock, raw.size() - at);
+			z.push_back(at + n == raw.size() ? 1 : 0);
+			z.push_back(uint8_t(n));
+			z.push_back(uint8_t(n >> 8));
+			z.push_back(uint8_t(~n));
+			z.push_back(uint8_t(~n >> 8));
+			z.insert(z.end(), raw.begin() + long(at), raw.begin() + long(at + n));
+			for (size_t i = at; i < at + n; ++i)
+			{
+				a = (a + raw[i]) % 65521;
+				b = (b + a) % 65521;
+			}
+		}
+		putBe32(z, b << 16 | a);
+		Bytes out{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+		out.reserve(z.size() + 64);
+		auto chunk = [&out](const char *type, const Bytes &data)
+		{
+			putBe32(out, uint32_t(data.size()));
+			const size_t typeAt = out.size();
+			out.insert(out.end(), type, type + 4);
+			out.insert(out.end(), data.begin(), data.end());
+			putBe32(out, crc32(&out[typeAt], 4 + data.size()));
+		};
+		Bytes head;
+		putBe32(head, uint32_t(w));
+		putBe32(head, uint32_t(h));
+		head.insert(head.end(), {8, 2, 0, 0, 0});
+		chunk("IHDR", head);
+		chunk("IDAT", z);
+		chunk("IEND", {});
+		return out;
+	}
+
 	Bytes newUniqueMarker()
 	{
 		return markerData();
