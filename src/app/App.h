@@ -6,6 +6,7 @@
 #include "media/Video.h"
 #include "sync/ImageLoader.h"
 #include "sync/UploadQueue.h"
+#include "sync/HostHealth.h"
 #include "sync/VideoCheck.h"
 #include "ui/Ui.h"
 #include <SDL3/SDL.h>
@@ -288,6 +289,14 @@ namespace cg
 			};
 			VideoChecks m_videoChecks;
 			std::unique_ptr<ThreadPool> m_videoCheckPool;
+			std::unique_ptr<ThreadPool> m_hostPool;
+			std::map<std::string, HostHealth> m_hostHealth;
+			int64_t m_hostsCheckedAt = 0;
+			bool hostInUse(const std::string &id) const;
+			// hosts that are switched on, or all of them
+			void checkHosts(bool all);
+			// empty when every host in use works
+			std::string hostTrouble() const;
 			int checkVideos(const std::vector<ImageRow> &images, bool download);
 			void finishVideoCheck(const VideoCheckJob &job, const VideoCheckResult &result);
 			std::unique_ptr<ThreadPool> m_preparePool;
@@ -306,6 +315,8 @@ namespace cg
 			std::vector<std::shared_ptr<ImportBatch>> m_imports;
 			int m_syncGone = 0;
 			std::atomic<int> m_syncUnknown{0};
+			bool m_refreshed = false, m_refreshPulled = false;
+			double m_refreshAt = -10; // ui time, drives the animation
 			int64_t m_lastStats = 0, m_lastImportFlush = 0, m_lastGalleriesReload = 0, m_lastImagesReload = 0;
 			int64_t m_statsChanges = -1;
 			int m_statPending = 0, m_statFailed = 0, m_statWarning = 0;

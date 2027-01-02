@@ -162,6 +162,7 @@ namespace cg
 			void saveGalleryHost(const GalleryHostRow &row);
 
 			int setImageHostEnabled(const std::string &hostId, bool enabled);
+			std::string newestLink(const std::string &hostId) const;
 			int dropOpenCopies(const std::string &storage, bool videos);
 			int dropOpenParts(const std::string &note);
 			std::vector<ImageRow> images(const std::string &galleryId) const;

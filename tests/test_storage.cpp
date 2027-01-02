@@ -5,6 +5,7 @@
 #include "media/Cipher.h"
 #include "media/Image.h"
 #include "media/Video.h"
+#include "sync/HostHealth.h"
 #include "sync/ImageLoader.h"
 #include "sync/RemoteVideo.h"
 #include "sync/SyncService.h"
@@ -1047,4 +1048,26 @@ TEST_CASE("bunny copies are read before backblaze ones")
 	const auto one = StorageProvider::copies({row(kB2HostId, HostStatus::Ok), row(kBunnyHostId, HostStatus::Failed)});
 	REQUIRE(one.size() == 1);
 	CHECK(one[0].hostId == kB2HostId);
+}
+
+TEST_CASE("the host check tells a working host from a broken one")
+{
+	FakeB2 server;
+	LocalCatbox host(server);
+	using State = HostHealth::State;
+	const std::string up = server.url() + "/my-zone/anything", nowhere = "http://127.0.0.1:1/";
+	CHECK(checkHost(host, up, "", 0).state == State::Live);
+	CHECK(checkHost(host, up, up, 0).state == State::Live);
+	CHECK(checkHost(host, up, nowhere, 0).state == State::Problem);
+	CHECK(checkHost(host, nowhere, up, 0).state == State::Problem);
+	CHECK(checkHost(host, nowhere, nowhere, 0).state == State::Down);
+	CHECK(checkHost(host, nowhere, "", 0).state == State::Down);
+
+	BunnyProvider bunny(server.url());
+	bunny.setKey("my-zone", "local", "password");
+	CHECK(checkHost(bunny, "", "").state == State::Live);
+	bunny.setKey("my-zone", "local", "wrong");
+	const HostHealth bad = checkHost(bunny, "", "");
+	CHECK(bad.state == State::Down);
+	CHECK(bad.detail.find("401") != std::string::npos);
 }

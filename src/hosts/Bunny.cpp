@@ -89,6 +89,18 @@ namespace cg
 		return name;
 	}
 
+	void BunnyProvider::ping()
+	{
+		const Zone z = zone();
+		int64_t size = -1;
+		bool ranges = false;
+		const HttpResponse r = m_http.probe(z.url + "cloud-gallery/status-check", &size, &ranges, access(z));
+		if (!r.ok() && r.status != 404)
+		{
+			throw failure(r);
+		}
+	}
+
 	UploadedImage BunnyProvider::store(const StoreRequest &q, const Reader &reader, const ProgressFn &progress)
 	{
 		const std::string key = newKey(q);

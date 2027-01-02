@@ -485,6 +485,14 @@ namespace cg
 		return sqlite3_changes(m_db);
 	}
 
+	std::string Database::newestLink(const std::string &hostId) const
+	{
+		Stmt s(m_db, hostId == kVideoHostId ? "SELECT url FROM part_hosts WHERE host_id = ? AND status = 'ok' AND url <> '' ORDER BY rowid DESC LIMIT 1"
+			: "SELECT image_url FROM image_hosts WHERE host_id = ? AND status = 'ok' AND image_url <> '' ORDER BY rowid DESC LIMIT 1");
+		s.bind(hostId);
+		return s.step() ? s.text(0) : std::string();
+	}
+
 	int Database::dropOpenCopies(const std::string &storage, bool videos)
 	{
 		Stmt(m_db, std::string("DELETE FROM image_hosts WHERE host_id = ? AND status IN ('pending','failed') AND image_id IN (SELECT id FROM images WHERE COALESCE(mime, '') ") + (videos ? "" : "NOT ") + "LIKE 'video/%')").bind(storage).run();

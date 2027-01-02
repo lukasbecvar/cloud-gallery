@@ -647,6 +647,7 @@ namespace cg
 		Scroll &s = m_scrolls[id];
 		s.contentH = contentH;
 		s.viewH = view.h;
+		s.pull = s.pullEnd = 0;
 		const float maxOff = std::max(0.f, contentH - view.h);
 		if (hovering(view) && in.wheelY != 0 && !in.ctrl())
 		{
@@ -684,6 +685,8 @@ namespace cg
 			}
 			s.offset = s.target = off;
 			m_consumed = true;
+			const float pull = s.grabOffset < 1.f ? std::max(0.f, in.my - s.grabY) : 0.f;
+			(in.released[0] ? s.pullEnd : s.pull) = pull;
 			if (in.released[0])
 			{
 				s.flinging = time - s.lastMove < 0.1 && std::abs(s.velocity) > 60.f;
@@ -788,6 +791,18 @@ namespace cg
 	{
 		auto it = m_scrolls.find(id);
 		return it == m_scrolls.end() ? 0.f : it->second.offset;
+	}
+
+	float Ui::pulled(Id id) const
+	{
+		auto it = m_scrolls.find(id);
+		return it == m_scrolls.end() ? 0.f : it->second.pull;
+	}
+
+	float Ui::pullReleased(Id id) const
+	{
+		auto it = m_scrolls.find(id);
+		return it == m_scrolls.end() ? 0.f : it->second.pullEnd;
 	}
 
 	void Ui::openMenu(float x, float y, std::vector<MenuItem> items, float width)

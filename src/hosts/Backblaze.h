@@ -22,6 +22,7 @@ namespace cg
 			void setKey(const std::string &keyId, const std::string &key);
 			bool configured() const override;
 			std::string check() override;
+			void ping() override { check(); }
 			UploadedImage store(const StoreRequest &request, const Reader &reader, const ProgressFn &progress) override;
 			Presence probe(const StoredCopy &copy) override;
 			bool remove(const StoredCopy &copy, std::string *error) override;

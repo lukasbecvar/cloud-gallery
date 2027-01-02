@@ -38,6 +38,8 @@ namespace cg
 			virtual bool configured() const = 0;
 			// name of the storage, throws HostError when it cannot be used
 			virtual std::string check() = 0;
+			// one cheap request that needs valid access, throws HostError
+			virtual void ping() = 0;
 			virtual UploadedImage store(const StoreRequest &request, const Reader &reader, const ProgressFn &progress) = 0;
 			// bytes first..last of the original file
 			bool read(const StoredCopy &copy, int64_t first, int64_t last, Bytes &out, std::string *error = nullptr, const std::function<bool()> &cancelled = {});

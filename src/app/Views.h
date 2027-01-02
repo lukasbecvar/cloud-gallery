@@ -23,6 +23,8 @@ namespace cg
 			static void sidebar(App &app, Ui &ui, const Rect &r);
 			static void galleryView(App &app, Ui &ui, const Rect &r, bool narrow);
 			static void emptyState(App &app, Ui &ui, const Rect &r, bool narrow);
+			static float refreshShift(App &app, Ui &ui, Ui::Id scroll);
+			static void refreshEffect(App &app, Ui &ui, const Rect &r, Ui::Id scroll);
 			static void grid(App &app, Ui &ui, const Rect &r, bool narrow);
 			static void list(App &app, Ui &ui, const Rect &r, bool narrow);
 			static void tile(App &app, Ui &ui, int index, const Rect &r, bool dragging);

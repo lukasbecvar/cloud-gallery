@@ -490,6 +490,19 @@ namespace cg
 					y += 24;
 				};
 				const float pad = 16;
+				const HostHealth *rowHealth = nullptr;
+				auto healthBadge = [&](const HostHealth &health, float bx, float by, float bh)
+				{
+					using State = HostHealth::State;
+					if (health.state == State::Unknown && !health.checking)
+					{
+						return;
+					}
+					const bool first = health.state == State::Unknown;
+					const Color c = first ? t.textDim : health.state == State::Live ? t.success : health.state == State::Problem ? t.warning : t.danger;
+					g.fillRect({bx, by + bh / 2 - 4, 8, 8}, c, 4);
+					g.textIn(FontWeight::Regular, 12, {bx + 13, by, 120, bh}, first ? "Checking…" : health.state == State::Live ? "Live · " + std::to_string(health.ms) + " ms" : health.state == State::Problem ? "Problem" : "Down", c);
+				};
 				auto rowText = [&](const std::string &title, const std::string &desc, float controlW) -> float
 				{
 					const float tw = std::max(80.f, w - 2 * pad - controlW - (controlW > 0 ? 16 : 0));
@@ -502,6 +515,10 @@ namespace cg
 						g.fillRect({x + pad, y, w - 2 * pad, 1}, t.border);
 					}
 					float ty = y + (h - textH) / 2;
+					if (rowHealth)
+					{
+						healthBadge(*rowHealth, x + pad + g.textWidth(FontWeight::Regular, 14, title) + 12, ty, g.lineHeight(14));
+					}
 					ty += g.textBlock(FontWeight::Regular, 14, {x + pad, ty, tw, h}, title, t.text);
 					if (!desc.empty())
 					{
@@ -548,6 +565,27 @@ namespace cg
 				if (tab == 0)
 				{
 					heading("Hosts", "Used by every gallery. Photos are uploaded to every enabled image host, at least 2, videos to every enabled video host. The order decides where photos are loaded from first.");
+					if (nowMs() - app.m_hostsCheckedAt > 60'000 || app.m_hostHealth.size() < app.m_registry->photoHostIds().size())
+					{
+						app.checkHosts(true);
+					}
+					beginGroup("host-status");
+					{
+						const bool checking = std::any_of(app.m_hostHealth.begin(), app.m_hostHealth.end(), [](const auto &kv) { return kv.second.checking; });
+						const float h = rowText("Host status", "Checked every 5 minutes: whether uploads and stored files answer. A real upload can still be refused.", 120);
+						if (ui.button(ui.id("hosts-check"), {x + w - pad - 110, y + h / 2 - 18, 110, 36}, checking ? "Checking…" : "Check now", "", ButtonStyle::Outline) && !checking)
+						{
+							app.checkHosts(true);
+						}
+						y += h;
+						++rowNo;
+					}
+					endGroup();
+					auto healthText = [&](const std::string &id, const std::string &text)
+					{
+						const HostHealth &health = app.m_hostHealth[id];
+						return health.bad() && (!isStorageHost(id) || app.hostInUse(id)) ? health.detail : text;
+					};
 					beginGroup("hosts", "IMAGE HOSTS");
 					for (size_t i = 0; i < s.hostOrder.size(); ++i)
 					{
@@ -569,7 +607,8 @@ namespace cg
 						g.textIn(FontWeight::SemiBold, 13, badge, std::to_string(i + 1), on ? t.accent : t.textDim, 1);
 						const float tx = badge.right() + 14, tw = w - (tx - x) - pad - 140;
 						g.textIn(FontWeight::SemiBold, 14, {tx, y + 13, tw, 20}, app.hostName(id), on ? t.text : t.textDim, 0, true);
-						g.textIn(FontWeight::Regular, 12, {tx, y + 34, tw, 18}, meta, t.textDim, 0, true);
+						g.textIn(FontWeight::Regular, 12, {tx, y + 34, tw, 18}, mobile && app.m_hostHealth[id].bad() ? app.m_hostHealth[id].state == HostHealth::State::Down ? "Does not answer" : "Works only partly" : healthText(id, meta), t.textDim, 0, true);
+						healthBadge(app.m_hostHealth[id], tx + g.textWidth(FontWeight::SemiBold, 14, app.hostName(id)) + 12, y + 13, 20);
 						if (ui.toggle(hid, {x + w - pad - 40, y + h / 2 - 20, 44, 40}, on))
 						{
 							app.setImageHostEnabled(id, on);
@@ -592,7 +631,8 @@ namespace cg
 					for (const std::string id : {kB2HostId, kBunnyHostId})
 					{
 						bool on = s.storageWanted(id, false);
-						if (toggleRow(("set-storage-" + id).c_str(), app.hostName(id), storageText(id, on, "Your own paid storage: an extra copy on top of the 2 image hosts."), on))
+						rowHealth = app.hostInUse(id) ? &app.m_hostHealth[id] : nullptr;
+						if (toggleRow(("set-storage-" + id).c_str(), app.hostName(id), healthText(id, storageText(id, on, "Your own paid storage: an extra copy on top of the 2 image hosts.")), on))
 						{
 							app.setStoragePhotos(id, on);
 						}
@@ -606,11 +646,13 @@ namespace cg
 						const bool locked = catbox && on && s.activeVideoHosts().size() <= 1;
 						const std::string desc = !catbox ? storageText(id, on, "Your own paid storage. Every video is one whole file.")
 							: std::string("Free and without an account, never encrypted. Anonymous files are deleted after 2 years without access.") + (locked ? " Stays on: at least one video host is needed." : "");
-						if (toggleRow(("set-vhost-" + id).c_str(), app.hostName(id), desc, on))
+						rowHealth = catbox || app.hostInUse(id) ? &app.m_hostHealth[id] : nullptr;
+						if (toggleRow(("set-vhost-" + id).c_str(), app.hostName(id), healthText(id, desc), on))
 						{
 							app.setVideoHostEnabled(id, on);
 						}
 					}
+					rowHealth = nullptr;
 					endGroup();
 
 					struct Field

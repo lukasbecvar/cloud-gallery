@@ -83,6 +83,18 @@ namespace cg
 		return Views::images(images) + "  ·  " + v;
 	}
 
+	namespace
+	{
+		constexpr double kRefreshTime = 0.7, kRefreshFade = 0.45;
+		constexpr float kPullNeeded = 62, kPullHeld = 50;
+
+		// the further the finger, the slower the list follows
+		float pullShift(float distance)
+		{
+			return 110.f * (1.f - std::exp(-distance / 160.f));
+		}
+	}
+
 	void Views::spinner(Ui &ui, float cx, float cy, float r, Color c)
 	{
 		const int n = 8;
@@ -727,7 +739,7 @@ namespace cg
 			std::vector<MenuItem> items;
 			if (narrow)
 			{
-				items.push_back({"Refresh", "refresh", [&app] { app.refresh(); }});
+				items.push_back({"Refresh", "refresh", [&app] { app.m_refreshPulled = false; app.refresh(); }});
 				items.push_back({"Sync everything", "cloud-upload", [&app] { app.syncAll(); }});
 				items.push_back(MenuItem::sep());
 			}
@@ -814,9 +826,16 @@ namespace cg
 			right -= syncW + 4;
 			const float refreshW = iconOnly ? 44 : 100;
 			const Rect refreshR{right - refreshW, hy, refreshW, hh};
-			if (ui.button(ui.id("refresh"), refreshR, iconOnly ? "" : "Refresh", "refresh", ButtonStyle::Ghost))
+			const bool refreshing = ui.time - app.m_refreshAt < kRefreshTime;
+			if (ui.button(ui.id("refresh"), refreshR, iconOnly || refreshing ? "" : "Refresh", refreshing ? "" : "refresh", ButtonStyle::Ghost))
 			{
 				app.refresh();
+				app.m_refreshPulled = false;
+				ui.redraw();
+			}
+			if (refreshing)
+			{
+				spinner(ui, refreshR.cx(), refreshR.cy(), 8, t.accent);
 			}
 			if (ui.hovering(refreshR))
 			{
@@ -1258,6 +1277,54 @@ namespace cg
 		}
 	}
 
+	float Views::refreshShift(App &app, Ui &ui, Ui::Id scroll)
+	{
+		if (pullShift(ui.pullReleased(scroll)) >= kPullNeeded)
+		{
+			app.refresh();
+			app.m_refreshPulled = true;
+			ui.redraw();
+		}
+		const double age = ui.time - app.m_refreshAt;
+		const float pull = pullShift(ui.pulled(scroll));
+		const bool held = app.m_refreshPulled && (app.m_refreshed || age < kRefreshTime);
+		const float down = ui.anim(ui.id("refresh-pull"), pull > 0 ? pull : held ? kPullHeld : 0.f, pull > 0 ? 1000.f : 14.f);
+		const float left = 1.f - std::clamp(float(age / kRefreshFade), 0.f, 1.f);
+		return down + 18.f * left * left;
+	}
+
+	void Views::refreshEffect(App &app, Ui &ui, const Rect &r, Ui::Id scroll)
+	{
+		Gfx &g = ui.g;
+		const Theme &t = ui.t;
+		const float left = 1.f - std::clamp(float((ui.time - app.m_refreshAt) / kRefreshFade), 0.f, 1.f);
+		if (left > 0)
+		{
+			g.fillRect(r, t.bg.alpha(left));
+			ui.redraw();
+		}
+		const float down = ui.anim(ui.id("refresh-pull"), 0.f, 0.f);
+		if (down < 1.f)
+		{
+			return;
+		}
+		const float pull = pullShift(ui.pulled(scroll));
+		const float shown = std::min(1.f, down / kPullHeld), cy = r.y + down / 2;
+		const Rect circle{r.cx() - 17, cy - 17, 34, 34};
+		g.pushClip(r);
+		g.fillRect(circle, t.surface2.alpha(shown), 17);
+		g.strokeRect(circle, t.border.alpha(shown), 17);
+		if (pull > 0)
+		{
+			g.icon("refresh", {r.cx() - 9, cy - 9, 18, 18}, (pull >= kPullNeeded ? t.accent : t.textDim).alpha(shown));
+		}
+		else
+		{
+			spinner(ui, r.cx(), cy, 8, t.accent.alpha(shown));
+		}
+		g.popClip();
+	}
+
 	void Views::grid(App &app, Ui &ui, const Rect &r, bool narrow)
 	{
 		if (ui.in.ctrl() && ui.in.wheelY != 0 && ui.hovering(r))
@@ -1278,7 +1345,7 @@ namespace cg
 		const int n = int(app.m_images.size());
 		const int rows = (n + cols - 1) / cols;
 		const Ui::Id sid = ui.id("grid-scroll");
-		const float off = ui.beginScroll(sid, r, rows * cell, 3 * cell);
+		const float off = ui.beginScroll(sid, r, rows * cell, 3 * cell) - refreshShift(app, ui, sid);
 		auto &drag = app.m_drag;
 		const bool dragging = drag.active && !drag.gallery;
 		if (dragging)
@@ -1323,6 +1390,7 @@ namespace cg
 			tile(app, ui, i, c, false);
 		}
 		ui.endScroll();
+		refreshEffect(app, ui, r, sid);
 		if (dragging)
 		{
 			tile(app, ui, drag.from, {ui.in.mx - drag.grabDx, ui.in.my - drag.grabDy, cell, cell}, true);
@@ -1348,7 +1416,7 @@ namespace cg
 		const float padX = narrow ? 6 : 20, rowH = 68;
 		const int n = int(app.m_images.size());
 		const Ui::Id sid = ui.id("list-scroll");
-		const float off = ui.beginScroll(sid, r, n * rowH, 4 * rowH);
+		const float off = ui.beginScroll(sid, r, n * rowH, 4 * rowH) - refreshShift(app, ui, sid);
 		auto &drag = app.m_drag;
 		const bool dragging = drag.active && !drag.gallery;
 		if (dragging)
@@ -1498,6 +1566,7 @@ namespace cg
 			drawRow(i, row, false);
 		}
 		ui.endScroll();
+		refreshEffect(app, ui, r, sid);
 		if (dragging)
 		{
 			drawRow(drag.from, {r.x + padX, ui.in.my - drag.grabDy, r.w - 2 * padX, rowH - 4}, true);
@@ -1654,8 +1723,9 @@ namespace cg
 		if (x - r.x > 90)
 		{
 			bool problem = false;
-			const std::string status = statusText(app, &problem);
-			const Color statusColor = app.m_statPending > 0 ? t.textDim : problem ? t.danger : app.m_statWarning > 0 ? t.warning : t.textDim;
+			const std::string trouble = app.hostTrouble();
+			const std::string status = trouble.empty() ? statusText(app, &problem) : trouble + "  ·  " + statusText(app, &problem);
+			const Color statusColor = !trouble.empty() ? t.warning : app.m_statPending > 0 ? t.textDim : problem ? t.danger : app.m_statWarning > 0 ? t.warning : t.textDim;
 			g.textIn(FontWeight::Regular, 12, {r.x + 14, r.y, std::max(0.f, x - r.x - 24), r.h}, status, statusColor, 0, true);
 		}
 	}

@@ -131,6 +131,10 @@ namespace cg
 			void scrollTo(Id id, float offset, bool animate = true);
 			void scrollIntoView(Id id, float top, float bottom);
 			float scrollOffset(Id id) const;
+			// finger distance below the top of a list that was already at its top
+			float pulled(Id id) const;
+			// the same distance, only in the frame the finger is lifted
+			float pullReleased(Id id) const;
 
 			void openMenu(float x, float y, std::vector<MenuItem> items, float width = 240);
 			bool menuOpen() const { return m_menuOpen; }
@@ -147,6 +151,7 @@ namespace cg
 				double lastMove = 0;
 				bool dragging = false;
 				float grabY = 0, grabOffset = 0;
+				float pull = 0, pullEnd = 0;
 				double lastWheel = 0;
 			};
 			struct ScrollFrame

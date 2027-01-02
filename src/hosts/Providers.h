@@ -18,6 +18,7 @@ namespace cg
 		public:
 			std::string id() const override { return "pixhost"; }
 			std::string displayName() const override { return "Pixhost"; }
+			std::string statusUrl() const override { return "https://api.pixhost.to/images"; }
 			bool supportsGalleries() const override { return false; }
 			int64_t maxFileSize() const override { return 10'000'000; }
 			std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif", "webp"}; }
@@ -35,6 +36,7 @@ namespace cg
 		public:
 			std::string id() const override { return "imgbox"; }
 			std::string displayName() const override { return "Imgbox"; }
+			std::string statusUrl() const override { return "https://imgbox.com"; }
 			bool supportsGalleries() const override { return true; }
 			int64_t maxFileSize() const override { return 10 * 1024 * 1024; }
 			std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif"}; }
@@ -67,6 +69,7 @@ namespace cg
 			ImageBamProvider();
 			std::string id() const override { return "imagebam"; }
 			std::string displayName() const override { return "ImageBam"; }
+			std::string statusUrl() const override { return "https://imagebam.com"; }
 			bool supportsGalleries() const override { return true; }
 			int64_t maxFileSize() const override { return 1'000'000; }
 			std::vector<std::string> acceptedExtensions() const override { return {"jpg", "jpeg", "png", "gif"}; }
@@ -96,6 +99,7 @@ namespace cg
 			static constexpr int64_t kMaxFileSize = 190 * 1024 * 1024 + 1024;
 			std::string id() const override { return kVideoHostId; }
 			std::string displayName() const override { return "Catbox"; }
+			std::string statusUrl() const override { return "https://catbox.moe/user/api.php"; }
 			bool supportsGalleries() const override { return false; }
 			int64_t maxFileSize() const override { return kMaxFileSize; }
 			std::vector<std::string> acceptedExtensions() const override { return {"part"}; }

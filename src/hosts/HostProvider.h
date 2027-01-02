@@ -19,6 +19,7 @@ namespace cg
 			virtual int maxParallelUploadsPerGallery() const { return 2; }
 			virtual int maxParallelUploadsPerHost() const { return 2; }
 			virtual bool storesPhotos() const { return true; }
+			virtual std::string statusUrl() const { return {}; } // address uploads go to
 			void setRating(ContentRating r) { m_adult = r == ContentRating::Adult; }
 			bool adult() const { return m_adult; }
 			virtual RemoteGallery createGallery(const std::string &title) = 0;

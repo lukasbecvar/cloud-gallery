@@ -23,6 +23,8 @@
 
 namespace cg
 {
+	constexpr int64_t kHostCheckMs = 5 * 60'000;
+
 	struct ImportResult
 	{
 		PreparedImage p;
@@ -599,6 +601,7 @@ namespace cg
 		*m_alive = false;
 		m_importPool.reset();
 		m_videoCheckPool.reset();
+		m_hostPool.reset();
 		m_preparePool.reset();
 		m_queue.reset();
 		m_loader.reset();
@@ -648,6 +651,8 @@ namespace cg
 		m_preparePool = std::make_unique<ThreadPool>(2, false, true);
 		m_importPool = std::make_unique<ThreadPool>(2, false, true);
 		m_videoCheckPool = std::make_unique<ThreadPool>(2, false, true);
+		m_hostPool = std::make_unique<ThreadPool>(3, false, true);
+		m_hostsCheckedAt = nowMs() - kHostCheckMs + 5000; // first check soon after the start
 		m_queue->cachedOriginal = [this](const std::string &sha)
 		{
 			return m_loader->fullPath(sha);
@@ -822,6 +827,72 @@ namespace cg
 		const bool restoring = std::any_of(m_videoRestores.begin(), m_videoRestores.end(), [](const auto &kv) { return kv.second->state == VideoRestore::State::Running && kv.second->downloading(); });
 		return restoring || m_videoChecks.left > 0 || !m_downloadVideos.empty() || m_queue->busy() || m_importing > 0 || m_listingFolders > 0 || m_viewer.playing || m_viewer.slideshow
 			|| std::any_of(m_textures.begin(), m_textures.end(), [](const auto &kv) { return kv.second.loading; });
+	}
+
+	bool App::hostInUse(const std::string &id) const
+	{
+		if (isStorageHost(id))
+		{
+			return m_settings.storageReady(id) && (m_settings.storageWanted(id, false) || m_settings.storageWanted(id, true));
+		}
+		const auto &on = m_settings.enabledHosts;
+		return id == kVideoHostId ? m_settings.videoHostOn(id) : std::find(on.begin(), on.end(), id) != on.end();
+	}
+
+	void App::checkHosts(bool all)
+	{
+		m_hostsCheckedAt = nowMs();
+		std::vector<std::string> ids = m_registry->photoHostIds();
+		ids.insert(ids.end(), {kVideoHostId, kB2HostId, kBunnyHostId});
+		for (const std::string &id : ids)
+		{
+			HostProvider *host = m_registry->get(id);
+			HostHealth &health = m_hostHealth[id];
+			if (!host || health.checking || (isStorageHost(id) ? !hostInUse(id) : !all && !hostInUse(id)))
+			{
+				continue;
+			}
+			health.checking = true;
+			m_hostPool->submit([this, alive = m_alive, id, host, file = isStorageHost(id) ? std::string() : m_db.newestLink(id)]
+			{
+				const HostHealth now = checkHost(*host, host->statusUrl(), file);
+				MainQueue::post([this, alive, id, now]
+				{
+					if (!*alive)
+					{
+						return;
+					}
+					const bool wasBad = m_hostHealth[id].bad();
+					m_hostHealth[id] = now;
+					if (now.bad() != wasBad)
+					{
+						now.bad() ? log::warn("hosts", id + ": " + now.detail) : log::info("hosts", id + " works again");
+					}
+				});
+			});
+		}
+	}
+
+	std::string App::hostTrouble() const
+	{
+		std::vector<std::string> down;
+		int used = 0;
+		for (const auto &[id, health] : m_hostHealth)
+		{
+			if (hostInUse(id))
+			{
+				++used;
+				if (health.bad())
+				{
+					down.push_back(hostName(id));
+				}
+			}
+		}
+		if (down.empty())
+		{
+			return {};
+		}
+		return used > 1 && int(down.size()) == used ? "No host answers, check the connection" : join(down, ", ") + (down.size() == 1 ? " has a problem" : " have a problem");
 	}
 
 	void App::refreshAllSources()
@@ -2401,6 +2472,10 @@ namespace cg
 				}
 				StorageStatus &now = m_storageStatus[id];
 				now.ok = error.empty();
+				HostHealth &health = m_hostHealth[id];
+				health.state = now.ok ? HostHealth::State::Live : HostHealth::State::Down;
+				health.detail = error;
+				health.at = nowMs();
 				now.failed = !error.empty();
 				now.text = error.empty() ? "Connected to “" + name + "”. Run Sync to upload what is already in the library." : "Does not work: " + error;
 				m_queue->kick();
@@ -3428,6 +3503,7 @@ namespace cg
 		reloadImages();
 		m_queue->kick();
 		m_lastStats = 0;
+		m_refreshed = true;
 		toast("Refreshed");
 	}
 
@@ -4266,6 +4342,10 @@ namespace cg
 			}
 			m_lastStats = now;
 		}
+		if (nowMs() - m_hostsCheckedAt > kHostCheckMs)
+		{
+			checkHosts(false);
+		}
 		ui.t = Theme::make(m_settings.darkTheme);
 		ui.g.setTextScale(float(m_settings.textScale) / 100.f);
 
@@ -4273,6 +4353,11 @@ namespace cg
 		if (!dialog && std::find(ui.in.keys.begin(), ui.in.keys.end(), SDLK_F5) != ui.in.keys.end())
 		{
 			refresh();
+		}
+		if (m_refreshed)
+		{
+			m_refreshed = false;
+			m_refreshAt = ui.time;
 		}
 		if (!dialog && !m_viewer.open && !ui.textInputActive() && !ui.menuOpen())
 		{

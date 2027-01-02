@@ -104,3 +104,45 @@ TEST_CASE("moving the finger after the hold starts a drag")
 	p.frame();
 	CHECK(p.drags == 1);
 }
+
+TEST_CASE("pulling a list down counts only from its top")
+{
+	Phone p;
+	const Ui::Id list = p.ui.id("list");
+	float pulled = 0, released = 0, offset = 0;
+	auto step = [&](float y, bool down, bool edge)
+	{
+		p.in.mx = 100;
+		p.in.my = y;
+		p.in.down[0] = down;
+		p.in.pressed[0] = down && edge;
+		p.in.released[0] = !down && edge;
+		p.ui.begin(p.in, 400, 600, 1.f / 60);
+		offset = p.ui.beginScroll(list, {0, 0, 400, 600}, 2000);
+		p.ui.endScroll();
+		pulled = p.ui.pulled(list);
+		released = p.ui.pullReleased(list);
+		p.ui.end();
+	};
+	step(100, true, true);
+	step(105, true, false);
+	CHECK(pulled == 0);
+	step(250, true, false);
+	CHECK(pulled == 150);
+	CHECK(offset == 0);
+	step(250, false, true);
+	CHECK(released == 150);
+	CHECK(pulled == 0);
+	step(250, false, false);
+	CHECK(released == 0);
+
+	p.ui.scrollTo(list, 300, false);
+	step(100, true, true);
+	step(200, true, false);
+	CHECK(offset == 200);
+	step(590, true, false);
+	CHECK(offset == 0);
+	CHECK(pulled == 0);
+	step(590, false, true);
+	CHECK(released == 0);
+}
