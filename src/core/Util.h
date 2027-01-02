@@ -52,6 +52,26 @@ namespace cg
 	std::string pathToUtf8(const std::filesystem::path &p);
 	std::FILE *openFile(const std::string &utf8Path, const char *mode);
 	std::optional<Bytes> readFile(const std::string &path);
+	// 5 GB, or 5 % of a small disk
+	int64_t diskReserve(int64_t capacity);
+	// free bytes of the folder's disk without the reserve, nullopt when unknown
+	std::optional<int64_t> usableSpace(const std::string &dir);
+
+	// room for a file that is going to be written, files written at the same time are counted
+	class DiskClaim
+	{
+		public:
+			DiskClaim(const std::string &path, int64_t size): DiskClaim(path, size, usableSpace(parentDir(path))) {}
+			DiskClaim(const std::string &path, int64_t size, std::optional<int64_t> usable);
+			~DiskClaim();
+			DiskClaim(const DiskClaim &) = delete;
+			DiskClaim &operator=(const DiskClaim &) = delete;
+			bool ok() const { return m_ok; }
+
+		private:
+			std::string m_path;
+			bool m_ok = true;
+	};
 	bool writeFileAtomic(const std::string &path, const void *data, size_t size, bool ownerOnly = false);
 
 	inline std::string sha256Hex(const Bytes &b)

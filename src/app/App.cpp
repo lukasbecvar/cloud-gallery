@@ -30,10 +30,23 @@ namespace cg
 		std::vector<MediaPart> parts;
 		std::string mediaUrl, rawSha;
 		bool ranges = false;
+		bool noSpace = false;
 	};
 
 	namespace
 	{
+		// also for content: addresses on Android
+		int64_t sourceSize(const std::string &path)
+		{
+			SDL_IOStream *in = SDL_IOFromFile(path.c_str(), "rb");
+			const int64_t size = in ? SDL_GetIOSize(in) : 0;
+			if (in)
+			{
+				SDL_CloseIO(in);
+			}
+			return std::max<int64_t>(0, size);
+		}
+
 		bool copySourceFile(const std::string &source, const std::string &destination)
 		{
 			// flushed every 64 MB, fsync elsewhere stalls otherwise
@@ -362,12 +375,23 @@ namespace cg
 			return t;
 		}
 
-		std::string downloadMedia(HttpSession &http, const LinkTarget &t, const std::string &dir, const std::string &id, std::string &error)
+		std::string downloadMedia(HttpSession &http, const LinkTarget &t, const std::string &dir, const std::string &id, std::string &error, bool &noSpace)
 		{
 			const std::string folder = joinPath(dir, "links");
 			makeDirs(folder);
 			const std::string tmp = joinPath(folder, id);
-			const HttpResponse r = http.getToFile(t.url, tmp, {}, 0);
+			const DiskClaim room(tmp, t.size);
+			if (!room.ok())
+			{
+				noSpace = true;
+				return {};
+			}
+			const HttpResponse r = http.getToFile(t.url, tmp, {}, 0, [&]
+			{
+				// the site did not tell the size
+				noSpace = noSpace || (t.size < 0 && usableSpace(folder).value_or(0) < 0);
+				return noSpace;
+			});
 			if (!r.ok())
 			{
 				removeFile(tmp);
@@ -393,6 +417,7 @@ namespace cg
 		int total = 0, done = 0, added = 0, converted = 0;
 		int alreadyThere = 0;
 		int replaced = 0;
+		int noSpace = 0;
 		std::map<std::string, std::vector<std::string>> replaces;
 		std::vector<std::string> duplicates;
 		std::map<std::string, std::string> shas;
@@ -1288,7 +1313,7 @@ namespace cg
 						return;
 					}
 					std::string error;
-					downloaded = downloadMedia(http, target, staging, id, error);
+					downloaded = downloadMedia(http, target, staging, id, error, r.noSpace);
 					if (downloaded.empty())
 					{
 						r.p.error = error;
@@ -1300,6 +1325,18 @@ namespace cg
 					{
 						r.rawSha = sha256FileRange(downloaded, 0, fileSize(downloaded));
 					}
+				}
+				makeDirs(staging);
+				const DiskClaim room(joinPath(staging, id), sourceSize(source));
+				if (!room.ok())
+				{
+					r.noSpace = true;
+					if (!downloaded.empty())
+					{
+						removeFile(downloaded);
+					}
+					finish();
+					return;
 				}
 				r.p = isVideo ? prepareVideo(source, name, staging, id) : prepareImage(source, name, staging, id, opts);
 				if (!isVideo && !downloaded.empty() && !r.p.ok && r.p.error == "Not a supported image")
@@ -1354,6 +1391,15 @@ namespace cg
 				std::map<std::string, Source> links;
 				for (ImportResult &r : ready)
 				{
+					if (r.noSpace)
+					{
+						log::warn("import", "no room on the disk for " + r.source);
+						if (++b.noSpace == 1)
+						{
+							toast("The disk is almost full, files that do not fit are not added");
+						}
+						continue;
+					}
 					if (!r.p.ok)
 					{
 						b.errors.push_back((isLink(r.source) ? r.source : fileName(r.source)) + ": " + r.p.error);
@@ -1557,6 +1603,10 @@ namespace cg
 			if (b.alreadyThere)
 			{
 				msg += "\nSkipped " + std::to_string(b.alreadyThere) + " already in the gallery";
+			}
+			if (b.noSpace)
+			{
+				msg += "\nNot added, the disk is almost full: " + std::to_string(b.noSpace) + (b.noSpace == 1 ? " file" : " files") + ". Add them again when the running uploads finish and free some room.";
 			}
 			if (!b.errors.empty())
 			{
@@ -3984,6 +4034,14 @@ namespace cg
 		if (fileExists(job.cachedPath))
 		{
 			return job.cachedPath;
+		}
+		// an encrypted copy is downloaded first and opened into a second file
+		const bool twice = std::any_of(job.stored.begin(), job.stored.end(), [](const auto &c) { return !c.first.key.empty(); });
+		makeDirs(parentDir(job.cachedPath));
+		const DiskClaim room(job.cachedPath, img.sizeBytes * (twice ? 2 : 1));
+		if (!room.ok())
+		{
+			return fail("The disk is almost full, there is no room for the video (" + formatSize(img.sizeBytes) + ")");
 		}
 		if (job.parts.empty() && !job.sourceUrl.empty())
 		{

@@ -1393,3 +1393,26 @@ TEST_CASE("a copy on an unreachable host is neither gone nor confirmed")
 	CHECK(loader.verifyCopies("img", &unknown).empty());
 	CHECK(unknown == 1);
 }
+
+TEST_CASE("disk claims keep a reserve and count files written at the same time")
+{
+	CHECK(diskReserve(500'000'000'000) == 5'000'000'000);
+	CHECK(diskReserve(20'000'000'000) == 1'000'000'000);
+	CHECK(usableSpace(".").has_value());
+	CHECK_FALSE(usableSpace("/no/such/folder").has_value());
+	const std::string path = pathToUtf8(std::filesystem::temp_directory_path() / ("cg-claim-" + newUuid()));
+	{
+		const DiskClaim first(path, 60, 100);
+		CHECK(first.ok());
+		CHECK_FALSE(DiskClaim(path + "2", 41, 100).ok());
+		CHECK(DiskClaim(path + "2", 40, 100).ok());
+		const Bytes written(50, 1);
+		REQUIRE(writeFileAtomic(path, written));
+		CHECK(DiskClaim(path + "2", 40, 50).ok());
+		CHECK_FALSE(DiskClaim(path + "2", 41, 50).ok());
+	}
+	CHECK(DiskClaim(path + "2", 100, 100).ok());
+	CHECK_FALSE(DiskClaim(path + "2", 0, -1).ok());
+	CHECK(DiskClaim(path + "2", 100, std::nullopt).ok());
+	std::filesystem::remove(u8path(path));
+}

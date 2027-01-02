@@ -1,4 +1,6 @@
 #include "core/Util.h"
+#include <mutex>
+#include <map>
 #include <cstring>
 #ifndef _WIN32
 #include <fcntl.h>
@@ -672,5 +674,53 @@ namespace cg
 #else
 		return std::fopen(utf8Path.c_str(), mode);
 #endif
+	}
+
+	int64_t diskReserve(int64_t capacity)
+	{
+		return std::min<int64_t>(5'000'000'000, capacity / 20);
+	}
+
+	std::optional<int64_t> usableSpace(const std::string &dir)
+	{
+		std::error_code ec;
+		const auto space = std::filesystem::space(u8path(dir.empty() ? "." : dir), ec);
+		if (ec || space.capacity == 0 || space.capacity == std::uintmax_t(-1) || space.available == std::uintmax_t(-1))
+		{
+			return std::nullopt;
+		}
+		return int64_t(space.available) - diskReserve(int64_t(space.capacity));
+	}
+
+	namespace
+	{
+		std::mutex g_claimMutex;
+		std::map<std::string, int64_t> g_claims;
+	}
+
+	DiskClaim::DiskClaim(const std::string &path, int64_t size, std::optional<int64_t> usable): m_path(path)
+	{
+		std::lock_guard l(g_claimMutex);
+		int64_t left = usable.value_or(0);
+		for (const auto &[other, wanted] : g_claims)
+		{
+			std::error_code ec;
+			const auto written = std::filesystem::file_size(u8path(other), ec);
+			left -= std::max<int64_t>(0, wanted - (ec ? 0 : int64_t(written)));
+		}
+		m_ok = !usable || left >= std::max<int64_t>(0, size);
+		if (m_ok)
+		{
+			g_claims[m_path] = std::max<int64_t>(0, size);
+		}
+	}
+
+	DiskClaim::~DiskClaim()
+	{
+		if (m_ok)
+		{
+			std::lock_guard l(g_claimMutex);
+			g_claims.erase(m_path);
+		}
 	}
 }
