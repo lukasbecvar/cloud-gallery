@@ -16,6 +16,7 @@ namespace cg
 		static std::string mediaCounts(int images, int videos);
 		static void openImageMenu(App &app, Ui &ui, int index, float x, float y);
 		static void openGalleryMenu(App &app, Ui &ui, const std::string &galleryId, float x, float y);
+		static double videoProgress(const App &app, const ImageItem &it, const ImageItem::VideoCopy &copy);
 
 		private:
 			static void titleBar(App &app, Ui &ui, const Rect &r);

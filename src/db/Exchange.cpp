@@ -102,6 +102,16 @@ namespace cg
 						continue;
 					}
 					item["hosts"] = Json::array();
+					if (ownHosts != byImage.end())
+					{
+						for (const ImageHostRow &h : ownHosts->second)
+						{
+							if (isStorageHost(h.hostId) && h.status == HostStatus::Ok && !h.imageUrl.empty())
+							{
+								item["hosts"].push_back({{"host_id", h.hostId}, {"image_url", h.imageUrl}, {"extra", h.extra}});
+							}
+						}
+					}
 					item["parts"] = std::move(parts);
 				}
 				else
@@ -315,7 +325,6 @@ namespace cg
 							}
 						}
 					}
-					continue;
 				}
 
 				const auto localHosts = imageHosts(iid);
@@ -326,7 +335,7 @@ namespace cg
 				for (const Json &l : im["hosts"])
 				{
 					const std::string hostId = jstr(l, "host_id");
-					if (hostId.empty() || isVideoHost(hostId) || (video && hostId != kLinkHostId))
+					if (hostId.empty() || isVideoHost(hostId) || (video && !isStorageHost(hostId) && (hasParts || hostId != kLinkHostId)))
 					{
 						continue;
 					}

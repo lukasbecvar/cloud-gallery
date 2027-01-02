@@ -86,7 +86,7 @@ cg_embed_assets(${CMAKE_CURRENT_BINARY_DIR}/assets.cpp ${CMAKE_CURRENT_SOURCE_DI
 add_library(cg_core STATIC
     src/core/Util.cpp src/core/Log.cpp src/core/Tasks.cpp
     src/net/Http.cpp src/net/Html.cpp
-    src/hosts/Providers.cpp
+    src/hosts/Providers.cpp src/hosts/Storage.cpp src/hosts/Backblaze.cpp src/hosts/Bunny.cpp
     src/db/Database.cpp src/db/Exchange.cpp
     src/media/Image.cpp src/media/Cipher.cpp src/media/Video.cpp src/media/StbImpl.cpp
     src/sync/UploadQueue.cpp src/sync/VideoParts.cpp src/sync/RemoteVideo.cpp src/sync/ImageLoader.cpp
@@ -136,7 +136,7 @@ endif()
 
 if(CG_BUILD_TESTS AND NOT ANDROID AND NOT CMAKE_CROSSCOMPILING)
     enable_testing()
-    add_executable(cg_tests tests/test_main.cpp tests/test_hosts.cpp tests/test_core.cpp tests/test_video.cpp tests/test_ui.cpp
+    add_executable(cg_tests tests/test_main.cpp tests/test_hosts.cpp tests/test_core.cpp tests/test_video.cpp tests/test_storage.cpp tests/test_ui.cpp
         src/ui/Gfx.cpp src/ui/Font.cpp src/ui/Ui.cpp)
     target_include_directories(cg_tests PRIVATE third_party/doctest)
     target_include_directories(cg_tests SYSTEM PRIVATE third_party/nanosvg)

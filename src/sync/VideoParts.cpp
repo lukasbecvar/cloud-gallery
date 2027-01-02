@@ -148,6 +148,14 @@ namespace cg
 		return parts;
 	}
 
+	Bytes readFileRange(const std::string &path, int64_t offset, int64_t size)
+	{
+		std::ifstream in(u8path(path), std::ios::binary);
+		Bytes out(size_t(std::max<int64_t>(0, size)));
+		in.seekg(offset);
+		return !out.empty() && readRange(in, out, out.size()) ? out : Bytes{};
+	}
+
 	bool extractFilePart(const std::string &source, int64_t offset, int64_t size, const std::string &destination)
 	{
 		if (offset < 0 || size < 0)

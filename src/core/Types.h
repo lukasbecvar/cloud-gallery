@@ -14,6 +14,17 @@ namespace cg
 
 	inline constexpr const char *kVideoHostId = "catbox";
 	inline constexpr const char *kLinkHostId = "link";
+	inline constexpr const char *kB2HostId = "b2";
+	inline constexpr const char *kBunnyHostId = "bunny";
+	inline bool isStorageHost(const std::string &id) { return id == kB2HostId || id == kBunnyHostId; }
+
+	// how to open a file in the user's own storage, size is the original one
+	struct StoredCopy
+	{
+		std::string hostId, fileId, name, key;
+		int64_t size = 0;
+		bool valid() const { return !fileId.empty() && size > 0; }
+	};
 
 	struct UploadedImage
 	{

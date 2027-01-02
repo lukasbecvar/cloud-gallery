@@ -1,5 +1,7 @@
 #pragma once
 
+#include "hosts/Backblaze.h"
+#include "hosts/Bunny.h"
 #include "hosts/HostProvider.h"
 #include "net/Http.h"
 #include <memory>
@@ -116,6 +118,9 @@ namespace cg
 			HostProvider *get(const std::string &id) const;
 			HostProvider *photoHost(const std::string &id) const;
 			HostProvider *videoHost() const { return get(kVideoHostId); }
+			BackblazeProvider *b2() const { return dynamic_cast<BackblazeProvider *>(get(kB2HostId)); }
+			BunnyProvider *bunny() const { return dynamic_cast<BunnyProvider *>(get(kBunnyHostId)); }
+			StorageProvider *storage(const std::string &id) const { return isStorageHost(id) ? dynamic_cast<StorageProvider *>(get(id)) : nullptr; }
 			void replaceProvider(std::unique_ptr<HostProvider> provider);
 			void setRating(ContentRating r);
 			int64_t largestLimit(const std::vector<std::string> &hostIds) const;

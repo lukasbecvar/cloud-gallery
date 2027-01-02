@@ -15,6 +15,7 @@ namespace cg
 		std::string lower(std::string s) { return toLower(std::move(s)); }
 		bool has(const std::string &s, const std::string &needle) { return s.find(needle) != std::string::npos; }
 		bool copyPresent(const ImageHostRow &h) { return h.status == HostStatus::Ok && !h.imageUrl.empty(); }
+		bool onImageHost(const ImageHostRow &h) { return !isStorageHost(h.hostId) && copyPresent(h); }
 		bool partPresent(const PartHostRow &h) { return h.status == HostStatus::Ok && !h.url.empty(); }
 
 		void record(SyncReport &report, const ImageRow &img, const std::string &host, const std::string &phase, const std::string &error)
@@ -160,7 +161,7 @@ namespace cg
 				continue;
 			}
 			const std::vector<ImageHostRow> hosts = m_db.imageHosts(img.id);
-			const auto copies = std::count_if(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return copyPresent(h); });
+			const auto copies = std::count_if(hosts.begin(), hosts.end(), onImageHost);
 			if (copies < UploadQueue::kMinCopies)
 			{
 				checkPhoto(img, photoHosts, report);
@@ -186,7 +187,7 @@ namespace cg
 		++report.checked;
 		++report.photos;
 		std::vector<ImageHostRow> hosts = m_db.imageHosts(img.id);
-		const auto copies = std::count_if(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return copyPresent(h); });
+		const auto copies = std::count_if(hosts.begin(), hosts.end(), onImageHost);
 		bool wasComplete = !photoHosts.empty();
 		bool needsSource = false;
 		for (const std::string &hostId : photoHosts)
@@ -240,6 +241,10 @@ namespace cg
 	{
 		++report.checked;
 		++report.videos;
+		if (!m_catbox)
+		{
+			return;
+		}
 		const std::string hostId = kVideoHostId;
 		if (!m_registry.videoHost())
 		{
@@ -253,7 +258,13 @@ namespace cg
 			return;
 		}
 		const std::vector<PartHostRow> links = m_db.partHostsForImage(img.id);
-		const bool local = !localVideoSource(img, m_loader).empty();
+		const std::vector<ImageHostRow> copies = m_db.imageHosts(img.id);
+		const bool local = !localVideoSource(img, m_loader).empty()
+			|| std::any_of(copies.begin(), copies.end(), [this](const ImageHostRow &h)
+			{
+				const StorageProvider *storage = m_registry.storage(h.hostId);
+				return storage && storage->configured() && copyPresent(h);
+			});
 		int missingParts = 0;
 		for (const MediaPart &part : parts)
 		{

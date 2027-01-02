@@ -320,11 +320,11 @@ namespace cg
 		return r;
 	}
 
-	HttpResponse HttpSession::getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel)
+	HttpResponse HttpSession::getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel, const Headers &headers)
 	{
 		std::string body;
 		curl_slist *hdrs = nullptr;
-		CURL *c = d->newHandle(url, 120'000, &body, &hdrs, {});
+		CURL *c = d->newHandle(url, 120'000, &body, &hdrs, headers);
 		curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
 		const std::string range = std::to_string(first) + "-" + std::to_string(last);
 		curl_easy_setopt(c, CURLOPT_RANGE, range.c_str());
@@ -338,11 +338,13 @@ namespace cg
 		return d->perform(c, body, hdrs);
 	}
 
-	HttpResponse HttpSession::probe(const std::string &url, int64_t *size, bool *ranges)
+	HttpResponse HttpSession::probe(const std::string &url, int64_t *size, bool *ranges, const Headers &headers)
 	{
+		Headers all = headers;
+		all.emplace_back("Range", "bytes=0-0");
 		std::string unused;
 		curl_slist *hdrs = nullptr;
-		CURL *c = d->newHandle(url, kPageTimeoutMs, &unused, &hdrs, {{"Range", "bytes=0-0"}});
+		CURL *c = d->newHandle(url, kPageTimeoutMs, &unused, &hdrs, all);
 		curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
 		curl_easy_setopt(c, CURLOPT_MAXFILESIZE_LARGE, curl_off_t(0));
 		Probe pr;
@@ -397,6 +399,20 @@ namespace cg
 	{
 		std::atomic<int64_t> g_uploadLimit{0};
 		std::atomic<int> g_activeUploads{0};
+
+		struct ActiveUpload
+		{
+			int count = ++g_activeUploads;
+			~ActiveUpload() { --g_activeUploads; }
+		};
+
+		void limitUpload(CURL *c, const ActiveUpload &active)
+		{
+			if (const int64_t limit = g_uploadLimit; limit > 0)
+			{
+				curl_easy_setopt(c, CURLOPT_MAX_SEND_SPEED_LARGE, curl_off_t(std::max<int64_t>(16 * 1024, limit / std::max(1, active.count))));
+			}
+		}
 	}
 
 	void HttpSession::setUploadLimit(int64_t bytesPerSec)
@@ -404,13 +420,73 @@ namespace cg
 		g_uploadLimit = std::max<int64_t>(0, bytesPerSec);
 	}
 
+	HttpResponse HttpSession::postBody(const std::string &url, const std::string &payload, const Headers &headers)
+	{
+		std::string body;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, kPageTimeoutMs, &body, &hdrs, headers);
+		curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE, long(payload.size()));
+		curl_easy_setopt(c, CURLOPT_COPYPOSTFIELDS, payload.c_str());
+		return d->perform(c, body, hdrs);
+	}
+
+	HttpResponse HttpSession::putStream(const std::string &url, int64_t size, const BodySource &source, const Headers &headers, ProgressFn progress)
+	{
+		const ActiveUpload active;
+		std::string body;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, 0, &body, &hdrs, headers);
+		curl_easy_setopt(c, CURLOPT_UPLOAD, 1L);
+		curl_easy_setopt(c, CURLOPT_INFILESIZE_LARGE, curl_off_t(size));
+		curl_easy_setopt(c, CURLOPT_READFUNCTION, +[](char *to, size_t unit, size_t n, void *from) -> size_t
+		{
+			const auto got = (*static_cast<const BodySource *>(from))(to, unit * n);
+			return got ? *got : size_t(CURL_READFUNC_ABORT);
+		});
+		curl_easy_setopt(c, CURLOPT_READDATA, &source);
+		limitUpload(c, active);
+		curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progressCb);
+		curl_easy_setopt(c, CURLOPT_XFERINFODATA, &progress);
+		return d->perform(c, body, hdrs);
+	}
+
+	HttpResponse HttpSession::del(const std::string &url, const Headers &headers)
+	{
+		std::string body;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, kPageTimeoutMs, &body, &hdrs, headers);
+		curl_easy_setopt(c, CURLOPT_CUSTOMREQUEST, "DELETE");
+		return d->perform(c, body, hdrs);
+	}
+
+	HttpResponse HttpSession::postFile(const std::string &url, const std::string &path, const Headers &headers, ProgressFn progress)
+	{
+		FILE *file = openFile(path, "rb");
+		if (!file)
+		{
+			HttpResponse r;
+			r.error = "cannot read " + path;
+			return r;
+		}
+		const ActiveUpload active;
+		std::string body;
+		curl_slist *hdrs = nullptr;
+		CURL *c = d->newHandle(url, 0, &body, &hdrs, headers);
+		curl_easy_setopt(c, CURLOPT_POST, 1L);
+		curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, curl_off_t(fileSize(path)));
+		curl_easy_setopt(c, CURLOPT_READFUNCTION, +[](char *to, size_t size, size_t n, void *from) { return std::fread(to, size, n, static_cast<FILE *>(from)); });
+		curl_easy_setopt(c, CURLOPT_READDATA, file);
+		limitUpload(c, active);
+		curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progressCb);
+		curl_easy_setopt(c, CURLOPT_XFERINFODATA, &progress);
+		HttpResponse r = d->perform(c, body, hdrs);
+		std::fclose(file);
+		return r;
+	}
+
 	HttpResponse HttpSession::postMultipart(const std::string &url, const std::vector<MultipartField> &fields, const Headers &headers, ProgressFn progress)
 	{
-		struct ActiveUpload
-		{
-			int count = ++g_activeUploads;
-			~ActiveUpload() { --g_activeUploads; }
-		} active;
+		const ActiveUpload active;
 		std::string body;
 		curl_slist *hdrs = nullptr;
 		CURL *c = d->newHandle(url, 0, &body, &hdrs, headers);
@@ -442,10 +518,7 @@ namespace cg
 			}
 		}
 		curl_easy_setopt(c, CURLOPT_MIMEPOST, mime);
-		if (const int64_t limit = g_uploadLimit; limit > 0)
-		{
-			curl_easy_setopt(c, CURLOPT_MAX_SEND_SPEED_LARGE, curl_off_t(std::max<int64_t>(16 * 1024, limit / std::max(1, active.count))));
-		}
+		limitUpload(c, active);
 		curl_easy_setopt(c, CURLOPT_XFERINFOFUNCTION, progressCb);
 		curl_easy_setopt(c, CURLOPT_XFERINFODATA, &progress);
 		HttpResponse r = d->perform(c, body, hdrs);

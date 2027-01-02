@@ -730,6 +730,8 @@ namespace cg
 		m_providers.push_back(std::make_unique<ImgboxProvider>());
 		m_providers.push_back(std::make_unique<ImageBamProvider>());
 		m_providers.push_back(std::make_unique<CatboxProvider>());
+		m_providers.push_back(std::make_unique<BackblazeProvider>());
+		m_providers.push_back(std::make_unique<BunnyProvider>());
 	}
 
 	std::vector<std::string> ProviderRegistry::photoHostIds() const

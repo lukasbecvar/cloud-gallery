@@ -3,6 +3,7 @@
 #include "core/Types.h"
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -57,9 +58,15 @@ namespace cg
 			};
 			HttpResponse get(const std::string &url, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs);
 			HttpResponse getToFile(const std::string &url, const std::string &path, const Headers &headers = {}, long timeoutMs = kPageTimeoutMs, std::function<bool()> cancel = {}, ProgressFn progress = {});
-			HttpResponse getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel = {}); // bytes first..last (inclusive) into memory, expects 206
-			HttpResponse probe(const std::string &url, int64_t *size, bool *ranges);
+			HttpResponse getRange(const std::string &url, int64_t first, int64_t last, std::function<bool()> cancel = {}, const Headers &headers = {}); // bytes first..last (inclusive) into memory, expects 206
+			HttpResponse probe(const std::string &url, int64_t *size, bool *ranges, const Headers &headers = {});
 			HttpResponse postForm(const std::string &url, const Form &form, const Headers &headers = {});
+			HttpResponse postBody(const std::string &url, const std::string &body, const Headers &headers = {});
+			// fills at most size bytes, nullopt aborts the upload
+			using BodySource = std::function<std::optional<size_t>(char *to, size_t size)>;
+			HttpResponse putStream(const std::string &url, int64_t size, const BodySource &source, const Headers &headers, ProgressFn progress = {});
+			HttpResponse del(const std::string &url, const Headers &headers);
+			HttpResponse postFile(const std::string &url, const std::string &path, const Headers &headers, ProgressFn progress = {});
 			HttpResponse postMultipart(const std::string &url, const std::vector<MultipartField> &fields, const Headers &headers = {}, ProgressFn progress = {});
 			void setCookie(const std::string &domain, const std::string &name, const std::string &value);
 			static std::string escape(const std::string &s);

@@ -53,6 +53,16 @@ namespace cg
 		std::vector<ImageHostRow> hosts;
 		std::vector<MediaPart> parts;
 		std::vector<PartHostRow> partHosts;
+		// hosts a video belongs to now, the same for every item
+		static inline std::vector<std::string> videoHosts{kVideoHostId};
+		struct VideoCopy
+		{
+			std::string hostId, status, error;
+			int done = 0, total = 0; // Catbox parts
+		};
+		std::vector<VideoCopy> videoCopies() const; // one per host, an empty status = never sent there
+		bool hostedVideo() const;
+		int hostCount() const;
 		int okHosts() const;
 		std::string state() const;
 		bool linkOnly() const;
@@ -117,6 +127,8 @@ namespace cg
 			void addFiles(const std::string &galleryId, const std::vector<std::string> &paths, bool linkOnly = false);
 			bool exportLibrary(const std::string &path, bool secrets, std::string *message);
 			bool importLibrary(const std::string &path, std::string *message);
+			void offerSettings(const Json &settings);
+			void applySettings(const Json &settings);
 			void openViewer(int index, bool present = false);
 
 		private:
@@ -144,6 +156,7 @@ namespace cg
 			void startRenameImage(const std::string &imageId);
 			void renameImage(const std::string &imageId, const std::string &baseName);
 			void deleteGallery(const std::string &id);
+			std::vector<std::string> galleryImageIds(const std::string &id) const;
 			void removeImage(const std::string &imageId);
 			void removeImages(const std::vector<std::string> &ids);
 			void moveImages(const std::vector<std::string> &ids, const std::string &galleryId);
@@ -153,6 +166,30 @@ namespace cg
 			void setCover(const std::string &imageId);
 			void retryFailed(const std::string &galleryId);
 			void setImageHostEnabled(const std::string &hostId, bool enabled);
+			void setVideoHostEnabled(const std::string &hostId, bool enabled);
+			void applyHosts(bool sources = true);
+			void setEncryption(bool on);
+			void setStorageKeys();
+			void setStoragePhotos(const std::string &id, bool on);
+			void testStorage(const std::string &id);
+			bool offerStorageUpload(const std::vector<ImageRow> &images);
+			// after: the image that replaces these files, they stay until it is stored
+			void deleteFromStorages(const std::vector<StoredCopy> &files, const std::string &after = {});
+			void saveTrash() const;
+			void drainTrash();
+			struct StorageStatus
+			{
+				std::string text;
+				bool ok = false, failed = false;
+			};
+			std::map<std::string, StorageStatus> m_storageStatus;
+			struct Trash
+			{
+				StoredCopy copy;
+				std::string after;
+			};
+			std::vector<Trash> m_trash;
+			bool m_trashBusy = false;
 			void copiesGone(const ImageRow &img, const std::vector<GoneCopy> &gone);
 			void commitImageOrder();
 			void commitGalleryOrder();
@@ -181,6 +218,8 @@ namespace cg
 				ImageRow image;
 				std::vector<MediaPart> parts;
 				std::vector<PartHostRow> links;
+				StoredCopy stored;
+				StorageProvider *storage = nullptr;
 				std::string cachedPath;
 				std::string sourceUrl;
 			};
@@ -192,8 +231,9 @@ namespace cg
 			void expireVideoRestores();
 			void pumpVideoDownloads();
 			int downloadsWaiting() const { return m_queue->restoreBacklog() + int(m_downloadVideos.size()); }
-			std::shared_ptr<MediaSource> streamSource(const std::string &imageId);
-			void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play);
+			std::shared_ptr<MediaSource> streamSource(const std::string &imageId, bool storageOnly = false);
+			StoredCopy storedCopy(const std::vector<ImageHostRow> &hosts) const;
+			void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play, bool storageOnly = false);
 			void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done);
 			void evictTextures();
 			enum class CacheKind { All, Photos, Videos };
@@ -369,11 +409,14 @@ namespace cg
 				int settingsTab = 0;
 				bool danger = true;
 				std::function<void()> onConfirm;
+				std::string optionLabel;
+				bool option = false;
 				double openedAt = 0;
 			} m_dialog;
 
 			void openDialog(Dialog d);
 			void closeDialog() { m_dialog.kind = Dialog::None; }
+			void confirmRemoval(const std::string &title, const std::string &body, const std::string &label, const std::vector<std::string> &ids, std::function<void()> fn);
 			void confirm(const std::string &title, const std::string &body, const std::string &label, std::function<void()> fn, bool danger = true);
 			bool m_quit = false;
 			bool m_quitRequested = false;

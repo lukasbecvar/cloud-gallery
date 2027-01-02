@@ -125,7 +125,16 @@ namespace cg
 				{
 					names.push_back(app.hostName(id));
 				}
-				g.textBlock(FontWeight::Regular, 12, {c.x, y + 4, c.w, 40}, "Photos go to " + join(names, ", ") + ", videos to Catbox. Hosts are set in Settings.", t.textDim);
+				for (const auto &id : app.m_settings.activePhotoStorages())
+				{
+					names.push_back(app.hostName(id));
+				}
+				std::vector<std::string> videoNames;
+				for (const auto &id : app.m_settings.activeVideoHosts())
+				{
+					videoNames.push_back(app.hostName(id));
+				}
+				g.textBlock(FontWeight::Regular, 12, {c.x, y + 4, c.w, 40}, "Photos go to " + join(names, ", ") + ", videos to " + join(videoNames, " and ") + ". Hosts are set in Settings.", t.textDim);
 				const int f = footer(ui, c, "Create", true, false);
 				if (f == 1 || submit)
 				{
@@ -298,8 +307,12 @@ namespace cg
 			case App::Dialog::Confirm:
 			{
 				const auto lines = g.wrap(FontWeight::Regular, 14, d.body, 420 - 48);
-				const Rect c = frame(ui, d.title.c_str(), 440, 64 + lines.size() * g.lineHeight(14) + 16 + 72, d.openedAt, uint64_t(d.kind), closeReq);
+				const Rect c = frame(ui, d.title.c_str(), 440, 64 + lines.size() * g.lineHeight(14) + 16 + (d.optionLabel.empty() ? 0 : 42) + 72, d.openedAt, uint64_t(d.kind), closeReq);
 				g.textBlock(FontWeight::Regular, 14, c, d.body, t.textDim);
+				if (!d.optionLabel.empty())
+				{
+					ui.checkbox(ui.id("confirm-option"), {c.x, c.y + lines.size() * g.lineHeight(14) + 10, c.w, 32}, d.optionLabel, d.option);
+				}
 				const int f = footer(ui, c, d.confirmLabel.c_str(), true, d.danger);
 				if (f == 1)
 				{
@@ -534,7 +547,7 @@ namespace cg
 
 				if (tab == 0)
 				{
-					heading("Hosts", "Used by every gallery. Photos are uploaded to every enabled image host, at least 2, videos to the enabled video host. The order decides where photos are loaded from first.");
+					heading("Hosts", "Used by every gallery. Photos are uploaded to every enabled image host, at least 2, videos to every enabled video host. The order decides where photos are loaded from first.");
 					beginGroup("hosts", "IMAGE HOSTS");
 					for (size_t i = 0; i < s.hostOrder.size(); ++i)
 					{
@@ -572,20 +585,125 @@ namespace cg
 						y += h;
 						++rowNo;
 					}
+					auto storageText = [&](const std::string &id, bool on, const char *text)
+					{
+						return on && !s.storageReady(id) ? std::string("Counts as off until the access data below is saved.") : std::string(text);
+					};
+					for (const std::string id : {kB2HostId, kBunnyHostId})
+					{
+						bool on = s.storageWanted(id, false);
+						if (toggleRow(("set-storage-" + id).c_str(), app.hostName(id), storageText(id, on, "Your own paid storage: an extra copy on top of the 2 image hosts."), on))
+						{
+							app.setStoragePhotos(id, on);
+						}
+					}
 					endGroup();
 					beginGroup("video-hosts", "VIDEO HOSTS");
 					for (const std::string &id : s.videoHostOrder)
 					{
 						bool on = std::find(s.enabledVideoHosts.begin(), s.enabledVideoHosts.end(), id) != s.enabledVideoHosts.end();
-						const bool locked = on && int(s.enabledVideoHosts.size()) <= Settings::kMinVideoHosts;
-						const std::string desc = "Videos are split into parts of up to 190 MiB, each part is stored once. Anonymous files are deleted after 2 years without access."
-							+ std::string(locked ? " Always on: at least one video host is needed." : "");
-						if (toggleRow(("set-vhost-" + id).c_str(), app.hostName(id), desc, on) && !s.setVideoHostEnabled(id, on))
+						const bool catbox = id == kVideoHostId;
+						const bool locked = catbox && on && s.activeVideoHosts().size() <= 1;
+						const std::string desc = !catbox ? storageText(id, on, "Your own paid storage. Every video is one whole file.")
+							: std::string("Free and without an account, never encrypted. Anonymous files are deleted after 2 years without access.") + (locked ? " Stays on: at least one video host is needed." : "");
+						if (toggleRow(("set-vhost-" + id).c_str(), app.hostName(id), desc, on))
 						{
-							app.toast("At least 1 video host must stay enabled");
+							app.setVideoHostEnabled(id, on);
 						}
 					}
 					endGroup();
+
+					struct Field
+					{
+						const char *label, *hint;
+						std::string *value;
+						bool secret = false;
+						std::string text;
+					};
+					static std::map<std::string, std::vector<Field>> forms;
+					static double openedAt = -1;
+					if (openedAt != d.openedAt)
+					{
+						openedAt = d.openedAt;
+						forms[kB2HostId] = {{"Key ID", "keyID", &s.b2KeyId}, {"Application key", "applicationKey", &s.b2Key, true}};
+						forms[kBunnyHostId] = {{"Username (name of the storage)", "my-storage", &s.bunnyZone}, {"Hostname", "storage.bunnycdn.com", &s.bunnyHost}, {"Password", "password, not the read-only one", &s.bunnyKey, true}};
+						for (auto &[id, fields] : forms)
+						{
+							for (Field &f : fields)
+							{
+								f.text = f.secret ? std::string() : *f.value;
+							}
+						}
+					}
+					bool anyStorage = false;
+					for (const std::string id : {kB2HostId, kBunnyHostId})
+					{
+						if (!s.storageWanted(id, false) && !s.storageWanted(id, true))
+						{
+							continue;
+						}
+						anyStorage = true;
+						beginGroup(id, id == kB2HostId ? "BACKBLAZE B2 ACCESS" : "BUNNY STORAGE ACCESS");
+						y += 14;
+						const float fieldW = w - 2 * pad;
+						bool changed = false, complete = true;
+						int index = 0;
+						for (Field &f : forms[id])
+						{
+							g.text(FontWeight::Regular, 12, x + pad, y, f.label, t.textDim);
+							y += 20;
+							const bool saved = f.secret && !f.value->empty();
+							ui.textField(ui.id(("storage-" + id).c_str(), uint64_t(index++)), {x + pad, y, fieldW, 40}, f.text, saved ? "saved – paste a new one to replace it" : f.hint);
+							y += 50;
+							const std::string typed = trim(f.text);
+							changed = changed || (f.secret ? !typed.empty() : typed != *f.value);
+							complete = complete && (!typed.empty() || saved);
+						}
+						if (ui.button(ui.id(("storage-save-" + id).c_str()), {x + pad, y, 160, 38}, changed ? "Save and test" : "Test", "check", complete ? ButtonStyle::Primary : ButtonStyle::Outline) && complete)
+						{
+							for (Field &f : forms[id])
+							{
+								if (const std::string typed = trim(f.text); !typed.empty())
+								{
+									*f.value = typed;
+								}
+								f.text = f.secret ? std::string() : *f.value;
+							}
+							ui.blur();
+							app.testStorage(id);
+						}
+						if (s.storageReady(id) && ui.button(ui.id(("storage-forget-" + id).c_str()), {x + pad + 170, y, 130, 38}, "Remove access", "", ButtonStyle::Ghost))
+						{
+							for (Field &f : forms[id])
+							{
+								if (f.value != &s.bunnyHost)
+								{
+									f.value->clear();
+									f.text.clear();
+								}
+							}
+							app.testStorage(id);
+						}
+						y += 50;
+						if (const auto &status = app.m_storageStatus[id]; !status.text.empty())
+						{
+							y += g.textBlock(FontWeight::Regular, 13, {x + pad, y, fieldW, 300}, status.text, status.ok ? t.success : status.failed ? t.danger : t.textDim) + 10;
+						}
+						y += g.textBlock(FontWeight::Regular, 12, {x + pad, y, fieldW, 200}, id == kB2HostId
+							? "On the Backblaze web create a private bucket and an application key for that one bucket with Read and Write access. Set spending limits under Caps & Alerts there. Exports carry it only with passwords included."
+							: "On the Bunny web open the storage and its access information. Do not connect a pull zone, it would make the files public. Exports carry it only with passwords included.", t.textDim) + 14;
+						endGroup();
+					}
+					if (anyStorage)
+					{
+						beginGroup("storage-encrypt");
+						bool encrypt = s.encryptPhotos;
+						if (toggleRow("storage-encrypt", "Encrypt", encrypt ? "On: your storage holds only unreadable files. The keys are in the library and its exports, without them the files cannot be opened." : "OFF: the storage company can see your photos and videos. The same switch is in Uploads, it covers every host but Catbox.", encrypt))
+						{
+							app.setEncryption(encrypt);
+						}
+						endGroup();
+					}
 				}
 				else if (tab == 1)
 				{
@@ -608,9 +726,9 @@ namespace cg
 					endGroup();
 
 					beginGroup("encrypt", "ENCRYPTION");
-					if (toggleRow("set-encrypt", "Encrypt new photos", "Hosts get a picture of noise that only this library can open. Every photo has its own key in the database: without the database or an export the photos are lost. Shared links show only noise. Videos and photos added earlier stay as they are.", s.encryptPhotos))
+					if (toggleRow("set-encrypt", "Encrypt new uploads", "Image hosts get a picture of noise, your own storage unreadable files, also of videos. Only this library can open them: without the database or an export they are lost. Shared links show only noise. Catbox is never encrypted, copies uploaded earlier stay as they are.", s.encryptPhotos))
 					{
-						s.save();
+						app.setEncryption(s.encryptPhotos);
 					}
 					endGroup();
 
@@ -786,7 +904,7 @@ namespace cg
 						s.save();
 					}
 					bool keepVideos = s.videoCache;
-					if (toggleRow("set-video-cache", "Keep videos in the cache", "Off: videos always stream from Catbox and are never stored here. Turning it off removes the videos from the cache.", keepVideos))
+					if (toggleRow("set-video-cache", "Keep videos in the cache", "Off: videos always stream from their host and are never stored here. Turning it off removes the videos from the cache.", keepVideos))
 					{
 						app.setVideoCache(keepVideos);
 					}
@@ -814,9 +932,9 @@ namespace cg
 				}
 				else if (tab == 4)
 				{
-					heading("Backup & transfer", "Export every gallery into one small .cgallery file – links only, no image files – and import it on another device. Importing merges: nothing is duplicated, newer changes win.");
+					heading("Backup & transfer", "Export every gallery and the app settings into one small .cgallery file – links only, no image files – and import it on another device. Importing merges: nothing is duplicated, newer changes win. The settings are used only after you confirm it.");
 					beginGroup("backup");
-					toggleRow("set-secrets", "Include edit and delete links", "Keep such a file private: anyone who has it can delete your images on the hosts.", d.exportSecrets);
+					toggleRow("set-secrets", "Include passwords, edit and delete links", "Also the access data of your own storage. Keep such a file private: anyone who has it can read and delete everything there and your images on the hosts.", d.exportSecrets);
 					{
 						const float bw = mobile ? (w - 2 * pad - 8) / 2 : 160.f;
 						float h = rowText("Library file", "", mobile ? 0.f : 2 * bw + 8);
@@ -842,7 +960,7 @@ namespace cg
 				}
 				else
 				{
-					heading("About", std::string(kAppName) + " " + kAppVersion + " – photos on free image hosts, videos on Catbox. MIT license.");
+					heading("About", std::string(kAppName) + " " + kAppVersion + " – photos on free image hosts, videos on Catbox, optionally both on your own storage. MIT license.");
 					beginGroup("folders", "FOLDERS");
 					auto folderRow = [&](const char *idName, const std::string &title, const std::string &path)
 					{

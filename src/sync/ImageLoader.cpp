@@ -1,6 +1,7 @@
 #include "sync/ImageLoader.h"
 #include "core/Log.h"
 #include "core/Util.h"
+#include "hosts/Providers.h"
 #include "media/Cipher.h"
 #include "media/Video.h"
 #include "net/Http.h"
@@ -256,14 +257,23 @@ namespace cg
 					mark.emplace(*this, imageId);
 				}
 				std::string err;
-				Bytes b = download(u.url, &err);
+				Bytes b;
+				StorageProvider *storage = m_registry ? m_registry->storage(u.hostId) : nullptr;
+				if (!u.stored.valid())
+				{
+					b = download(u.url, &err);
+				}
+				else if (!storage || !storage->read(u.stored, 0, u.stored.size - 1, b, &err))
+				{
+					b.clear();
+				}
 				if (b.empty())
 				{
 					problems.push_back(u.hostId + ": " + err);
 					originalMaybeThere = originalMaybeThere || originals;
 					continue;
 				}
-				const std::string gotSha = openCopy(b, src.encKey, u.sha256);
+				const std::string gotSha = openCopy(b, u.stored.valid() ? std::string() : src.encKey, u.sha256);
 				if (gotSha != u.sha256)
 				{
 					int w = 0, h = 0;
@@ -380,6 +390,17 @@ namespace cg
 		}
 		for (const auto &u : src.urls)
 		{
+			if (u.stored.valid())
+			{
+				StorageProvider *storage = m_registry ? m_registry->storage(u.hostId) : nullptr;
+				const auto state = storage ? storage->probe(u.stored) : StorageProvider::Presence::Unknown;
+				if (state == StorageProvider::Presence::Gone)
+				{
+					gone.push_back({u.hostId, u.url, "removed from the storage"});
+				}
+				unclear += state == StorageProvider::Presence::Unknown ? 1 : 0;
+				continue;
+			}
 			if (coolingDown(urlHost(u.url)))
 			{
 				++unclear;

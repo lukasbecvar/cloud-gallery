@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/Types.h"
 #include "media/Video.h"
 #include <atomic>
 #include <condition_variable>
@@ -22,6 +23,8 @@ namespace cg
 		int64_t offset = 0, size = 0;
 		std::string url;
 	};
+
+	class StorageProvider;
 
 	class RemotePartsSource final : public MediaSource
 	{
@@ -60,4 +63,6 @@ namespace cg
 			std::atomic<int64_t> m_fetched{0};
 			std::vector<std::thread> m_prefetch;
 	};
+
+	RemotePartsSource::Fetch storageFetch(StorageProvider *storage, const StoredCopy &copy);
 }

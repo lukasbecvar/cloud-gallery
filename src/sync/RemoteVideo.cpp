@@ -1,5 +1,6 @@
 #include "sync/RemoteVideo.h"
 #include "core/Log.h"
+#include "hosts/Storage.h"
 #include "net/Http.h"
 #include <algorithm>
 #include <chrono>
@@ -210,5 +211,19 @@ namespace cg
 				m_cv.wait_for(l, std::chrono::seconds(2));
 			}
 		}
+	}
+
+	RemotePartsSource::Fetch storageFetch(StorageProvider *storage, const StoredCopy &copy)
+	{
+		return [storage, copy](const std::string &, int64_t first, int64_t last, std::vector<uint8_t> &out, const std::function<bool()> &cancelled)
+		{
+			std::string error;
+			if (storage->read(copy, first, last, out, &error, cancelled))
+			{
+				return true;
+			}
+			log::warn("stream", storage->displayName() + " range " + std::to_string(first) + "-" + std::to_string(last) + " failed: " + error);
+			return false;
+		};
 	}
 }

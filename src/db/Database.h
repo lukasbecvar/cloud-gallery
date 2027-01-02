@@ -162,13 +162,15 @@ namespace cg
 			void saveGalleryHost(const GalleryHostRow &row);
 
 			int setImageHostEnabled(const std::string &hostId, bool enabled);
+			int dropOpenCopies(const std::string &storage, bool videos);
+			int dropOpenParts(const std::string &note);
 			std::vector<ImageRow> images(const std::string &galleryId) const;
 			std::vector<ImageRow> allImages() const;
 			std::optional<ImageRow> image(const std::string &id) const;
 			std::vector<ImageRow> imagesWithSha(const std::string &sha256) const;
 			void insertImage(ImageRow &row, const std::vector<std::string> &hostIds);
 			void insertImages(std::vector<ImageRow> &rows, const std::vector<std::string> &hostIds);
-			void insertVideo(ImageRow &row, std::vector<MediaPart> parts);
+			void insertVideo(ImageRow &row, std::vector<MediaPart> parts, const std::vector<std::string> &hostIds = {kVideoHostId});
 			void removeImage(const std::string &id);
 			void renameImage(const std::string &id, const std::string &filename);
 			int moveImages(const std::vector<std::string> &ids, const std::string &galleryId);

@@ -35,6 +35,7 @@ namespace cg
 		public:
 			SyncService(Database &db, ProviderRegistry &registry, ImageLoader &loader, UploadQueue &queue): m_db(db), m_registry(registry), m_loader(loader), m_queue(queue) {}
 			void setPhotoHosts(std::vector<std::string> hosts) { m_photoHosts = std::move(hosts); }
+			void setCatbox(bool on) { m_catbox = on; }
 			SyncReport checkAndQueue(const std::string &galleryId = {});
 			SyncReport queueUnderReplicated();
 			static bool retryableFailure(const std::string &error);
@@ -51,5 +52,6 @@ namespace cg
 			ImageLoader &m_loader;
 			UploadQueue &m_queue;
 			std::vector<std::string> m_photoHosts;
+			bool m_catbox = true;
 	};
 }

@@ -374,8 +374,8 @@ namespace cg
 		MenuItem del{"Delete from app…", "trash", [&app, id]
 		{
 			const auto g = app.m_db.gallery(id);
-			app.confirm("Delete gallery?", "“" + (g ? g->name : std::string()) + "” will be removed from this app together with its image links. "
-				"Copies on the image hosts are not touched, but without the links you won't find them again.", "Delete", [&app, id] { app.deleteGallery(id); });
+			app.confirmRemoval("Delete gallery?", "“" + (g ? g->name : std::string()) + "” will be removed from this app together with its image links. "
+				"Copies on the image hosts are not touched, but without the links you won't find them again.", "Delete", app.galleryImageIds(id), [&app, id] { app.deleteGallery(id); });
 		}};
 		del.danger = true;
 		items.push_back(del);
@@ -772,8 +772,8 @@ namespace cg
 				MenuItem del{"Delete from app…", "trash", [&app, gid]
 				{
 					const auto gg = app.m_db.gallery(gid);
-					app.confirm("Delete gallery?", "“" + (gg ? gg->name : std::string()) + "” will be removed from this app together with its image links. "
-						"Copies on the image hosts are not touched, but without the links you won't find them again.", "Delete", [&app, gid] { app.deleteGallery(gid); });
+					app.confirmRemoval("Delete gallery?", "“" + (gg ? gg->name : std::string()) + "” will be removed from this app together with its image links. "
+						"Copies on the image hosts are not touched, but without the links you won't find them again.", "Delete", app.galleryImageIds(gid), [&app, gid] { app.deleteGallery(gid); });
 				}};
 				del.danger = true;
 				items.push_back(del);
@@ -966,7 +966,7 @@ namespace cg
 			};
 			if (action("sel-remove", "Remove", "trash", ButtonStyle::Ghost))
 			{
-				app.confirm("Remove " + std::to_string(ids.size()) + (ids.size() == 1 ? " item?" : " items?"), "They are removed from the app. Copies on the hosts remain.", "Remove", [&app, ids] { app.removeImages(ids); });
+				app.confirmRemoval("Remove " + std::to_string(ids.size()) + (ids.size() == 1 ? " item?" : " items?"), "They are removed from the app. Copies on the hosts remain.", "Remove", ids, [&app, ids] { app.removeImages(ids); });
 			}
 			if (action("sel-links", "Copy links", "link", ButtonStyle::Ghost))
 			{
@@ -1046,7 +1046,7 @@ namespace cg
 		{
 			for (const auto &h : it.hosts)
 			{
-				if (h.hostId == hostId)
+				if (h.hostId == hostId && !isStorageHost(hostId))
 				{
 					MenuItem m{"Copy link – " + app.hostName(h.hostId) + (h.status == HostStatus::Ok ? "" : h.status == HostStatus::Failed ? "  (failed)" : h.status == HostStatus::Skipped ? "  (skipped, too large)" : "  (uploading)"),
 						"", [&app, url = h.imageUrl, name = app.hostName(h.hostId)] { app.copy(url, "link " + name); }};
@@ -1073,10 +1073,28 @@ namespace cg
 		items.push_back({"Save original as…", "download", [&app, id] { app.chooseSaveOriginal(id); }});
 #endif
 		items.push_back(MenuItem::sep());
-		MenuItem rm{"Remove from gallery", "trash", [&app, id] { app.confirm("Remove image?", "The image will be removed from the gallery in the app. Copies on the hosts remain.", "Remove", [&app, id] { app.removeImage(id); }); }};
+		MenuItem rm{"Remove from gallery", "trash", [&app, id] { app.confirmRemoval("Remove image?", "The image will be removed from the gallery in the app. Copies on the hosts remain.", "Remove", {id}, [&app, id] { app.removeImage(id); }); }};
 		rm.danger = true;
 		items.push_back(rm);
 		ui.openMenu(x, y, std::move(items), 260);
+	}
+
+	double Views::videoProgress(const App &app, const ImageItem &it, const ImageItem::VideoCopy &copy)
+	{
+		if (copy.status != HostStatus::Uploading && copy.status != HostStatus::Pending)
+		{
+			return copy.status.empty() ? 0.0 : 1.0;
+		}
+		if (copy.hostId != kVideoHostId)
+		{
+			return app.m_queue->progress(it.row.id, copy.hostId);
+		}
+		double done = copy.done;
+		for (const PartHostRow &h : it.partHosts)
+		{
+			done += h.status == HostStatus::Uploading ? app.m_queue->partProgress(h.partId, kVideoHostId) : 0.0;
+		}
+		return done / std::max(1, copy.total);
 	}
 
 	void Views::tile(App &app, Ui &ui, int index, const Rect &cell, bool lifted)
@@ -1151,45 +1169,27 @@ namespace cg
 		const std::string st = it.state();
 		if (st != "ok")
 		{
-			const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
+			const int total = it.hostCount();
 			const std::string label = std::to_string(it.okHosts()) + "/" + std::to_string(total);
 			const float bw = g.textWidth(FontWeight::SemiBold, 12, label) + 30;
 			const Rect badge{card.x + 8, card.y + 8, bw, 22};
-			const Color bc = st == "failed" ? t.danger : st == "partial" ? t.warning : Color::rgb(0x000000, 0xb0);
+			const Color bc = st == "failed" ? t.danger : st == "partial" || st == "missing" ? t.warning : Color::rgb(0x000000, 0xb0);
 			g.fillRect(badge, bc, 4);
-			g.icon(st == "failed" || st == "partial" ? "alert" : "cloud-upload", {badge.x + 6, badge.cy() - 7, 14, 14}, Color::rgb(0xffffff));
+			g.icon(st == "failed" || st == "partial" || st == "missing" ? "alert" : "cloud-upload", {badge.x + 6, badge.cy() - 7, 14, 14}, Color::rgb(0xffffff));
 			g.textIn(FontWeight::SemiBold, 12, {badge.x + 24, badge.y, bw - 26, badge.h}, label, Color::rgb(0xffffff));
 			if (ui.hovering(badge))
 			{
-				const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
-				ui.tooltip(it.errors().empty() ? "Uploaded to " + std::to_string(it.okHosts()) + " of " + std::to_string(total) + (isVideoMime(it.row.mime) ? " video parts" : " hosts") : it.errors());
+				const int total = it.hostCount();
+				ui.tooltip(it.errors().empty() ? "Uploaded to " + std::to_string(it.okHosts()) + " of " + std::to_string(total) + (total == 1 ? " host" : " hosts") : it.errors());
 			}
 			if (st == "uploading" || st == "pending")
 			{
 				double sum = 0;
-				if (isVideoMime(it.row.mime))
+				if (it.hostedVideo())
 				{
-					for (const MediaPart &part : it.parts)
+					for (const ImageItem::VideoCopy &c : it.videoCopies())
 					{
-						bool done = false, uploading = false;
-						for (const PartHostRow &hh : it.partHosts)
-						{
-							if (hh.partId != part.id)
-							{
-								continue;
-							}
-							done = done || hh.status == HostStatus::Ok || hh.status == HostStatus::Failed || hh.status == HostStatus::Skipped;
-							uploading = uploading || hh.status == HostStatus::Uploading;
-							break;
-						}
-						if (done)
-						{
-							sum += 1.0;
-						}
-						else if (uploading)
-						{
-							sum += app.m_queue->partProgress(part.id, kVideoHostId);
-						}
+						sum += videoProgress(app, it, c);
 					}
 				}
 				else
@@ -1199,8 +1199,8 @@ namespace cg
 						sum += hh.status == HostStatus::Ok || hh.status == HostStatus::Failed || hh.status == HostStatus::Skipped ? 1.0 : hh.status == HostStatus::Uploading ? app.m_queue->progress(hh.imageId, hh.hostId) : 0.0;
 					}
 				}
-				const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
-				const float p = float(sum / std::max<size_t>(1, total));
+				const int total = it.hostCount();
+				const float p = float(sum / std::max(1, total));
 				const Rect bar{card.x + 8, card.bottom() - 12, card.w - 16, 4};
 				g.fillRect(bar, Color::rgb(0x000000, 0x60), 2);
 				g.fillRect({bar.x, bar.y, bar.w * ui.anim(id ^ 4, p, 8.f), bar.h}, t.accent, 2);
@@ -1448,10 +1448,10 @@ namespace cg
 				g.textIn(FontWeight::Regular, 12, {rx - dateW, row.y, dateW, row.h}, formatDateTime(it.row.createdAt), t.textDim);
 			}
 			const std::string st = it.state();
-			const Color dot = st == "ok" ? t.success : st == "failed" ? t.danger : st == "partial" ? t.warning : st == "cancelled" ? t.textDim : t.accent;
-			const size_t total = isVideoMime(it.row.mime) && !it.linkOnly() ? it.parts.size() : it.hosts.size();
+			const Color dot = st == "ok" ? t.success : st == "failed" ? t.danger : st == "partial" || st == "missing" ? t.warning : st == "cancelled" ? t.textDim : t.accent;
+			const int total = it.hostCount();
 			const std::string cnt = std::to_string(it.okHosts()) + "/" + std::to_string(total);
-			const std::string label = compactRow ? (st == "failed" ? std::string("Failed") : cnt) : st == "ok" ? "Backed up " + cnt : st == "failed" ? "Failed" : st == "partial" ? "Partial " + cnt : "Uploading " + cnt;
+			const std::string label = compactRow ? (st == "failed" ? std::string("Failed") : cnt) : st == "ok" ? "Backed up " + cnt : st == "failed" ? "Failed" : st == "partial" ? "Backed up " + cnt : st == "missing" ? "Not backed up" : st == "cancelled" ? "Cancelled" : "Uploading " + cnt;
 			g.fillRect({rx, row.cy() - 4, 8, 8}, dot, 4);
 			g.textIn(FontWeight::Regular, 12, {rx + 14, row.y, statusW - 14, row.h}, label, t.textDim);
 			if (ui.hovering({rx, row.y, statusW, row.h}) && !it.errors().empty())

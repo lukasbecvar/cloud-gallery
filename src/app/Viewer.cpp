@@ -76,10 +76,10 @@ namespace cg
 					}
 					if (source.empty())
 					{
-						app.m_videoError = sourceError.empty() ? "Video original is not available locally or on Catbox" : sourceError;
+						app.m_videoError = sourceError.empty() ? "The video is not on this computer and has no working copy on a host" : sourceError;
 						if (app.m_videoError.empty())
 						{
-							app.m_videoError = "Video original is not available locally or on Catbox";
+							app.m_videoError = "The video is not on this computer and has no working copy on a host";
 						}
 						log::warn("video", app.m_videoError);
 					}
@@ -553,45 +553,41 @@ namespace cg
 			py += g.textBlock(FontWeight::SemiBold, 17, {px, py, pw, 80}, it.row.originalFilename, white) + 6;
 			g.text(FontWeight::Regular, 13, px, py, std::to_string(it.row.width) + " × " + std::to_string(it.row.height) + "  ·  " + formatSize(it.row.sizeBytes), Color::rgb(0xb7becc));
 			py += 22;
-			g.text(FontWeight::Regular, 12, px, py, "Video  ·  " + formatVideoTime(duration) + "  ·  " + std::to_string(it.parts.size()) + (it.parts.size() == 1 ? " part" : " parts"), Color::rgb(0xb7becc));
+			g.text(FontWeight::Regular, 12, px, py, "Video  ·  " + formatVideoTime(duration), Color::rgb(0xb7becc));
 			py += 32;
-			g.text(FontWeight::SemiBold, 11, px, py, "CATBOX PARTS", Color::rgb(0xa3abbb));
-			py += 24;
-			const std::string allLinks = app.imageCode(it, "links");
-			if (ui.button(ui.id("video-copy-parts"), {px, py, pw, 32}, "Copy all part links", "copy", ButtonStyle::Ghost))
+			g.text(FontWeight::SemiBold, 11, px, py, "BACKUPS ON HOSTS", Color::rgb(0xa3abbb));
+			py += 26;
+			if (it.hostedVideo())
 			{
-				app.copy(allLinks, "all video part links");
-			}
-			py += 42;
-			int index = 0;
-			for (const MediaPart &part : it.parts)
-			{
-				std::string status = "queued";
-				std::string url;
-				for (const PartHostRow &h : it.partHosts)
+				for (const ImageItem::VideoCopy &c : it.videoCopies())
 				{
-					if (h.partId != part.id)
+					const bool ok = c.status == HostStatus::Ok, catbox = c.hostId == kVideoHostId;
+					const auto lines = ok || c.error.empty() ? std::vector<std::string>{} : g.wrap(FontWeight::Regular, 12, c.error, pw - 24);
+					const float cardH = 44 + lines.size() * g.lineHeight(12) + (catbox && ok ? 40 : lines.empty() ? 0 : 8);
+					g.fillRect({px, py, pw, cardH}, Color::rgb(0x1f2430), t.radius);
+					g.text(FontWeight::SemiBold, 14, px + 12, py + 12, app.hostName(c.hostId), white);
+					const std::string chip = ok ? "stored" : c.status == HostStatus::Uploading ? std::to_string(int(std::lround(Views::videoProgress(app, it, c) * 100))) + " %"
+						: c.status == HostStatus::Failed ? "failed" : c.status == HostStatus::Skipped ? "skipped" : c.status == HostStatus::Pending ? "queued" : "not there";
+					const Color cc = ok ? t.success : c.status == HostStatus::Failed ? t.danger : c.status == HostStatus::Skipped || c.status.empty() ? Color::rgb(0xb7becc) : Color::rgb(0xc4b5fd);
+					const float cw = g.textWidth(FontWeight::Regular, 11, chip) + 14;
+					g.fillRect({px + pw - cw - 10, py + 13, cw, 18}, cc.alpha(0.18f), 9);
+					g.textIn(FontWeight::Regular, 11, {px + pw - cw - 10, py + 13, cw, 18}, chip, cc, 1);
+					float yy = py + 40;
+					for (const auto &l : lines)
 					{
-						continue;
+						g.text(FontWeight::Regular, 12, px + 12, yy, l, Color::rgb(0xfca5a5));
+						yy += g.lineHeight(12);
 					}
-					status = h.status == HostStatus::Ok ? "stored" : h.status == HostStatus::Failed ? "failed" : h.status == HostStatus::Uploading ? "uploading" : h.status == HostStatus::Skipped ? "skipped" : "queued";
-					url = h.url;
-					break;
+					if (catbox && ok && ui.button(ui.id("video-copy-parts"), {px + 8, yy, 120, 32}, "Copy links", "copy", ButtonStyle::Ghost))
+					{
+						app.copy(app.imageCode(it, "links"), "video links");
+					}
+					py += cardH + 10;
 				}
-				const float cardH = 48;
-				g.fillRect({px, py, pw, cardH}, Color::rgb(0x1f2430), t.radius);
-				g.textIn(FontWeight::SemiBold, 12, {px + 10, py + 5, pw - 20, 18}, "Part " + std::to_string(index + 1) + "  ·  " + status, white);
-				g.textIn(FontWeight::Regular, 11, {px + 10, py + 25, pw - 20, 16}, url.empty() ? formatSize(part.sizeBytes) : url, Color::rgb(0xb7becc), 0, true);
-				if (!url.empty() && ui.iconButton(ui.id("video-part-copy", uint64_t(index)), {px + pw - 34, py + 8, 30, 30}, "copy", "Copy part link", white))
-				{
-					app.copy(url, "video part link");
-				}
-				py += cardH + 6;
-				++index;
-				if (py > p.bottom() - 50)
-				{
-					break;
-				}
+			}
+			else
+			{
+				g.textIn(FontWeight::Regular, 13, {px, py, pw, 20}, "Kept at its source link only", Color::rgb(0xb7becc));
 			}
 			g.textBlock(FontWeight::Regular, 11, {px, p.bottom() - 44, pw, 36}, "Space/K play · ←/→ 5 s · J/L 10 s · 0–9 jump · ↑/↓ volume · M mute · Z fill · F full screen · I info", Color::rgb(0x98a0b1));
 		}
@@ -1285,11 +1281,11 @@ namespace cg
 					}
 					const bool ok = h.status == HostStatus::Ok;
 					const auto errLines = h.error.empty() ? std::vector<std::string>{} : g.wrap(FontWeight::Regular, 12, h.error, pw - 20);
-					const float cardH = 44 + errLines.size() * g.lineHeight(12) + (ok ? 40 : 0);
+					const float cardH = 44 + errLines.size() * g.lineHeight(12) + (ok && !isStorageHost(h.hostId) ? 40 : 0);
 					const Rect card{px, y, pw, cardH};
 					g.fillRect(card, Color::rgb(0x1f2430), t.radius);
 					g.text(FontWeight::SemiBold, 14, px + 12, y + 12, app.hostName(h.hostId), white);
-					const std::string chip = ok ? (h.variantSha.empty() ? "stored" : "stored · compressed copy")
+					const std::string chip = ok ? (!h.variantSha.empty() ? "stored · compressed copy" : isStorageHost(h.hostId) && h.extra.contains("key") ? "stored · encrypted" : "stored")
 						: h.status == HostStatus::Skipped ? "skipped – too large" : h.status == HostStatus::Failed ? "failed" : h.status == HostStatus::Uploading ? "uploading" : "queued";
 					const Color cc = ok ? t.success : h.status == HostStatus::Failed ? t.danger : h.status == HostStatus::Skipped ? Color::rgb(0xb7becc) : Color::rgb(0xc4b5fd);
 					const float cw = g.textWidth(FontWeight::Regular, 11, chip) + 14;
@@ -1301,7 +1297,7 @@ namespace cg
 						g.text(FontWeight::Regular, 12, px + 12, yy, l, Color::rgb(0xfca5a5));
 						yy += g.lineHeight(12);
 					}
-					if (ok)
+					if (ok && !isStorageHost(h.hostId))
 					{
 						const std::string page = h.pageUrl.empty() ? h.imageUrl : h.pageUrl;
 						const Ui::Id bid = ui.id("info-host", std::hash<std::string>{}(h.hostId));

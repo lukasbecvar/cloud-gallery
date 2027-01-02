@@ -485,6 +485,20 @@ namespace cg
 		return sqlite3_changes(m_db);
 	}
 
+	int Database::dropOpenCopies(const std::string &storage, bool videos)
+	{
+		Stmt(m_db, std::string("DELETE FROM image_hosts WHERE host_id = ? AND status IN ('pending','failed') AND image_id IN (SELECT id FROM images WHERE COALESCE(mime, '') ") + (videos ? "" : "NOT ") + "LIKE 'video/%')").bind(storage).run();
+		return sqlite3_changes(m_db);
+	}
+
+	int Database::dropOpenParts(const std::string &note)
+	{
+		Stmt(m_db, "DELETE FROM part_hosts WHERE host_id = ? AND (status = 'pending' OR status = 'failed') AND COALESCE(url, '') = ''").bind(kVideoHostId).run();
+		const int dropped = sqlite3_changes(m_db);
+		Stmt(m_db, "UPDATE part_hosts SET status = 'skipped', error = ?, next_attempt_at = NULL WHERE host_id = ? AND status IN ('pending','failed')").bind(note, kVideoHostId).run();
+		return dropped + sqlite3_changes(m_db);
+	}
+
 	std::vector<ImageRow> Database::images(const std::string &galleryId) const
 	{
 		Stmt s(m_db, std::string("SELECT ") + kImageCols + " FROM images WHERE gallery_id = ? ORDER BY position, created_at");
@@ -579,7 +593,7 @@ namespace cg
 		tx.commit();
 	}
 
-	void Database::insertVideo(ImageRow &r, std::vector<MediaPart> parts)
+	void Database::insertVideo(ImageRow &r, std::vector<MediaPart> parts, const std::vector<std::string> &hostIds)
 	{
 		Transaction tx(m_db);
 		if (r.id.empty())
@@ -597,6 +611,7 @@ namespace cg
 		}
 		Stmt insImage(m_db, std::string("INSERT INTO images(") + kImageCols + ") VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
 		insImage.bind(r.id, r.galleryId, int64_t(r.position), r.originalFilename, r.sha256, r.mime, int64_t(r.width), int64_t(r.height), r.sizeBytes, r.createdAt, Stmt::nullIfEmpty(r.stagedPath), Stmt::nullIfEmpty(r.encKey)).run();
+		const bool onCatbox = std::find(hostIds.begin(), hostIds.end(), kVideoHostId) != hostIds.end();
 		Stmt insPart(m_db, std::string("INSERT INTO media_parts(") + kPartCols + ") VALUES(?,?,?,?,?,?)");
 		Stmt insHost(m_db, "INSERT INTO part_hosts(part_id, host_id, status) VALUES(?,?,'pending')");
 		for (MediaPart &part : parts)
@@ -608,8 +623,18 @@ namespace cg
 			part.imageId = r.id;
 			insPart.reset();
 			insPart.bind(part.id, part.imageId, part.partIndex, part.offsetBytes, part.sizeBytes, part.sha256).run();
-			insHost.reset();
-			insHost.bind(part.id, kVideoHostId).run();
+			if (onCatbox)
+			{
+				insHost.reset();
+				insHost.bind(part.id, kVideoHostId).run();
+			}
+		}
+		for (const std::string &hostId : hostIds)
+		{
+			if (isStorageHost(hostId))
+			{
+				ensureImageHost(r.id, hostId);
+			}
 		}
 		Stmt(m_db, "UPDATE galleries SET cover_image_id = COALESCE(cover_image_id, ?), updated_at = ? WHERE id = ?").bind(r.id, nowMs(), r.galleryId).run();
 		tx.commit();
@@ -874,6 +899,13 @@ namespace cg
 		std::vector<WaitingUpload> out;
 		for (auto &[at, w] : all)
 		{
+			const auto same = std::find_if(out.begin(), out.end(), [&w](const WaitingUpload &o) { return o.imageId == w.imageId; });
+			if (same != out.end())
+			{
+				same->hosts.insert(same->hosts.end(), w.hosts.begin(), w.hosts.end());
+				same->copies += w.copies;
+				continue;
+			}
 			if (int(out.size()) >= limit)
 			{
 				break;

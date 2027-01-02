@@ -407,85 +407,88 @@ namespace cg
 		return std::any_of(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.hostId == kLinkHostId; });
 	}
 
-	int ImageItem::okHosts() const
+	bool ImageItem::hostedVideo() const
 	{
-		if (isVideoMime(row.mime) && !linkOnly())
+		return isVideoMime(row.mime) && !linkOnly();
+	}
+
+	std::vector<ImageItem::VideoCopy> ImageItem::videoCopies() const
+	{
+		std::vector<VideoCopy> out;
+		for (const std::string &hostId : videoHosts)
 		{
-			int ok = 0;
-			for (const MediaPart &part : parts)
+			VideoCopy c;
+			c.hostId = hostId;
+			if (hostId != kVideoHostId)
 			{
-				for (const PartHostRow &h : partHosts)
+				const auto h = std::find_if(hosts.begin(), hosts.end(), [&](const ImageHostRow &r) { return r.hostId == hostId; });
+				if (h != hosts.end())
 				{
-					if (h.partId == part.id && h.status == HostStatus::Ok)
-					{
-						++ok;
-						break;
-					}
+					c.status = h->status;
+					c.error = h->error;
+				}
+				out.push_back(std::move(c));
+				continue;
+			}
+			int failed = 0, uploading = 0, pending = 0, skipped = 0;
+			c.total = int(parts.size());
+			for (const PartHostRow &h : partHosts)
+			{
+				if (h.hostId != hostId)
+				{
+					continue;
+				}
+				c.done += h.status == HostStatus::Ok ? 1 : 0;
+				failed += h.status == HostStatus::Failed ? 1 : 0;
+				uploading += h.status == HostStatus::Uploading ? 1 : 0;
+				pending += h.status == HostStatus::Pending ? 1 : 0;
+				skipped += h.status == HostStatus::Skipped ? 1 : 0;
+				if (c.error.empty())
+				{
+					c.error = h.error;
 				}
 			}
-			return ok;
+			c.status = c.total > 0 && c.done == c.total ? HostStatus::Ok : uploading > 0 ? HostStatus::Uploading : pending > 0 ? HostStatus::Pending : failed > 0 ? HostStatus::Failed : skipped > 0 ? HostStatus::Skipped : std::string();
+			out.push_back(std::move(c));
+		}
+		return out;
+	}
+
+	int ImageItem::hostCount() const
+	{
+		return hostedVideo() ? int(videoHosts.size()) : int(hosts.size());
+	}
+
+	int ImageItem::okHosts() const
+	{
+		if (hostedVideo())
+		{
+			const auto copies = videoCopies();
+			return int(std::count_if(copies.begin(), copies.end(), [](const VideoCopy &c) { return c.status == HostStatus::Ok; }));
 		}
 		return int(std::count_if(hosts.begin(), hosts.end(), [](const ImageHostRow &h) { return h.status == HostStatus::Ok; }));
 	}
 
 	std::string ImageItem::state() const
 	{
-		if (isVideoMime(row.mime) && !linkOnly())
+		if (hostedVideo())
 		{
-			const int total = int(parts.size());
-			if (total == 0)
+			std::map<std::string, int> n;
+			const auto copies = videoCopies();
+			for (const VideoCopy &c : copies)
 			{
-				return "failed";
+				++n[c.status];
 			}
-			int ok = 0, failed = 0, uploading = 0, cancelled = 0;
-			for (const MediaPart &part : parts)
-			{
-				bool partOk = false, partFailed = false, partUploading = false, partCancelled = false;
-				for (const PartHostRow &h : partHosts)
-				{
-					if (h.partId != part.id)
-					{
-						continue;
-					}
-					partOk = partOk || h.status == HostStatus::Ok;
-					partFailed = partFailed || h.status == HostStatus::Failed;
-					partUploading = partUploading || h.status == HostStatus::Uploading;
-					partCancelled = partCancelled || h.status == HostStatus::Skipped;
-				}
-				if (partOk)
-				{
-					++ok;
-				}
-				else if (partFailed)
-				{
-					++failed;
-				}
-				else if (partUploading)
-				{
-					++uploading;
-				}
-				else if (partCancelled)
-				{
-					++cancelled;
-				}
-			}
-			if (ok == total)
+			const int ok = n[HostStatus::Ok];
+			if (ok == int(copies.size()))
 			{
 				return "ok";
 			}
-			if (uploading)
+			if (n[HostStatus::Uploading] > 0 || n[HostStatus::Pending] > 0)
 			{
-				return "uploading";
+				return n[HostStatus::Uploading] > 0 ? "uploading" : "pending";
 			}
-			if (ok + failed == total)
-			{
-				return "failed";
-			}
-			if (cancelled > 0 && ok + failed + cancelled == total)
-			{
-				return failed > 0 ? "failed" : "cancelled";
-			}
-			return "pending";
+			return ok > 0 ? "partial" : n[HostStatus::Failed] > 0 ? "failed" : n[HostStatus::Skipped] > 0 ? "cancelled" : "missing";
 		}
 
 		int ok = 0, failed = 0, uploading = 0, skipped = 0;
@@ -528,22 +531,13 @@ namespace cg
 	std::string ImageItem::errors() const
 	{
 		std::vector<std::string> out;
-		if (isVideoMime(row.mime))
+		if (hostedVideo())
 		{
-			for (const PartHostRow &h : partHosts)
+			for (const VideoCopy &c : videoCopies())
 			{
-				if (!h.error.empty())
+				if (!c.error.empty())
 				{
-					int index = 0;
-					for (const MediaPart &part : parts)
-					{
-						if (part.id == h.partId)
-						{
-							index = part.partIndex;
-							break;
-						}
-					}
-					out.push_back(h.hostId + " part " + std::to_string(index + 1) + ": " + h.error);
+					out.push_back(c.hostId + ": " + c.error);
 				}
 			}
 			return join(out, "\n");
@@ -589,7 +583,9 @@ namespace cg
 	{
 		makeDirs(m_dataDir);
 		m_registry = std::make_unique<ProviderRegistry>();
-		m_settings.load(joinPath(m_dataDir, "settings.json"), m_registry->photoHostIds(), m_registry->videoHost() ? std::vector<std::string>{kVideoHostId} : std::vector<std::string>{});
+		m_settings.load(joinPath(m_dataDir, "settings.json"), m_registry->photoHostIds(), std::vector<std::string>{kVideoHostId, kB2HostId, kBunnyHostId});
+		setStorageKeys();
+		ImageItem::videoHosts = m_settings.activeVideoHosts();
 		m_registry->setRating(m_settings.adultContent ? ContentRating::Adult : ContentRating::Family);
 		const std::string dbPath = joinPath(m_dataDir, "cloud-gallery.sqlite");
 		if (!m_db.open(dbPath, error))
@@ -597,6 +593,7 @@ namespace cg
 			return false;
 		}
 		m_loader = std::make_unique<ImageLoader>(m_cacheDir, int64_t(m_settings.cacheLimitMb) * 1024 * 1024);
+		m_loader->setStorages(m_registry.get());
 		m_loader->setPosterDir(joinPath(m_dataDir, "video-posters"));
 		m_queue = std::make_unique<UploadQueue>(m_db, *m_registry);
 		m_loader->onModifiedCopy = [this, alive = m_alive](const std::string &imageId, const std::string &hostId, const std::string &sha)
@@ -710,6 +707,10 @@ namespace cg
 					retryTexture(id, 512);
 				}
 				refreshImage(id);
+				if (std::any_of(m_trash.begin(), m_trash.end(), [&id](const Trash &f) { return f.after == id; }))
+				{
+					drainTrash();
+				}
 			};
 			if (!img.stagedPath.empty() && fileExists(img.stagedPath))
 			{
@@ -733,6 +734,10 @@ namespace cg
 				refreshSource(*img);
 			}
 			m_galleriesDirty = true;
+			if (!m_trashBusy && std::any_of(m_trash.begin(), m_trash.end(), [&](const Trash &f) { return f.after == imageId && UploadQueue::replacementStored(m_db, imageId, f.copy.hostId); }))
+			{
+				drainTrash();
+			}
 		};
 		m_queue->onGalleryChanged = [this](const std::string &)
 		{
@@ -758,6 +763,20 @@ namespace cg
 		m_queue->setPaused(m_settings.uploadsPaused);
 		applyUploadPacing();
 		m_queue->start();
+		applyHosts(false);
+		if (const auto saved = readFile(joinPath(m_dataDir, "storage-delete.json")))
+		{
+			const Json list = Json::parse(saved->begin(), saved->end(), nullptr, false);
+			for (const Json &f : list.is_array() ? list : Json::array())
+			{
+				StoredCopy c;
+				c.hostId = f.value("host", "");
+				c.name = f.value("name", "");
+				c.fileId = f.value("id", "");
+				m_trash.push_back({std::move(c), f.value("after", "")});
+			}
+			drainTrash();
+		}
 		if (m_db.upgradedFrom() > 0 && m_db.upgradedFrom() < 5)
 		{
 			SyncService sync(m_db, *m_registry, *m_loader, *m_queue);
@@ -824,7 +843,11 @@ namespace cg
 				{
 					if (h.hostId == hostId && h.status == HostStatus::Ok && !h.imageUrl.empty() && rank(h) == wanted)
 					{
-						src.urls.push_back({h.hostId, h.imageUrl, wanted == 0 ? img.sha256 : h.variantSha, wanted < 2});
+						const StoredCopy stored = storedCopy({h});
+						if (!isStorageHost(hostId) || stored.valid())
+						{
+							src.urls.push_back({h.hostId, h.imageUrl, wanted == 0 ? img.sha256 : h.variantSha, wanted < 2, stored});
+						}
 					}
 				}
 			}
@@ -896,7 +919,6 @@ namespace cg
 					{
 						it.parts = m_db.mediaParts(r.id);
 						it.partHosts = m_db.partHostsForImage(r.id);
-						it.hosts.clear();
 					}
 					it.row = std::move(r);
 					m_images.push_back(std::move(it));
@@ -1002,7 +1024,6 @@ namespace cg
 				{
 					it.parts = m_db.mediaParts(imageId);
 					it.partHosts = m_db.partHostsForImage(imageId);
-					it.hosts.clear();
 				}
 			}
 		}
@@ -1073,6 +1094,8 @@ namespace cg
 	std::vector<std::string> App::hostsInOrder() const
 	{
 		std::vector<std::string> out = m_settings.hostOrder;
+		out.push_back(kB2HostId);
+		out.push_back(kBunnyHostId);
 		out.push_back(kLinkHostId);
 		return out;
 	}
@@ -1193,7 +1216,12 @@ namespace cg
 			toast(paths.size() == 1 ? "“" + displayName(paths.front()) + "” is already in the gallery – skipped" : "All " + std::to_string(paths.size()) + " files are already in the gallery – skipped");
 			return;
 		}
-		const auto hosts = linkOnly ? std::vector<std::string>{kLinkHostId} : m_settings.enabledInOrder();
+		auto hosts = linkOnly ? std::vector<std::string>{kLinkHostId} : m_settings.enabledInOrder();
+		if (!linkOnly)
+		{
+			const auto storages = m_settings.activePhotoStorages();
+			hosts.insert(hosts.end(), storages.begin(), storages.end());
+		}
 		ImportOptions opts;
 		opts.maxBytes = linkOnly ? std::numeric_limits<int64_t>::max() : m_registry->largestLimit(hosts);
 		const bool encrypt = m_settings.encryptPhotos && !linkOnly;
@@ -1435,10 +1463,11 @@ namespace cg
 				for (size_t i = 0; i < videoRows.size(); ++i)
 				{
 					ImageRow &row = videoRows[i];
-					m_db.insertVideo(row, std::move(videoParts[i]));
+					m_db.insertVideo(row, std::move(videoParts[i]), m_settings.activeVideoHosts());
 					refreshSource(row);
 					ImageItem it;
 					it.row = row;
+					it.hosts = m_db.imageHosts(row.id);
 					it.parts = m_db.mediaParts(row.id);
 					it.partHosts = m_db.partHostsForImage(row.id);
 					items.push_back(std::move(it));
@@ -1469,6 +1498,18 @@ namespace cg
 							placed = true;
 						}
 						old.push_back(oldId);
+						std::vector<StoredCopy> files;
+						for (const ImageHostRow &h : m_db.imageHosts(oldId))
+						{
+							if (StoredCopy c = StorageProvider::copyOf(h.hostId, h.imageUrl, h.extra); h.status == HostStatus::Ok && c.valid())
+							{
+								files.push_back(std::move(c));
+							}
+						}
+						if (!files.empty())
+						{
+							deleteFromStorages(files, item.row.id);
+						}
 					}
 				}
 				if (!old.empty())
@@ -1627,6 +1668,16 @@ namespace cg
 		}
 		m_galleriesDirty = true;
 		toast("Renamed to " + name);
+	}
+
+	std::vector<std::string> App::galleryImageIds(const std::string &id) const
+	{
+		std::vector<std::string> ids;
+		for (const ImageRow &img : m_db.images(id))
+		{
+			ids.push_back(img.id);
+		}
+		return ids;
 	}
 
 	void App::deleteGallery(const std::string &id)
@@ -2002,15 +2053,15 @@ namespace cg
 			}
 			++added;
 			++m_videoChecks.left;
-			VideoCheckJob check = makeVideoCheck(m_db, *m_loader, img);
+			VideoCheckJob check = makeVideoCheck(m_db, *m_loader, img, m_settings.videoHostOn(kVideoHostId), m_registry.get());
 			check.download = download;
-			m_videoCheckPool->submit([this, alive = m_alive, cancel = m_videoChecks.cancel, loader = m_loader.get(), job = std::move(check)]
+			m_videoCheckPool->submit([this, alive = m_alive, cancel = m_videoChecks.cancel, loader = m_loader.get(), storages = m_registry.get(), job = std::move(check)]
 			{
 				if (*cancel)
 				{
 					return;
 				}
-				VideoCheckResult result = runVideoCheck(job, *loader, *cancel);
+				VideoCheckResult result = runVideoCheck(job, *loader, *cancel, {}, {}, storages);
 				MainQueue::post([this, alive, cancel, job, result = std::move(result)]
 				{
 					if (*alive && !*cancel)
@@ -2037,10 +2088,10 @@ namespace cg
 		--c.left;
 		++c.videos;
 		c.ids.erase(id);
-		c.gone += int(result.gone.size());
-		c.requeued += job.localPath.empty() ? 0 : int(result.gone.size());
+		c.gone += int(result.gone.size()) + int(result.storedGone.size());
+		c.requeued += (canRestoreParts(job, result) ? int(result.gone.size()) : 0) + int(result.storedGone.size());
 		c.unknown += result.unknown;
-		c.hostDown = result.hostDown ? c.hostDown + 1 : result.present.empty() ? c.hostDown : 0;
+		c.hostDown = result.hostDown ? c.hostDown + 1 : result.present.empty() && result.storedPresent.empty() ? c.hostDown : 0;
 		for (const auto &p : result.gone)
 		{
 			log::fail("sync", "media=\"" + job.image.originalFilename + "\" id=" + id + " phase=verify part=" + p.partId + " error=" + p.problem + " url=" + p.url);
@@ -2081,14 +2132,14 @@ namespace cg
 		}
 		const int lost = c.gone - c.requeued;
 		std::string msg = std::to_string(c.videos) + (c.videos == 1 ? " video checked" : " videos checked");
-		msg += c.gone == 0 && c.unknown == 0 ? ": every part is available" : "";
+		msg += c.gone == 0 && c.unknown == 0 ? ": every copy is available" : "";
 		if (c.requeued > 0)
 		{
 			msg += "\n" + std::to_string(c.requeued) + (c.requeued == 1 ? " missing part is" : " missing parts are") + " uploaded again";
 		}
 		if (lost > 0)
 		{
-			msg += "\n" + std::to_string(lost) + (lost == 1 ? " part is" : " parts are") + " gone and not stored on this computer – " + log::failedLogPath();
+			msg += "\n" + std::to_string(lost) + (lost == 1 ? " part is" : " parts are") + " gone and not stored anywhere else – " + log::failedLogPath();
 		}
 		if (c.unknown > 0)
 		{
@@ -2117,6 +2168,7 @@ namespace cg
 		}
 		SyncService sync(m_db, *m_registry, *m_loader, *m_queue);
 		sync.setPhotoHosts(m_settings.enabledInOrder());
+		sync.setCatbox(m_settings.videoHostOn(kVideoHostId));
 		if (m_queue->verifyingLeft() == 0)
 		{
 			m_syncGone = 0;
@@ -2152,7 +2204,7 @@ namespace cg
 			msg += ", " + std::to_string(report.failed) + " failed – " + log::failedLogPath();
 		}
 		toast(msg);
-		if (tooSmall)
+		if (!offerStorageUpload(images) && tooSmall)
 		{
 			confirm("Cache too small for the videos", "Everything together needs " + formatSize(totalBytes) + ", the cache limit is " + formatSize(limit) + ". "
 				"The videos are only checked now, not downloaded. Raise the limit in Settings → Storage and run Sync again, or turn off keeping videos in the cache.",
@@ -2181,6 +2233,366 @@ namespace cg
 		}
 	}
 
+	void App::setVideoHostEnabled(const std::string &hostId, bool enabled)
+	{
+		if (!m_settings.setVideoHostEnabled(hostId, enabled))
+		{
+			toast("At least 1 video host must stay enabled. Your own storage counts only after its access data is saved.");
+			return;
+		}
+		applyHosts();
+		if (enabled && hostId == kVideoHostId)
+		{
+			toast("Run Sync to upload the videos missing on Catbox");
+		}
+	}
+
+	void App::applyHosts(bool sources)
+	{
+		setStorageKeys();
+		m_queue->setEncryptStorages(m_settings.encryptPhotos);
+		ImageItem::videoHosts = m_settings.activeVideoHosts();
+		int dropped = 0;
+		const auto photoStorages = m_settings.activePhotoStorages();
+		for (const std::string id : {kB2HostId, kBunnyHostId})
+		{
+			dropped += std::find(photoStorages.begin(), photoStorages.end(), id) != photoStorages.end() ? 0 : m_db.dropOpenCopies(id, false);
+			dropped += m_settings.videoHostOn(id) ? 0 : m_db.dropOpenCopies(id, true);
+		}
+		dropped += m_settings.videoHostOn(kVideoHostId) ? 0 : m_db.dropOpenParts("Catbox is switched off");
+		if (dropped > 0)
+		{
+			m_queue->recheckStaged();
+		}
+		if (sources)
+		{
+			refreshAllSources();
+		}
+		m_galleriesDirty = m_imagesDirty = true;
+		m_lastStats = 0;
+		m_queue->kick();
+	}
+
+	void App::setEncryption(bool on)
+	{
+		m_settings.encryptPhotos = on;
+		m_settings.save();
+		m_queue->setEncryptStorages(on);
+	}
+
+	void App::setStorageKeys()
+	{
+		m_registry->b2()->setKey(m_settings.b2KeyId, m_settings.b2Key);
+		m_registry->bunny()->setKey(m_settings.bunnyZone, m_settings.bunnyHost, m_settings.bunnyKey);
+	}
+
+	void App::setStoragePhotos(const std::string &id, bool on)
+	{
+		std::erase(m_settings.storagePhotos, id);
+		if (on)
+		{
+			m_settings.storagePhotos.push_back(id);
+		}
+		m_settings.save();
+		applyHosts();
+	}
+
+	void App::testStorage(const std::string &id)
+	{
+		m_settings.save();
+		applyHosts();
+		StorageStatus &status = m_storageStatus[id];
+		status = {};
+		if (!m_settings.storageReady(id))
+		{
+			return;
+		}
+		status.text = "Checking the access…";
+		m_preparePool->submit([this, alive = m_alive, id, storage = m_registry->storage(id)]
+		{
+			std::string name, error;
+			try
+			{
+				name = storage->check();
+			}
+			catch (const HostError &e)
+			{
+				error = e.message();
+			}
+			MainQueue::post([this, alive, id, name, error]
+			{
+				if (!*alive)
+				{
+					return;
+				}
+				StorageStatus &now = m_storageStatus[id];
+				now.ok = error.empty();
+				now.failed = !error.empty();
+				now.text = error.empty() ? "Connected to “" + name + "”. Run Sync to upload what is already in the library." : "Does not work: " + error;
+				m_queue->kick();
+			});
+		});
+	}
+
+	bool App::offerStorageUpload(const std::vector<ImageRow> &images)
+	{
+		struct Plan
+		{
+			std::string hostId;
+			bool photos = false, videos = false;
+			int64_t stored = 0, bytes = 0;
+			int files = 0;
+		};
+		std::vector<Plan> plans;
+		const auto photoStorages = m_settings.activePhotoStorages();
+		for (const std::string id : {kB2HostId, kBunnyHostId})
+		{
+			Plan p;
+			p.hostId = id;
+			p.photos = std::find(photoStorages.begin(), photoStorages.end(), id) != photoStorages.end();
+			p.videos = m_settings.videoHostOn(id);
+			if (p.photos || p.videos)
+			{
+				plans.push_back(p);
+			}
+		}
+		if (plans.empty())
+		{
+			return false;
+		}
+		std::map<std::string, std::vector<ImageHostRow>> hosts;
+		for (ImageHostRow &h : m_db.allImageHosts())
+		{
+			for (Plan &p : plans)
+			{
+				p.stored += h.status == HostStatus::Ok ? (p.hostId == h.hostId ? StorageProvider::copyOf(h.hostId, h.imageUrl, h.extra).size : 0) : 0;
+			}
+			hosts[h.imageId].push_back(std::move(h));
+		}
+		std::vector<std::pair<std::string, std::string>> jobs;
+		int unavailable = 0;
+		int64_t remoteBytes = 0;
+		for (const ImageRow &img : images)
+		{
+			const bool video = isVideoMime(img.mime);
+			const auto &own = hosts[img.id];
+			if (std::any_of(own.begin(), own.end(), [](const ImageHostRow &h) { return h.hostId == kLinkHostId; }))
+			{
+				continue;
+			}
+			std::vector<Plan *> missing;
+			for (Plan &p : plans)
+			{
+				if ((video ? p.videos : p.photos) && std::none_of(own.begin(), own.end(), [&p](const ImageHostRow &h) { return h.hostId == p.hostId && h.status != HostStatus::Failed && h.status != HostStatus::Skipped; }))
+				{
+					missing.push_back(&p);
+				}
+			}
+			if (missing.empty())
+			{
+				continue;
+			}
+			if (video && (img.stagedPath.empty() || !fileExists(img.stagedPath)) && !fileExists(m_loader->fullPath(img.sha256)))
+			{
+				const auto parts = m_db.mediaParts(img.id);
+				const auto links = m_db.partHostsForImage(img.id);
+				const auto ok = std::count_if(links.begin(), links.end(), [](const PartHostRow &h) { return h.status == HostStatus::Ok && !h.url.empty(); });
+				if ((parts.empty() || ok != std::ptrdiff_t(parts.size())) && !storedCopy(own).valid())
+				{
+					++unavailable;
+					log::warn("storage", img.originalFilename + " is not on this computer and not complete on any host, it cannot be copied");
+					continue;
+				}
+				remoteBytes += img.sizeBytes * int64_t(missing.size());
+			}
+			for (Plan *p : missing)
+			{
+				jobs.emplace_back(img.id, p->hostId);
+				++p->files;
+				p->bytes += img.sizeBytes;
+			}
+		}
+		if (jobs.empty())
+		{
+			return false;
+		}
+		std::string body;
+		for (const Plan &p : plans)
+		{
+			if (p.files == 0)
+			{
+				continue;
+			}
+			char price[32];
+			std::snprintf(price, sizeof price, "%.2f", m_registry->storage(p.hostId)->monthlyPrice(p.stored + p.bytes));
+			body += hostName(p.hostId) + ": " + std::to_string(p.files) + (p.files == 1 ? " file" : " files") + " missing (" + formatSize(p.bytes) + "). With " + formatSize(p.stored + p.bytes) + " stored it costs about $" + price + " a month. ";
+		}
+		if (remoteBytes > 0)
+		{
+			body += formatSize(remoteBytes) + " is not on this computer and is read from the other hosts piece by piece. ";
+		}
+		if (unavailable > 0)
+		{
+			body += std::to_string(unavailable) + (unavailable == 1 ? " more video" : " more videos") + " cannot be sent: not on this computer and not complete on any host. ";
+		}
+		body += m_settings.encryptPhotos ? "Everything is encrypted before it is sent." : "Encryption is OFF: the storage can see the content. Turn it on in Settings first if you do not want that.";
+		confirm("Upload to your storage?", body, "Upload", [this, jobs]
+		{
+			for (const auto &[id, hostId] : jobs)
+			{
+				m_db.ensureImageHost(id, hostId);
+				for (ImageHostRow h : m_db.imageHosts(id))
+				{
+					if (h.hostId == hostId && h.status != HostStatus::Ok && h.status != HostStatus::Uploading)
+					{
+						h.status = HostStatus::Pending;
+						h.error.clear();
+						h.attempts = 0;
+						h.nextAttemptAt = 0;
+						m_db.saveImageHost(h);
+					}
+				}
+			}
+			reloadImages();
+			m_galleriesDirty = true;
+			m_lastStats = 0;
+			m_queue->kick();
+		}, false);
+		return true;
+	}
+
+	void App::confirmRemoval(const std::string &title, const std::string &body, const std::string &label, const std::vector<std::string> &ids, std::function<void()> fn)
+	{
+		std::vector<StoredCopy> files;
+		std::set<std::string> names;
+		int64_t bytes = 0;
+		for (const std::string &id : ids)
+		{
+			for (const ImageHostRow &h : m_db.imageHosts(id))
+			{
+				if (StoredCopy c = storedCopy({h}); c.valid())
+				{
+					bytes += c.size;
+					names.insert(hostName(h.hostId));
+					files.push_back(std::move(c));
+				}
+			}
+		}
+		const std::string option = files.empty() ? std::string() : "Delete from " + join({names.begin(), names.end()}, " and ") + " too (" + formatSize(bytes) + ")";
+		confirm(title, body, label, [this, files, fn = std::move(fn)]
+		{
+			if (m_dialog.option)
+			{
+				deleteFromStorages(files);
+			}
+			fn();
+		});
+		m_dialog.optionLabel = option;
+		m_dialog.option = !option.empty();
+	}
+
+	void App::deleteFromStorages(const std::vector<StoredCopy> &files, const std::string &after)
+	{
+		for (const StoredCopy &c : files)
+		{
+			m_trash.push_back({c, after});
+		}
+		drainTrash();
+	}
+
+	void App::saveTrash() const
+	{
+		const std::string path = joinPath(m_dataDir, "storage-delete.json");
+		if (m_trash.empty())
+		{
+			removeFile(path);
+			return;
+		}
+		Json list = Json::array();
+		for (const Trash &f : m_trash)
+		{
+			list.push_back({{"host", f.copy.hostId}, {"name", f.copy.name}, {"id", f.copy.fileId}, {"after", f.after}});
+		}
+		const std::string text = list.dump();
+		if (!writeFileAtomic(path, text.data(), text.size(), true))
+		{
+			log::warn("storage", "cannot store the list of files to delete");
+		}
+	}
+
+	void App::drainTrash()
+	{
+		saveTrash();
+		std::vector<StoredCopy> ready;
+		for (const Trash &f : m_trash)
+		{
+			if (m_settings.storageReady(f.copy.hostId) && (f.after.empty() || UploadQueue::replacementStored(m_db, f.after, f.copy.hostId)))
+			{
+				ready.push_back(f.copy);
+			}
+		}
+		if (ready.empty() || m_trashBusy)
+		{
+			return;
+		}
+		m_trashBusy = true;
+		m_preparePool->submit([this, alive = m_alive, registry = m_registry.get(), ready]
+		{
+			std::set<std::string> gone, down;
+			std::string error;
+			for (const StoredCopy &c : ready)
+			{
+				StorageProvider *storage = registry->storage(c.hostId);
+				if (!storage || down.count(c.hostId))
+				{
+					continue;
+				}
+				if (storage->remove(c, &error))
+				{
+					gone.insert(c.fileId);
+				}
+				else
+				{
+					down.insert(c.hostId);
+				}
+			}
+			MainQueue::post([this, alive, gone, error]
+			{
+				if (!*alive)
+				{
+					return;
+				}
+				m_trashBusy = false;
+				std::erase_if(m_trash, [&](const Trash &f) { return gone.count(f.copy.fileId) > 0; });
+				saveTrash();
+				if (!error.empty())
+				{
+					log::fail("storage", "files wait for deletion: " + error);
+					toast("Some files could not be deleted from your storage, the app tries it again after a restart: " + error);
+					return;
+				}
+				log::info("storage", "deleted " + std::to_string(gone.size()) + " files");
+				toast("Deleted from your storage: " + std::to_string(gone.size()) + (gone.size() == 1 ? " file" : " files"));
+				drainTrash();
+			});
+		});
+	}
+
+	StoredCopy App::storedCopy(const std::vector<ImageHostRow> &hosts) const
+	{
+		for (const ImageHostRow &h : hosts)
+		{
+			if (h.status == HostStatus::Ok && m_settings.storageReady(h.hostId))
+			{
+				if (const StoredCopy c = StorageProvider::copyOf(h.hostId, h.imageUrl, h.extra); c.valid())
+				{
+					return c;
+				}
+			}
+		}
+		return {};
+	}
+
 	void App::copiesGone(const ImageRow &img, const std::vector<GoneCopy> &gone)
 	{
 		int n = 0;
@@ -2191,7 +2603,7 @@ namespace cg
 			{
 				continue;
 			}
-			const bool enabled = std::find(m_settings.enabledHosts.begin(), m_settings.enabledHosts.end(), h.hostId) != m_settings.enabledHosts.end();
+			const bool enabled = isStorageHost(h.hostId) ? m_settings.storageWanted(h.hostId, false) && m_settings.storageReady(h.hostId) : std::find(m_settings.enabledHosts.begin(), m_settings.enabledHosts.end(), h.hostId) != m_settings.enabledHosts.end();
 			log::fail("sync", "media=\"" + img.originalFilename + "\" id=" + img.id + " host=" + h.hostId + " phase=verify error=" + it->reason + " url=" + h.imageUrl);
 			h.imageUrl.clear();
 			h.thumbUrl.clear();
@@ -2278,7 +2690,7 @@ namespace cg
 		{
 			for (const auto &h : it.hosts)
 			{
-				if (h.hostId != hostId || h.status != HostStatus::Ok)
+				if (h.hostId != hostId || isStorageHost(hostId) || h.status != HostStatus::Ok)
 				{
 					continue;
 				}
@@ -2368,14 +2780,15 @@ namespace cg
 	bool App::exportLibrary(const std::string &path, bool secrets, std::string *message)
 	{
 		int images = 0;
-		const Json data = m_db.exportData(secrets, &images);
+		Json data = m_db.exportData(secrets, &images);
+		data["settings"] = m_settings.portable(secrets);
 		const std::string s = data.dump(2);
 		if (!writeFileAtomic(path, s.data(), s.size(), secrets))
 		{
 			*message = "Cannot write " + path;
 			return false;
 		}
-		*message = "Exported " + std::to_string(data["galleries"].size()) + " galleries with " + std::to_string(images) + " images";
+		*message = "Exported " + std::to_string(data["galleries"].size()) + " galleries with " + std::to_string(images) + " images and the settings";
 		return true;
 	}
 
@@ -2411,7 +2824,56 @@ namespace cg
 			reloadImages();
 		}
 		*message = "Imported: " + std::to_string(st.galleriesAdded) + " new galleries, " + std::to_string(st.galleriesUpdated) + " updated, " + std::to_string(st.imagesAdded) + " new images, " + std::to_string(st.linksAdded) + " links";
+		if (data.contains("settings") && data["settings"].is_object() && !data["settings"].empty())
+		{
+			offerSettings(data["settings"]);
+		}
 		return true;
+	}
+
+	void App::offerSettings(const Json &settings)
+	{
+		std::vector<std::string> access;
+		for (const auto &[id, key] : std::vector<std::pair<std::string, const char *>>{{kB2HostId, "b2Key"}, {kBunnyHostId, "bunnyKey"}})
+		{
+			if (settings.contains(key))
+			{
+				access.push_back(hostName(id));
+			}
+		}
+		std::string body = "The galleries are imported. The file also has the settings of the app it comes from: hosts, encryption, uploads, cache size and appearance. They replace the settings on this device.";
+		if (!access.empty())
+		{
+			body += " It also has the access data of " + join(access, " and ") + ", new uploads would go to that storage.";
+		}
+		confirm("Use the settings from the file too?", body + " Do this only with your own file.", "Use settings", [this, settings] { applySettings(settings); }, false);
+	}
+
+	void App::applySettings(const Json &settings)
+	{
+		const auto before = m_settings.enabledHosts;
+		if (!m_settings.applyPortable(settings))
+		{
+			toast("The settings could not be used or saved");
+			return;
+		}
+		const auto &now = m_settings.enabledHosts;
+		for (const std::string &id : m_registry->photoHostIds())
+		{
+			const bool was = std::find(before.begin(), before.end(), id) != before.end(), on = std::find(now.begin(), now.end(), id) != now.end();
+			if (was != on)
+			{
+				m_db.setImageHostEnabled(id, on);
+			}
+		}
+		m_registry->setRating(m_settings.adultContent ? ContentRating::Adult : ContentRating::Family);
+		m_loader->setLimit(int64_t(m_settings.cacheLimitMb) * 1024 * 1024);
+		m_storageStatus.clear();
+		applyUploadPacing();
+		applyHosts();
+		reloadGalleries();
+		reloadImages();
+		toast("Settings from the file are in use");
 	}
 
 	namespace
@@ -2924,7 +3386,7 @@ namespace cg
 				const auto links = m_db.partHostsForImage(img.id);
 				const bool onCatbox = !parts.empty() && std::all_of(parts.begin(), parts.end(), [&](const MediaPart &p) { return std::any_of(links.begin(), links.end(), [&](const PartHostRow &h)
 					{ return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); }); });
-				if (!onCatbox && !staged)
+				if (!onCatbox && !staged && !storedCopy(hosts[img.id]).valid())
 				{
 					sets.keep.insert(img.sha256);
 				}
@@ -2934,7 +3396,7 @@ namespace cg
 			bool exactOnHost = false;
 			for (const ImageHostRow &h : hosts[img.id])
 			{
-				if (h.status != HostStatus::Ok || h.imageUrl.empty())
+				if (h.status != HostStatus::Ok || h.imageUrl.empty() || (isStorageHost(h.hostId) && !m_settings.storageReady(h.hostId)))
 				{
 					continue;
 				}
@@ -3067,6 +3529,8 @@ namespace cg
 		m_dialog.confirmLabel = label;
 		m_dialog.onConfirm = std::move(fn);
 		m_dialog.danger = danger;
+		m_dialog.optionLabel.clear();
+		m_dialog.option = false;
 		openDialog(Dialog::Confirm);
 	}
 
@@ -3276,6 +3740,8 @@ namespace cg
 			job.parts = m_db.mediaParts(imageId);
 			job.links = m_db.partHostsForImage(imageId);
 			job.cachedPath = videoDownloadPath(*img);
+			job.stored = storedCopy(m_db.imageHosts(imageId));
+			job.storage = m_registry->storage(job.stored.hostId);
 			for (const ImageHostRow &h : m_db.imageHosts(imageId))
 			{
 				if (h.hostId == kLinkHostId && h.status == HostStatus::Ok)
@@ -3339,7 +3805,7 @@ namespace cg
 		}
 	}
 
-	std::shared_ptr<MediaSource> App::streamSource(const std::string &imageId)
+	std::shared_ptr<MediaSource> App::streamSource(const std::string &imageId, bool storageOnly)
 	{
 		const auto img = m_db.image(imageId);
 		if (!img || (!img->stagedPath.empty() && fileExists(img->stagedPath)) || (m_settings.videoCache && fileExists(m_loader->fullPath(img->sha256))))
@@ -3348,6 +3814,23 @@ namespace cg
 		}
 		const auto parts = m_db.mediaParts(imageId);
 		const auto links = m_db.partHostsForImage(imageId);
+		const StoredCopy stored = storedCopy(m_db.imageHosts(imageId));
+		auto fromStorage = [&]() -> std::shared_ptr<MediaSource>
+		{
+			if (!stored.valid() || stored.size != img->sizeBytes)
+			{
+				return nullptr;
+			}
+			if (!m_loader->hasPoster(img->sha256))
+			{
+				m_posterWanted = img->sha256;
+			}
+			return std::make_shared<RemotePartsSource>(std::vector<RemotePart>{{0, stored.size, {}}}, stored.size, storageFetch(m_registry->storage(stored.hostId), stored));
+		};
+		if (storageOnly)
+		{
+			return fromStorage();
+		}
 		std::vector<RemotePart> remote;
 		if (parts.empty())
 		{
@@ -3365,14 +3848,14 @@ namespace cg
 		}
 		else if (!validPartLayout(parts, img->sizeBytes))
 		{
-			return nullptr;
+			return fromStorage();
 		}
 		for (const MediaPart &p : parts)
 		{
 			const auto link = std::find_if(links.begin(), links.end(), [&](const PartHostRow &h) { return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); });
 			if (link == links.end())
 			{
-				return nullptr;
+				return fromStorage();
 			}
 			remote.push_back({p.offsetBytes, p.sizeBytes, link->url});
 		}
@@ -3383,10 +3866,10 @@ namespace cg
 		return std::make_shared<RemotePartsSource>(std::move(remote), img->sizeBytes);
 	}
 
-	void App::startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play)
+	void App::startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play, bool storageOnly)
 	{
 		auto alive = m_alive;
-		m_preparePool->submit([this, alive, imageId, source, play]
+		m_preparePool->submit([this, alive, imageId, source, play, storageOnly]
 		{
 			auto player = std::make_shared<std::unique_ptr<VideoPlayer>>(std::make_unique<VideoPlayer>());
 			std::string error;
@@ -3395,7 +3878,7 @@ namespace cg
 			{
 				source->prebuffer(3, 8000);
 			}
-			MainQueue::post([this, alive, imageId, player, ok, error, play]
+			MainQueue::post([this, alive, imageId, player, ok, error, play, storageOnly]
 			{
 				if (!*alive || m_videoImageId != imageId || !m_viewer.open)
 				{
@@ -3403,7 +3886,13 @@ namespace cg
 				}
 				if (!ok)
 				{
-					m_videoError = "Cannot stream the video from Catbox: " + (error.empty() ? std::string("unknown error") : error);
+					if (auto next = storageOnly ? nullptr : streamSource(imageId, true))
+					{
+						log::warn("video", "streaming failed, trying your storage: " + error);
+						startStream(imageId, next, play, true);
+						return;
+					}
+					m_videoError = "Cannot stream the video from its host: " + (error.empty() ? std::string("unknown error") : error);
 					log::warn("video", m_videoError);
 					return;
 				}
@@ -3414,7 +3903,7 @@ namespace cg
 					m_videoPlayer->play();
 					m_viewer.playing = true;
 				}
-				log::info("video", "streaming " + imageId + " from Catbox");
+				log::info("video", "streaming " + imageId);
 			});
 		});
 	}
@@ -3533,9 +4022,46 @@ namespace cg
 			}
 			return job.cachedPath;
 		}
+		auto fromStorage = [&]() -> std::string
+		{
+			makeDirs(parentDir(job.cachedPath));
+			const std::string temp = job.cachedPath + ".stored";
+			progress.received = 0;
+			progress.total = img.sizeBytes;
+			progress.part = 1;
+			progress.parts = 1;
+			std::string problem;
+			const bool ok = job.storage->download(job.stored, temp, &problem, [&progress] { return progress.cancelled.load(); }, [&progress](int64_t got, int64_t) { progress.received = got; });
+			if (progress.cancelled.load() || !ok)
+			{
+				removeFile(temp);
+				return progress.cancelled.load() ? std::string() : fail("Downloading the video from " + job.storage->displayName() + " failed: " + problem);
+			}
+			std::error_code ec;
+			if (sha256FileRange(temp, 0, fileSize(temp)) != img.sha256)
+			{
+				removeFile(temp);
+				return fail("The copy of the video on " + job.storage->displayName() + " is damaged (SHA-256 mismatch)");
+			}
+			std::filesystem::rename(u8path(temp), u8path(job.cachedPath), ec);
+			if (ec)
+			{
+				removeFile(temp);
+				return fail("Cannot store the downloaded video: " + ec.message());
+			}
+			return job.cachedPath;
+		};
+		const bool onCatbox = !job.parts.empty() && std::all_of(job.parts.begin(), job.parts.end(), [&](const MediaPart &p)
+		{
+			return std::any_of(job.links.begin(), job.links.end(), [&](const PartHostRow &h) { return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); });
+		});
+		if (!onCatbox && job.stored.valid())
+		{
+			return fromStorage();
+		}
 		if (job.parts.empty())
 		{
-			return fail("Video has no staged original, cached original or Catbox parts");
+			return fail("The video is not on this computer and has no copy on a host");
 		}
 
 		makeDirs(parentDir(job.cachedPath));
@@ -3588,7 +4114,8 @@ namespace cg
 		}
 		if (!failure.empty())
 		{
-			return fail(failure);
+			fail(failure);
+			return job.stored.valid() ? fromStorage() : std::string();
 		}
 		log::info("video", "restored " + std::to_string(job.parts.size()) + " Catbox parts into local cache");
 		return job.cachedPath;

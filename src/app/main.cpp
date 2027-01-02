@@ -108,7 +108,7 @@ namespace
 						"  --data-dir DIR          portable mode: DB, settings, cache and logs in DIR\n"
 						"  --new-gallery NAME F…   create a gallery and upload the files F…\n"
 						"  --export FILE           export the library (.cgallery) and quit\n"
-						"  --export-no-secrets     with --export: leave out edit/delete links\n"
+						"  --export-no-secrets     with --export: leave out passwords and edit/delete links\n"
 						"  --import FILE           import a library before starting\n"
 						"  --size WxH              window size\n"
 						"  --screenshot FILE       save a PNG of the window after --delay ms and quit\n"

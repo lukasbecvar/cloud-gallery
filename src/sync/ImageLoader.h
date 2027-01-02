@@ -15,6 +15,7 @@
 namespace cg
 {
 	class HttpSession;
+	class ProviderRegistry;
 	struct ImageSource
 	{
 		std::string sha256;
@@ -26,6 +27,7 @@ namespace cg
 		{
 			std::string hostId, url, sha256;
 			bool fullSize = false;
+			StoredCopy stored;
 		};
 		std::vector<Url> urls;
 	};
@@ -40,6 +42,7 @@ namespace cg
 			void setSource(const std::string &imageId, ImageSource src);
 			void removeSource(const std::string &imageId);
 			void setLimit(int64_t bytes);
+			void setStorages(const ProviderRegistry *registry) { m_registry = registry; }
 			void setPosterDir(const std::string &dir);
 			void removePosters(const std::string &sha256);
 			bool hasPoster(const std::string &sha256) const;
@@ -86,6 +89,7 @@ namespace cg
 			std::string thumbPath(const std::string &sha, int side) const;
 			std::string posterPath(const std::string &sha, int side) const;
 			std::string m_posterDir;
+			const ProviderRegistry *m_registry = nullptr;
 			std::shared_ptr<std::mutex> lockFor(const std::string &sha);
 			std::string m_dir;
 			std::atomic<int64_t> m_limit;

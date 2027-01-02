@@ -54,6 +54,10 @@ namespace cg
 				m_uniquePhotos = photos;
 				m_uniqueVideos = videos;
 			}
+			void setEncryptStorages(bool on) { m_encryptStorages = on; }
+			void recheckStaged();
+			// true when the image no longer needs an older copy on this host
+			static bool replacementStored(const Database &db, const std::string &imageId, const std::string &hostId);
 			bool paused() const { return m_paused; }
 			void tick();
 			std::vector<Active> active() const;
@@ -87,13 +91,16 @@ namespace cg
 		private:
 			void schedule();
 			void scheduleVideo();
+			void scheduleStorage(const std::string &hostId);
+			void startStorageJob(ImageHostRow job, const ImageRow &img, const std::string &source, const StoredCopy &remote);
+			StoredCopy storedCopy(const std::string &imageId, const std::string &except = {}) const;
 			bool saturated() const;
 			int maxPerHost(const std::string &hostId) const;
 			void startJob(ImageHostRow job, const ImageRow &img, const std::optional<GalleryHostRow> &gh);
 			void restoreSourceFor(ImageHostRow job, const ImageRow &img);
 			void drainRestoreBacklog();
 			bool useBestCopy(const std::string &imageId, const std::string &sha);
-			void startPartJob(PartHostRow job, const ImageRow &img, const MediaPart &part, const std::string &source);
+			void startPartJob(PartHostRow job, const ImageRow &img, const MediaPart &part, const std::string &source, const StoredCopy &remote);
 			void createRemoteGallery(const std::string &galleryId, const std::string &hostId);
 			void finishJob(const std::string &key);
 			void failGalleryJobs(const std::string &galleryId, const std::string &hostId, const std::string &error);
@@ -123,6 +130,7 @@ namespace cg
 			int64_t m_pauseMs = 0;
 			bool m_uniquePhotos = false;
 			bool m_uniqueVideos = false;
+			bool m_encryptStorages = false;
 			std::map<std::string, int64_t> m_hostReadyAt;
 			bool hostResting(const std::string &hostId, int64_t now);
 			void rest(const std::string &hostId, int64_t from);

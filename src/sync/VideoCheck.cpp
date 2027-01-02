@@ -1,6 +1,7 @@
 #include "sync/VideoCheck.h"
 #include "core/Log.h"
 #include "core/Util.h"
+#include "hosts/Providers.h"
 #include "media/Video.h"
 #include "sync/ImageLoader.h"
 #include "sync/VideoParts.h"
@@ -31,10 +32,11 @@ namespace cg
 		};
 	}
 
-	VideoCheckJob makeVideoCheck(const Database &db, const ImageLoader &loader, const ImageRow &img)
+	VideoCheckJob makeVideoCheck(const Database &db, const ImageLoader &loader, const ImageRow &img, bool catbox, const ProviderRegistry *storages)
 	{
 		VideoCheckJob job;
 		job.image = img;
+		job.catbox = catbox;
 		const std::string cached = loader.fullPath(img.sha256);
 		job.localPath = !img.stagedPath.empty() && fileExists(img.stagedPath) ? img.stagedPath : fileExists(cached) ? cached : std::string();
 		const auto parts = db.mediaParts(img.id);
@@ -49,6 +51,17 @@ namespace cg
 				}
 			}
 			return job;
+		}
+		for (const ImageHostRow &h : db.imageHosts(img.id))
+		{
+			const StorageProvider *storage = storages ? storages->storage(h.hostId) : nullptr;
+			if (storage && storage->configured() && h.status != HostStatus::Pending && h.status != HostStatus::Uploading)
+			{
+				if (const StoredCopy copy = StorageProvider::copyOf(h.hostId, h.imageUrl, h.extra); copy.valid())
+				{
+					job.stored.push_back(copy);
+				}
+			}
 		}
 		const auto links = db.partHostsForImage(img.id);
 		for (const MediaPart &p : parts)
@@ -66,7 +79,7 @@ namespace cg
 		return job;
 	}
 
-	VideoCheckResult runVideoCheck(const VideoCheckJob &job, ImageLoader &loader, const std::atomic<bool> &cancelled, ProbeUrl probe, RemotePartsSource::Fetch fetch)
+	VideoCheckResult runVideoCheck(const VideoCheckJob &job, ImageLoader &loader, const std::atomic<bool> &cancelled, ProbeUrl probe, RemotePartsSource::Fetch fetch, const ProviderRegistry *storages)
 	{
 		VideoCheckResult out;
 		HttpSession http;
@@ -109,6 +122,18 @@ namespace cg
 			}
 		}
 
+		for (const StoredCopy &copy : job.stored)
+		{
+			StorageProvider *storage = storages && !cancelled ? storages->storage(copy.hostId) : nullptr;
+			const auto state = storage ? storage->probe(copy) : StorageProvider::Presence::Unknown;
+			if (state == StorageProvider::Presence::Unknown)
+			{
+				++out.unknown;
+				continue;
+			}
+			(state == StorageProvider::Presence::Present ? out.storedPresent : out.storedGone).push_back(copy);
+		}
+
 		const std::string &sha = job.image.sha256;
 		if (cancelled || loader.hasPoster(sha))
 		{
@@ -129,6 +154,11 @@ namespace cg
 			}
 			ok = videoPoster(std::make_shared<PosterSource>(std::move(remote), job.image.sizeBytes, std::move(fetch), cancelled), kPosterSide, frame, &out.posterError);
 		}
+		else if (!out.storedPresent.empty())
+		{
+			const StoredCopy &copy = out.storedPresent.front();
+			ok = videoPoster(std::make_shared<PosterSource>(std::vector<RemotePart>{{0, copy.size, {}}}, copy.size, storageFetch(storages->storage(copy.hostId), copy), cancelled), kPosterSide, frame, &out.posterError);
+		}
 		else
 		{
 			out.posterError = "the video cannot be read from its host";
@@ -142,15 +172,52 @@ namespace cg
 		return out;
 	}
 
+	bool canRestoreParts(const VideoCheckJob &job, const VideoCheckResult &result)
+	{
+		return job.catbox && (!job.localPath.empty() || !result.storedPresent.empty());
+	}
+
 	bool canDownload(const VideoCheckJob &job, const VideoCheckResult &result)
 	{
 		const bool complete = job.streamable || (job.parts.size() == 1 && job.parts.front().partId.empty());
-		return job.download && job.localPath.empty() && complete && result.present.size() == job.parts.size();
+		return job.download && job.localPath.empty() && (!result.storedPresent.empty() || (complete && result.present.size() == job.parts.size()));
 	}
 
 	bool applyVideoCheck(Database &db, const VideoCheckJob &job, const VideoCheckResult &result)
 	{
 		bool changed = false;
+		const bool restorable = canRestoreParts(job, result);
+		for (ImageHostRow h : db.imageHosts(job.image.id))
+		{
+			const StoredCopy own = StorageProvider::copyOf(h.hostId, h.imageUrl, h.extra);
+			if (!own.valid() || h.status == HostStatus::Pending || h.status == HostStatus::Uploading)
+			{
+				continue;
+			}
+			auto among = [&own](const std::vector<StoredCopy> &copies)
+			{
+				return std::any_of(copies.begin(), copies.end(), [&own](const StoredCopy &c) { return c.hostId == own.hostId && c.fileId == own.fileId; });
+			};
+			if (among(result.storedGone) && h.status == HostStatus::Ok)
+			{
+				h.status = HostStatus::Pending;
+				h.imageUrl.clear();
+				h.extra = Json::object();
+			}
+			else if (among(result.storedPresent) && h.status != HostStatus::Ok)
+			{
+				h.status = HostStatus::Ok;
+			}
+			else
+			{
+				continue;
+			}
+			h.error.clear();
+			h.attempts = 0;
+			h.nextAttemptAt = 0;
+			db.saveImageHost(h);
+			changed = true;
+		}
 		for (PartHostRow h : db.partHostsForImage(job.image.id))
 		{
 			if (h.hostId != kVideoHostId || h.status == HostStatus::Pending || h.status == HostStatus::Uploading)
@@ -162,13 +229,13 @@ namespace cg
 			if (gone != result.gone.end())
 			{
 				// the link stays, a later check brings the part back when it was only an outage
-				const std::string status = job.localPath.empty() ? HostStatus::Failed : HostStatus::Pending;
+				const std::string status = restorable ? HostStatus::Pending : HostStatus::Failed;
 				if (h.status == status)
 				{
 					continue;
 				}
 				h.status = status;
-				h.error = job.localPath.empty() ? gone->problem + ", the video is not stored on this computer" : std::string();
+				h.error = restorable ? std::string() : gone->problem + (job.catbox ? ", the video is not stored on this computer" : ", Catbox is switched off");
 			}
 			else if (h.status != HostStatus::Ok && std::any_of(result.present.begin(), result.present.end(), same))
 			{
