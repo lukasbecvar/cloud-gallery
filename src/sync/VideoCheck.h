@@ -23,6 +23,7 @@ namespace cg
 		std::vector<Part> parts;
 		std::string localPath;
 		bool streamable = false;
+		bool download = false;
 	};
 
 	struct VideoCheckResult
@@ -42,5 +43,6 @@ namespace cg
 	VideoCheckJob makeVideoCheck(const Database &db, const ImageLoader &loader, const ImageRow &img);
 	// worker only, no DB access
 	VideoCheckResult runVideoCheck(const VideoCheckJob &job, ImageLoader &loader, const std::atomic<bool> &cancelled, ProbeUrl probe = {}, RemotePartsSource::Fetch fetch = {});
+	bool canDownload(const VideoCheckJob &job, const VideoCheckResult &result);
 	bool applyVideoCheck(Database &db, const VideoCheckJob &job, const VideoCheckResult &result);
 }

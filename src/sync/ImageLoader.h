@@ -63,7 +63,7 @@ namespace cg
 			bool cacheBest(const std::string &imageId, std::string *error = nullptr);
 			std::string bestCopy(const std::string &imageId, std::string *error = nullptr);
 
-			std::vector<GoneCopy> verifyCopies(const std::string &imageId);
+			std::vector<GoneCopy> verifyCopies(const std::string &imageId, int *unknown = nullptr);
 			// nullopt = the host did not serve it
 			std::optional<bool> checkEncrypted(const std::string &url, const std::string &key, const std::string &sha256);
 

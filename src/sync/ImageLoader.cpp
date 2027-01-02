@@ -349,7 +349,7 @@ namespace cg
 		return {};
 	}
 
-	std::vector<GoneCopy> ImageLoader::verifyCopies(const std::string &imageId)
+	std::vector<GoneCopy> ImageLoader::verifyCopies(const std::string &imageId, int *unknown)
 	{
 		std::vector<GoneCopy> gone;
 		ImageSource src;
@@ -369,6 +369,7 @@ namespace cg
 			m_downloading.insert(imageId);
 		}
 		int64_t added = 0;
+		int unclear = 0;
 		bool fullSizeCached = fileExists(fullPath(src.sha256));
 		for (const auto &u : src.urls)
 		{
@@ -381,11 +382,13 @@ namespace cg
 		{
 			if (coolingDown(urlHost(u.url)))
 			{
+				++unclear;
 				continue;
 			}
 			const HttpResponse r = m_http->get(u.url, {}, kDownloadTimeoutMs);
 			if (r.networkFailed())
 			{
+				++unclear;
 				if (r.receivedBytes == 0)
 				{
 					coolDown(urlHost(u.url));
@@ -399,6 +402,7 @@ namespace cg
 			}
 			if (!r.ok())
 			{
+				++unclear;
 				continue; // 403/429/5xx: rate limit or server problem, retry on the next sync
 			}
 			Bytes b(r.body.begin(), r.body.end());
@@ -455,6 +459,10 @@ namespace cg
 		if (added > 0)
 		{
 			noteAdded(added);
+		}
+		if (unknown)
+		{
+			*unknown = unclear;
 		}
 		return gone;
 	}

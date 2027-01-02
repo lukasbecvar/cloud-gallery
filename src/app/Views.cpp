@@ -346,12 +346,10 @@ namespace cg
 		}});
 		const auto gal = app.m_db.gallery(id);
 		const bool filled = gal && gal->imageCount > 0;
-		MenuItem sync{"Sync with the hosts", "cloud-upload", [&app, id] { app.syncAll(id); }};
-		MenuItem cache{"Download into the cache", "download", [&app, id] { app.downloadAll(id); }};
+		MenuItem sync{"Sync", "cloud-upload", [&app, id] { app.syncAll(id); }};
 		MenuItem save{"Save files to Downloads", "download", [&app, id] { app.downloadGallery(id); }};
-		sync.enabled = cache.enabled = save.enabled = filled;
+		sync.enabled = save.enabled = filled;
 		items.push_back(sync);
-		items.push_back(cache);
 		items.push_back(save);
 		items.push_back({"Rename…", "edit", [&app, id]
 		{
@@ -730,8 +728,7 @@ namespace cg
 			if (narrow)
 			{
 				items.push_back({"Refresh", "refresh", [&app] { app.refresh(); }});
-				items.push_back({"Download all into the cache", "download", [&app] { app.downloadAll(); }});
-				items.push_back({"Sync all with the hosts", "cloud-upload", [&app] { app.syncAll(); }});
+				items.push_back({"Sync everything", "cloud-upload", [&app] { app.syncAll(); }});
 				items.push_back(MenuItem::sep());
 			}
 			if (!all)
@@ -756,7 +753,6 @@ namespace cg
 				if (!app.m_images.empty())
 				{
 					items.push_back({"Sync this gallery", "cloud-upload", [&app, gid] { app.syncAll(gid); }});
-					items.push_back({"Download this gallery into the cache", "download", [&app, gid] { app.downloadAll(gid); }});
 					items.push_back({"Save files to Downloads", "download", [&app, gid] { app.downloadGallery(gid); }});
 				}
 				items.push_back({"Rename", "edit", [&app, gid]
@@ -810,22 +806,12 @@ namespace cg
 			{
 				app.syncAll();
 			}
-			if (iconOnly && ui.hovering(syncR))
+			if (ui.hovering(syncR))
 			{
-				ui.tooltip("Sync: check every photo and video part on the hosts");
+				ui.tooltip(app.m_settings.videoCache ? "Check every copy on the hosts, upload the missing ones and download everything into the cache"
+					: "Check every copy on the hosts, upload the missing ones and download the photos into the cache (videos are only checked)");
 			}
 			right -= syncW + 4;
-			const float downloadW = iconOnly ? 44 : 120;
-			const Rect downloadR{right - downloadW, hy, downloadW, hh};
-			if (ui.button(ui.id("download-all"), downloadR, iconOnly ? "" : "Download", "download", ButtonStyle::Ghost))
-			{
-				app.downloadAll();
-			}
-			if (ui.hovering(downloadR))
-			{
-				ui.tooltip(app.m_settings.videoCache ? "Download every photo and video into the cache" : "Download every photo into the cache (videos are not kept there)");
-			}
-			right -= downloadW + 4;
 			const float refreshW = iconOnly ? 44 : 100;
 			const Rect refreshR{right - refreshW, hy, refreshW, hh};
 			if (ui.button(ui.id("refresh"), refreshR, iconOnly ? "" : "Refresh", "refresh", ButtonStyle::Ghost))

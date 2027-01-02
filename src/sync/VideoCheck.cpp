@@ -142,6 +142,12 @@ namespace cg
 		return out;
 	}
 
+	bool canDownload(const VideoCheckJob &job, const VideoCheckResult &result)
+	{
+		const bool complete = job.streamable || (job.parts.size() == 1 && job.parts.front().partId.empty());
+		return job.download && job.localPath.empty() && complete && result.present.size() == job.parts.size();
+	}
+
 	bool applyVideoCheck(Database &db, const VideoCheckJob &job, const VideoCheckResult &result)
 	{
 		bool changed = false;

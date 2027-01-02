@@ -1380,3 +1380,16 @@ TEST_CASE("a v7 library opens with its photos unencrypted")
 	CHECK(db.image(id)->encKey.empty());
 	CHECK_FALSE(Settings().encryptPhotos);
 }
+
+TEST_CASE("a copy on an unreachable host is neither gone nor confirmed")
+{
+	TempDir dir;
+	ImageLoader loader(dir.file("cache"), 64 * 1024 * 1024);
+	ImageSource src;
+	src.sha256 = "sha";
+	src.urls.push_back({"imgbox", "http://127.0.0.1:1/a.png", src.sha256});
+	loader.setSource("img", src);
+	int unknown = 0;
+	CHECK(loader.verifyCopies("img", &unknown).empty());
+	CHECK(unknown == 1);
+}

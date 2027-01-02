@@ -1831,6 +1831,26 @@ TEST_CASE("a missing video part is reported and comes back after an outage")
 	CHECK(t.status(1) == HostStatus::Failed);
 }
 
+TEST_CASE("sync downloads only complete videos missing on this computer")
+{
+	RemoteVideoFixture t;
+	auto wanted = [&t](bool download)
+	{
+		VideoCheckJob job = makeVideoCheck(t.db, *t.loader, *t.db.image(t.video.id));
+		job.download = download;
+		return canDownload(job, t.check());
+	};
+	CHECK(wanted(true));
+	CHECK_FALSE(wanted(false));
+	t.answers[t.files[1].url] = 503;
+	CHECK_FALSE(wanted(true));
+	t.answers[t.files[1].url] = 404;
+	CHECK_FALSE(wanted(true));
+	t.answers.clear();
+	REQUIRE(writeFileAtomic(t.loader->fullPath(t.video.sha256), t.bytes));
+	CHECK_FALSE(wanted(true));
+}
+
 TEST_CASE("a part emptied on the host is not reported as available")
 {
 	RemoteVideoFixture t;

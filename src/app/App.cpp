@@ -640,7 +640,10 @@ namespace cg
 		};
 		m_queue->verifyCopies = [this](const std::string &imageId)
 		{
-			return m_loader->verifyCopies(imageId);
+			int unknown = 0;
+			auto gone = m_loader->verifyCopies(imageId, &unknown);
+			m_syncUnknown += unknown;
+			return gone;
 		};
 		m_queue->onCopiesGone = [this](const ImageRow &img, const std::vector<GoneCopy> &gone)
 		{
@@ -648,8 +651,18 @@ namespace cg
 		};
 		m_queue->onVerifyDone = [this]
 		{
-			toast(m_syncGone > 0 ? "Sync checked every copy on the hosts: " + std::to_string(m_syncGone) + (m_syncGone == 1 ? " copy was" : " copies were") + " missing and " + (m_syncGone == 1 ? "is" : "are") + " uploaded again"
-				: "Sync checked every copy on the hosts: all of them are there");
+			const int gone = m_syncGone, unknown = m_syncUnknown;
+			std::string msg = gone == 0 && unknown == 0 ? "Photos checked: every copy is on the hosts" : "Photos checked";
+			if (gone > 0)
+			{
+				msg += "\n" + std::to_string(gone) + (gone == 1 ? " missing copy is" : " missing copies are") + " uploaded again";
+			}
+			if (unknown > 0)
+			{
+				msg += "\n" + std::to_string(unknown) + (unknown == 1 ? " copy" : " copies") + " could not be checked, the host does not answer";
+			}
+			toast(msg);
+			m_syncUnknown = 0;
 			m_syncGone = 0;
 		};
 		m_queue->restoreSource = [this](const std::string &imageId, std::string *error)
@@ -1974,7 +1987,7 @@ namespace cg
 		});
 	}
 
-	int App::checkVideos(const std::vector<ImageRow> &images)
+	int App::checkVideos(const std::vector<ImageRow> &images, bool download)
 	{
 		if (m_videoChecks.left == 0)
 		{
@@ -1989,7 +2002,9 @@ namespace cg
 			}
 			++added;
 			++m_videoChecks.left;
-			m_videoCheckPool->submit([this, alive = m_alive, cancel = m_videoChecks.cancel, loader = m_loader.get(), job = makeVideoCheck(m_db, *m_loader, img)]
+			VideoCheckJob check = makeVideoCheck(m_db, *m_loader, img);
+			check.download = download;
+			m_videoCheckPool->submit([this, alive = m_alive, cancel = m_videoChecks.cancel, loader = m_loader.get(), job = std::move(check)]
 			{
 				if (*cancel)
 				{
@@ -2048,6 +2063,12 @@ namespace cg
 			m_lastStats = 0;
 			m_queue->kick();
 		}
+		if (canDownload(job, result) && std::find(m_downloadVideos.begin(), m_downloadVideos.end(), id) == m_downloadVideos.end())
+		{
+			++c.downloads;
+			m_downloadVideos.push_back(id);
+			pumpVideoDownloads();
+		}
 		if (c.hostDown >= 3)
 		{
 			cancelVideoChecks();
@@ -2073,6 +2094,10 @@ namespace cg
 		{
 			msg += "\n" + std::to_string(c.unknown) + (c.unknown == 1 ? " part" : " parts") + " could not be checked now";
 		}
+		if (c.downloads > 0)
+		{
+			msg += "\n" + std::to_string(c.downloads) + (c.downloads == 1 ? " video is" : " videos are") + " downloaded into the cache";
+		}
 		if (c.posters > 0)
 		{
 			msg += "\n" + std::to_string(c.posters) + (c.posters == 1 ? " thumbnail" : " thumbnails") + " added";
@@ -2092,8 +2117,30 @@ namespace cg
 		}
 		SyncService sync(m_db, *m_registry, *m_loader, *m_queue);
 		sync.setPhotoHosts(m_settings.enabledInOrder());
+		if (m_queue->verifyingLeft() == 0)
+		{
+			m_syncGone = 0;
+			m_syncUnknown = 0;
+		}
 		const SyncReport report = sync.checkAndQueue(galleryId);
-		checkVideos(galleryId.empty() ? m_db.allImages() : m_db.images(galleryId));
+		const std::vector<ImageRow> images = galleryId.empty() ? m_db.allImages() : m_db.images(galleryId);
+		int64_t totalBytes = 0;
+		int missingVideos = 0;
+		for (const ImageRow &img : images)
+		{
+			totalBytes += img.sizeBytes;
+			if (!isVideoMime(img.mime))
+			{
+				m_queue->restoreCache(img);
+			}
+			else if (!fileExists(m_loader->fullPath(img.sha256)) && (img.stagedPath.empty() || !fileExists(img.stagedPath)))
+			{
+				++missingVideos;
+			}
+		}
+		const int64_t limit = int64_t(m_settings.cacheLimitMb) * 1024 * 1024;
+		const bool tooSmall = m_settings.videoCache && missingVideos > 0 && totalBytes > limit;
+		checkVideos(images, m_settings.videoCache && !tooSmall);
 		reloadImages();
 		reloadGalleries();
 		m_galleriesDirty = m_imagesDirty = true;
@@ -2105,94 +2152,12 @@ namespace cg
 			msg += ", " + std::to_string(report.failed) + " failed – " + log::failedLogPath();
 		}
 		toast(msg);
-	}
-
-	void App::downloadAll(const std::string &galleryId)
-	{
-		if (!m_loader || !m_queue || m_downloadScanning)
+		if (tooSmall)
 		{
-			return;
-		}
-		m_downloadScanning = true;
-		std::vector<ImageRow> all = galleryId.empty() ? m_db.allImages() : m_db.images(galleryId);
-		const int checkedVideos = checkVideos(all);
-		ImageLoader *loader = m_loader.get();
-		auto alive = m_alive;
-		m_preparePool->submit([this, loader, alive, checkedVideos, images = std::move(all), videoCache = m_settings.videoCache]
-		{
-			std::vector<ImageRow> photos;
-			std::vector<std::string> videos;
-			int64_t missingBytes = 0, cachedBytes = 0;
-			int skippedVideos = 0;
-			for (const ImageRow &img : images)
-			{
-				if (!img.stagedPath.empty() && fileExists(img.stagedPath))
-				{
-					continue;
-				}
-				const bool video = isVideoMime(img.mime);
-				if (video && !videoCache)
-				{
-					++skippedVideos;
-					continue;
-				}
-				if (fileExists(loader->fullPath(img.sha256)))
-				{
-					cachedBytes += img.sizeBytes;
-					continue;
-				}
-				missingBytes += img.sizeBytes;
-				if (video)
-				{
-					videos.push_back(img.id);
-				}
-				else
-				{
-					photos.push_back(img);
-				}
-			}
-			MainQueue::post([this, alive, photos = std::move(photos), videos = std::move(videos), missingBytes, cachedBytes, skippedVideos, checkedVideos]
-			{
-				if (!*alive)
-				{
-					return;
-				}
-				m_downloadScanning = false;
-				startDownloads(photos, videos, missingBytes, cachedBytes, skippedVideos, checkedVideos);
-			});
-		});
-	}
-
-	void App::startDownloads(const std::vector<ImageRow> &photos, const std::vector<std::string> &videos, int64_t missingBytes, int64_t cachedBytes, int skippedVideos, int checkedVideos)
-	{
-		const std::string videoNote = skippedVideos > 0 ? " · videos are not kept in the cache (Settings → Storage)" : "";
-		const std::string checkNote = checkedVideos > 0 ? "\nChecking " + std::to_string(checkedVideos) + (checkedVideos == 1 ? " video" : " videos") + " and getting missing thumbnails" : "";
-		if (photos.empty() && videos.empty())
-		{
-			toast("Everything is already in the cache" + videoNote + checkNote);
-			return;
-		}
-		const int64_t limit = int64_t(m_settings.cacheLimitMb) * 1024 * 1024;
-		if (cachedBytes + missingBytes > limit)
-		{
-			confirm("Cache too small", "Everything together needs " + formatSize(cachedBytes + missingBytes) + ", the cache limit is " + formatSize(limit) + ". "
-				"Older files would be pushed out again while downloading. Raise the limit in Settings → Storage.",
+			confirm("Cache too small for the videos", "Everything together needs " + formatSize(totalBytes) + ", the cache limit is " + formatSize(limit) + ". "
+				"The videos are only checked now, not downloaded. Raise the limit in Settings → Storage and run Sync again, or turn off keeping videos in the cache.",
 				"Open storage settings", [this] { openDialogByName("settings:storage"); }, false);
-			return;
 		}
-		for (const ImageRow &img : photos)
-		{
-			m_queue->restoreCache(img);
-		}
-		m_downloadVideos.insert(m_downloadVideos.end(), videos.begin(), videos.end());
-		pumpVideoDownloads();
-		const int n = int(photos.size()), v = int(videos.size());
-		std::string what = n > 0 ? std::to_string(n) + (n == 1 ? " photo" : " photos") : "";
-		if (v > 0)
-		{
-			what += (what.empty() ? "" : " and ") + std::to_string(v) + (v == 1 ? " video" : " videos");
-		}
-		toast("Downloading " + what + " into the cache (" + formatSize(missingBytes) + ")" + videoNote + checkNote);
 	}
 
 	void App::setImageHostEnabled(const std::string &hostId, bool enabled)

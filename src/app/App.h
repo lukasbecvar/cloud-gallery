@@ -101,7 +101,6 @@ namespace cg
 			bool busy() const;
 			void openDrawer() { m_drawerOpen = true; }
 			void syncAll(const std::string &galleryId = {});
-			void downloadAll(const std::string &galleryId = {});
 			int videoChecksLeft() const { return m_videoChecks.left; }
 			void cancelVideoChecks();
 			bool requestQuit();
@@ -192,7 +191,6 @@ namespace cg
 			bool videoRestoring(const std::string &imageId) const;
 			void expireVideoRestores();
 			void pumpVideoDownloads();
-			void startDownloads(const std::vector<ImageRow> &photos, const std::vector<std::string> &videos, int64_t missingBytes, int64_t cachedBytes, int skippedVideos, int checkedVideos);
 			int downloadsWaiting() const { return m_queue->restoreBacklog() + int(m_downloadVideos.size()); }
 			std::shared_ptr<MediaSource> streamSource(const std::string &imageId);
 			void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play);
@@ -240,17 +238,16 @@ namespace cg
 			std::map<std::string, std::shared_ptr<VideoRestore>> m_videoRestores;
 			std::deque<std::string> m_downloadVideos;
 			std::string m_downloadVideo;
-			bool m_downloadScanning = false;
 			std::map<std::string, std::vector<std::function<void(std::string source, std::string error)>>> m_videoSourceWaiters;
 			struct VideoChecks
 			{
 				std::shared_ptr<std::atomic<bool>> cancel = std::make_shared<std::atomic<bool>>(false);
 				std::set<std::string> ids;
-				int left = 0, videos = 0, gone = 0, requeued = 0, unknown = 0, posters = 0, posterErrors = 0, hostDown = 0;
+				int left = 0, videos = 0, gone = 0, requeued = 0, unknown = 0, posters = 0, posterErrors = 0, hostDown = 0, downloads = 0;
 			};
 			VideoChecks m_videoChecks;
 			std::unique_ptr<ThreadPool> m_videoCheckPool;
-			int checkVideos(const std::vector<ImageRow> &images);
+			int checkVideos(const std::vector<ImageRow> &images, bool download);
 			void finishVideoCheck(const VideoCheckJob &job, const VideoCheckResult &result);
 			std::unique_ptr<ThreadPool> m_preparePool;
 			std::unique_ptr<ThreadPool> m_importPool;
@@ -267,6 +264,7 @@ namespace cg
 			int m_importing = 0;
 			std::vector<std::shared_ptr<ImportBatch>> m_imports;
 			int m_syncGone = 0;
+			std::atomic<int> m_syncUnknown{0};
 			int64_t m_lastStats = 0, m_lastImportFlush = 0, m_lastGalleriesReload = 0, m_lastImagesReload = 0;
 			int64_t m_statsChanges = -1;
 			int m_statPending = 0, m_statFailed = 0, m_statWarning = 0;
