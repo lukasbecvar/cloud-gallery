@@ -414,7 +414,7 @@ namespace cg
 		bool linkOnly = false;
 		bool encrypt = false;
 		std::vector<std::string> hosts;
-		int total = 0, done = 0, added = 0, converted = 0;
+		int total = 0, done = 0, added = 0, videos = 0, converted = 0;
 		int alreadyThere = 0;
 		int replaced = 0;
 		int noSpace = 0;
@@ -1520,6 +1520,7 @@ namespace cg
 				}
 				const int added = int(items.size());
 				b.added += added;
+				b.videos += int(std::count_if(items.begin(), items.end(), [](const ImageItem &item) { return isVideoMime(item.row.mime); }));
 				b.done += int(ready.size());
 				m_importing -= int(ready.size());
 				std::vector<std::string> old;
@@ -1585,7 +1586,30 @@ namespace cg
 			{
 				m_imagesDirty = true;
 			}
-			std::string msg = "Added " + std::to_string(b.added) + (b.added == 1 ? " image" : " images") + (b.linkOnly ? ", kept at their links (not uploaded)" : ", uploading to " + std::to_string(b.hosts.size()) + " hosts");
+			const int photos = b.added - b.videos;
+			std::vector<std::string> kinds;
+			if (photos > 0 || b.videos == 0)
+			{
+				kinds.push_back(Views::mediaCounts(photos, 0));
+			}
+			if (b.videos > 0)
+			{
+				kinds.push_back(Views::mediaCounts(0, b.videos));
+			}
+			std::string msg = "Added " + join(kinds, " and ");
+			if (b.linkOnly)
+			{
+				msg += ", kept at their links (not uploaded)";
+			}
+			else if (kinds.size() > 1)
+			{
+				msg += ", uploading"; // photos and videos have different hosts
+			}
+			else if (b.added > 0)
+			{
+				const size_t hosts = b.videos > 0 ? m_settings.activeVideoHosts().size() : b.hosts.size();
+				msg += ", uploading to " + std::to_string(hosts) + (hosts == 1 ? " host" : " hosts");
+			}
 			if (b.converted)
 			{
 				msg += " (" + std::to_string(b.converted) + " converted)";

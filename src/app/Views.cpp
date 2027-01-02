@@ -824,14 +824,6 @@ namespace cg
 			}
 			right -= refreshW + 4;
 		}
-		std::vector<std::string> hostNames;
-		if (!all)
-		{
-			for (const auto &h : app.m_settings.enabledInOrder())
-			{
-				hostNames.push_back(app.hostName(h));
-			}
-		}
 		size_t galleryCount = app.m_galleries.size();
 		if (app.searchMode())
 		{
@@ -842,8 +834,9 @@ namespace cg
 			}
 			galleryCount = ids.size();
 		}
+		const int videoCount = all ? 0 : int(std::count_if(app.m_images.begin(), app.m_images.end(), [](const ImageItem &it) { return isVideoMime(it.row.mime); }));
 		const std::string summary = all ? images(int(app.m_images.size())) + "  ·  " + (app.searchMode() ? "in " : "") + std::to_string(galleryCount) + (galleryCount == 1 ? " gallery" : " galleries")
-			: images(int(app.m_images.size())) + "  ·  " + join(hostNames, ", ");
+			: mediaCounts(int(app.m_images.size()) - videoCount, videoCount);
 		const Rect titleR{x + (narrow ? 4 : 0), hy, right - x - 8, hh};
 		const Ui::Hit th = ui.interact(ui.id("title"), titleR);
 		if (narrow)
@@ -1010,7 +1003,7 @@ namespace cg
 			g.fillRect({card.cx() - 32, card.y + 34, 64, 64}, t.accentSoft, 10);
 			g.icon("cloud-upload", {card.cx() - 15, card.y + 51, 30, 30}, t.accent);
 			g.textIn(FontWeight::SemiBold, 18, {card.x, card.y + 112, card.w, 28}, app.m_importing ? "Preparing images…" : "Drop images here", t.text, 1);
-			g.textIn(FontWeight::Regular, 14, {card.x, card.y + 142, card.w, 22}, "Every image is uploaded to " + std::to_string(hostNames.size()) + " hosts", t.textDim, 1);
+			g.textIn(FontWeight::Regular, 14, {card.x, card.y + 142, card.w, 22}, "Every image is uploaded to " + std::to_string(app.m_settings.enabledInOrder().size()) + " hosts", t.textDim, 1);
 			if (ui.button(ui.id("choose"), {card.cx() - 80, card.y + 182, 160, 40}, "Choose files", "", ButtonStyle::Primary))
 			{
 				app.chooseFilesToAdd(gid);
