@@ -351,6 +351,8 @@ namespace cg
 				float zoomTo = 0, zoomFrom = 1, panFromX = 0, panFromY = 0, panToX = 0, panToY = 0;
 				double zoomAnimAt = 0;
 				double tapAt = -1;
+				std::string waitId;
+				double waitSince = 0;
 			} m_viewer;
 
 			enum class Dialog { None, NewGallery, Rename, RenameImage, Confirm, UploadTarget, Settings, Info, AddLinks };

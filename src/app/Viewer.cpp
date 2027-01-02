@@ -1043,7 +1043,7 @@ namespace cg
 				const float nw = float(std::max(1, n.row.width)), nh = float(std::max(1, n.row.height));
 				const float nb = std::min({stage.w / nw, stage.h / nh, 1.f});
 				const float nx = slide + (slide < 0 ? travel : -travel);
-				g.imageExact(tex, {stage.cx() - nw * nb / 2 + nx, stage.cy() - nh * nb / 2, nw * nb, nh * nb}, nf->tex ? 1.f : 0.7f);
+				g.imageExact(tex, {stage.cx() - nw * nb / 2 + nx, stage.cy() - nh * nb / 2, nw * nb, nh * nb});
 				if (nf->tex)
 				{
 					ui.anim(ui.id("viewer-fade", std::hash<std::string>{}(n.row.id)), 1.f, 12.f, 1.f);
@@ -1052,15 +1052,30 @@ namespace cg
 		}
 		if (full->tex)
 		{
-			g.imageExact(full->tex, img, ui.anim(ui.id("viewer-fade", std::hash<std::string>{}(it.row.id)), 1.f, 12.f, 0.f));
+			const float fade = ui.anim(ui.id("viewer-fade", std::hash<std::string>{}(it.row.id)), 1.f, 12.f, 0.f);
+			const auto preview = app.m_textures.find(it.row.id + ":512");
+			if (fade < 1.f && preview != app.m_textures.end() && preview->second.tex)
+			{
+				g.imageExact(preview->second.tex, img);
+			}
+			g.imageExact(full->tex, img, fade);
 		}
 		else if (thumb && thumb->tex)
 		{
-			g.imageExact(thumb->tex, img, 0.7f);
+			g.imageExact(thumb->tex, img);
 		}
-		if (full->loading)
+		if (v.waitId != it.row.id)
+		{
+			v.waitId = it.row.id;
+			v.waitSince = ui.time;
+		}
+		if (full->loading && !(thumb && thumb->tex))
 		{
 			Views::spinner(ui, stage.cx(), stage.cy(), 14, dimWhite);
+		}
+		else if (full->loading && ui.time - v.waitSince > 1.5)
+		{
+			Views::spinner(ui, stage.right() - 28, stage.y + 84, 9, dimWhite);
 		}
 		else if (!full->tex && !full->error.empty())
 		{
