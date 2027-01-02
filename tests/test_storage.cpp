@@ -1028,3 +1028,23 @@ TEST_CASE("an export carries the settings, access data only with secrets")
 	CHECK(c.enabledHosts == std::vector<std::string>{"pixhost", "imgbox"});
 	CHECK(c.textScale == 130);
 }
+
+TEST_CASE("bunny copies are read before backblaze ones")
+{
+	auto row = [](const std::string &host, const std::string &status)
+	{
+		ImageHostRow h;
+		h.hostId = host;
+		h.imageUrl = host + ":file";
+		h.extra = {{"name", "file"}, {"size", 5}};
+		h.status = status;
+		return h;
+	};
+	const auto both = StorageProvider::copies({row("pixhost", HostStatus::Ok), row(kB2HostId, HostStatus::Ok), row(kBunnyHostId, HostStatus::Ok)});
+	REQUIRE(both.size() == 2);
+	CHECK(both[0].hostId == kBunnyHostId);
+	CHECK(both[1].hostId == kB2HostId);
+	const auto one = StorageProvider::copies({row(kB2HostId, HostStatus::Ok), row(kBunnyHostId, HostStatus::Failed)});
+	REQUIRE(one.size() == 1);
+	CHECK(one[0].hostId == kB2HostId);
+}

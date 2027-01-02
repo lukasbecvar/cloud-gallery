@@ -36,6 +36,25 @@ namespace cg
 		return c;
 	}
 
+	std::vector<StoredCopy> StorageProvider::copies(const std::vector<ImageHostRow> &hosts)
+	{
+		std::vector<StoredCopy> out;
+		for (const std::string id : {kBunnyHostId, kB2HostId})
+		{
+			for (const ImageHostRow &h : hosts)
+			{
+				if (h.hostId == id && h.status == HostStatus::Ok)
+				{
+					if (StoredCopy c = copyOf(h.hostId, h.imageUrl, h.extra); c.valid())
+					{
+						out.push_back(std::move(c));
+					}
+				}
+			}
+		}
+		return out;
+	}
+
 	std::string StorageProvider::newKey(const StoreRequest &q) const
 	{
 		if (q.size <= 0)

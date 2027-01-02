@@ -689,15 +689,12 @@ namespace cg
 
 	StoredCopy UploadQueue::storedCopy(const std::string &imageId, const std::string &except) const
 	{
-		for (const ImageHostRow &h : m_db.imageHosts(imageId))
+		for (const StoredCopy &copy : StorageProvider::copies(m_db.imageHosts(imageId)))
 		{
-			const StorageProvider *storage = h.hostId == except || h.status != HostStatus::Ok ? nullptr : m_registry.storage(h.hostId);
+			const StorageProvider *storage = copy.hostId == except ? nullptr : m_registry.storage(copy.hostId);
 			if (storage && storage->configured())
 			{
-				if (const StoredCopy copy = StorageProvider::copyOf(h.hostId, h.imageUrl, h.extra); copy.valid())
-				{
-					return copy;
-				}
+				return copy;
 			}
 		}
 		return {};

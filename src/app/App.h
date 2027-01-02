@@ -218,8 +218,7 @@ namespace cg
 				ImageRow image;
 				std::vector<MediaPart> parts;
 				std::vector<PartHostRow> links;
-				StoredCopy stored;
-				StorageProvider *storage = nullptr;
+				std::vector<std::pair<StoredCopy, StorageProvider *>> stored;
 				std::string cachedPath;
 				std::string sourceUrl;
 			};
@@ -231,9 +230,11 @@ namespace cg
 			void expireVideoRestores();
 			void pumpVideoDownloads();
 			int downloadsWaiting() const { return m_queue->restoreBacklog() + int(m_downloadVideos.size()); }
-			std::shared_ptr<MediaSource> streamSource(const std::string &imageId, bool storageOnly = false);
+			// own storages first, then Catbox, attempt skips the ones that failed
+			std::shared_ptr<MediaSource> streamSource(const std::string &imageId, size_t attempt = 0);
+			std::vector<StoredCopy> storedCopies(const std::vector<ImageHostRow> &hosts) const;
 			StoredCopy storedCopy(const std::vector<ImageHostRow> &hosts) const;
-			void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play, bool storageOnly = false);
+			void startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play, size_t attempt = 0);
 			void requestVideoSource(const std::string &imageId, std::function<void(std::string source, std::string error)> done);
 			void evictTextures();
 			enum class CacheKind { All, Photos, Videos };

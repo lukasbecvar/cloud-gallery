@@ -1,5 +1,6 @@
 #pragma once
 
+#include "db/Database.h"
 #include "hosts/HostProvider.h"
 #include <atomic>
 #include <functional>
@@ -46,6 +47,8 @@ namespace cg
 			virtual double monthlyPrice(int64_t bytes) const = 0; // USD
 
 			static StoredCopy copyOf(const std::string &hostId, const std::string &imageUrl, const Json &extra);
+			// finished copies, Bunny first: its downloads are free
+			static std::vector<StoredCopy> copies(const std::vector<ImageHostRow> &hosts);
 
 		protected:
 			// stored bytes from..to, throws HostError

@@ -2578,19 +2578,17 @@ namespace cg
 		});
 	}
 
+	std::vector<StoredCopy> App::storedCopies(const std::vector<ImageHostRow> &hosts) const
+	{
+		std::vector<StoredCopy> out = StorageProvider::copies(hosts);
+		std::erase_if(out, [this](const StoredCopy &c) { return !m_settings.storageReady(c.hostId); });
+		return out;
+	}
+
 	StoredCopy App::storedCopy(const std::vector<ImageHostRow> &hosts) const
 	{
-		for (const ImageHostRow &h : hosts)
-		{
-			if (h.status == HostStatus::Ok && m_settings.storageReady(h.hostId))
-			{
-				if (const StoredCopy c = StorageProvider::copyOf(h.hostId, h.imageUrl, h.extra); c.valid())
-				{
-					return c;
-				}
-			}
-		}
-		return {};
+		const auto all = storedCopies(hosts);
+		return all.empty() ? StoredCopy{} : all.front();
 	}
 
 	void App::copiesGone(const ImageRow &img, const std::vector<GoneCopy> &gone)
@@ -3740,8 +3738,10 @@ namespace cg
 			job.parts = m_db.mediaParts(imageId);
 			job.links = m_db.partHostsForImage(imageId);
 			job.cachedPath = videoDownloadPath(*img);
-			job.stored = storedCopy(m_db.imageHosts(imageId));
-			job.storage = m_registry->storage(job.stored.hostId);
+			for (const StoredCopy &c : storedCopies(m_db.imageHosts(imageId)))
+			{
+				job.stored.emplace_back(c, m_registry->storage(c.hostId));
+			}
 			for (const ImageHostRow &h : m_db.imageHosts(imageId))
 			{
 				if (h.hostId == kLinkHostId && h.status == HostStatus::Ok)
@@ -3805,7 +3805,7 @@ namespace cg
 		}
 	}
 
-	std::shared_ptr<MediaSource> App::streamSource(const std::string &imageId, bool storageOnly)
+	std::shared_ptr<MediaSource> App::streamSource(const std::string &imageId, size_t attempt)
 	{
 		const auto img = m_db.image(imageId);
 		if (!img || (!img->stagedPath.empty() && fileExists(img->stagedPath)) || (m_settings.videoCache && fileExists(m_loader->fullPath(img->sha256))))
@@ -3814,22 +3814,20 @@ namespace cg
 		}
 		const auto parts = m_db.mediaParts(imageId);
 		const auto links = m_db.partHostsForImage(imageId);
-		const StoredCopy stored = storedCopy(m_db.imageHosts(imageId));
-		auto fromStorage = [&]() -> std::shared_ptr<MediaSource>
+		auto stored = storedCopies(m_db.imageHosts(imageId));
+		std::erase_if(stored, [&img](const StoredCopy &c) { return c.size != img->sizeBytes; });
+		if (attempt < stored.size())
 		{
-			if (!stored.valid() || stored.size != img->sizeBytes)
-			{
-				return nullptr;
-			}
+			const StoredCopy &copy = stored[attempt];
 			if (!m_loader->hasPoster(img->sha256))
 			{
 				m_posterWanted = img->sha256;
 			}
-			return std::make_shared<RemotePartsSource>(std::vector<RemotePart>{{0, stored.size, {}}}, stored.size, storageFetch(m_registry->storage(stored.hostId), stored));
-		};
-		if (storageOnly)
+			return std::make_shared<RemotePartsSource>(std::vector<RemotePart>{{0, copy.size, {}}}, copy.size, storageFetch(m_registry->storage(copy.hostId), copy));
+		}
+		if (attempt > stored.size())
 		{
-			return fromStorage();
+			return nullptr;
 		}
 		std::vector<RemotePart> remote;
 		if (parts.empty())
@@ -3848,14 +3846,14 @@ namespace cg
 		}
 		else if (!validPartLayout(parts, img->sizeBytes))
 		{
-			return fromStorage();
+			return nullptr;
 		}
 		for (const MediaPart &p : parts)
 		{
 			const auto link = std::find_if(links.begin(), links.end(), [&](const PartHostRow &h) { return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); });
 			if (link == links.end())
 			{
-				return fromStorage();
+				return nullptr;
 			}
 			remote.push_back({p.offsetBytes, p.sizeBytes, link->url});
 		}
@@ -3866,10 +3864,10 @@ namespace cg
 		return std::make_shared<RemotePartsSource>(std::move(remote), img->sizeBytes);
 	}
 
-	void App::startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play, bool storageOnly)
+	void App::startStream(const std::string &imageId, std::shared_ptr<MediaSource> source, bool play, size_t attempt)
 	{
 		auto alive = m_alive;
-		m_preparePool->submit([this, alive, imageId, source, play, storageOnly]
+		m_preparePool->submit([this, alive, imageId, source, play, attempt]
 		{
 			auto player = std::make_shared<std::unique_ptr<VideoPlayer>>(std::make_unique<VideoPlayer>());
 			std::string error;
@@ -3878,7 +3876,7 @@ namespace cg
 			{
 				source->prebuffer(3, 8000);
 			}
-			MainQueue::post([this, alive, imageId, player, ok, error, play, storageOnly]
+			MainQueue::post([this, alive, imageId, player, ok, error, play, attempt]
 			{
 				if (!*alive || m_videoImageId != imageId || !m_viewer.open)
 				{
@@ -3886,10 +3884,10 @@ namespace cg
 				}
 				if (!ok)
 				{
-					if (auto next = storageOnly ? nullptr : streamSource(imageId, true))
+					if (auto next = streamSource(imageId, attempt + 1))
 					{
-						log::warn("video", "streaming failed, trying your storage: " + error);
-						startStream(imageId, next, play, true);
+						log::warn("video", "streaming failed, trying the next host: " + error);
+						startStream(imageId, next, play, attempt + 1);
 						return;
 					}
 					m_videoError = "Cannot stream the video from its host: " + (error.empty() ? std::string("unknown error") : error);
@@ -4022,7 +4020,7 @@ namespace cg
 			}
 			return job.cachedPath;
 		}
-		auto fromStorage = [&]() -> std::string
+		auto fromStorage = [&](const StoredCopy &copy, StorageProvider &storage) -> std::string
 		{
 			makeDirs(parentDir(job.cachedPath));
 			const std::string temp = job.cachedPath + ".stored";
@@ -4031,17 +4029,17 @@ namespace cg
 			progress.part = 1;
 			progress.parts = 1;
 			std::string problem;
-			const bool ok = job.storage->download(job.stored, temp, &problem, [&progress] { return progress.cancelled.load(); }, [&progress](int64_t got, int64_t) { progress.received = got; });
+			const bool ok = storage.download(copy, temp, &problem, [&progress] { return progress.cancelled.load(); }, [&progress](int64_t got, int64_t) { progress.received = got; });
 			if (progress.cancelled.load() || !ok)
 			{
 				removeFile(temp);
-				return progress.cancelled.load() ? std::string() : fail("Downloading the video from " + job.storage->displayName() + " failed: " + problem);
+				return progress.cancelled.load() ? std::string() : fail("Downloading the video from " + storage.displayName() + " failed: " + problem);
 			}
 			std::error_code ec;
 			if (sha256FileRange(temp, 0, fileSize(temp)) != img.sha256)
 			{
 				removeFile(temp);
-				return fail("The copy of the video on " + job.storage->displayName() + " is damaged (SHA-256 mismatch)");
+				return fail("The copy of the video on " + storage.displayName() + " is damaged (SHA-256 mismatch)");
 			}
 			std::filesystem::rename(u8path(temp), u8path(job.cachedPath), ec);
 			if (ec)
@@ -4051,17 +4049,17 @@ namespace cg
 			}
 			return job.cachedPath;
 		};
-		const bool onCatbox = !job.parts.empty() && std::all_of(job.parts.begin(), job.parts.end(), [&](const MediaPart &p)
+		for (const auto &[copy, storage] : job.stored)
 		{
-			return std::any_of(job.links.begin(), job.links.end(), [&](const PartHostRow &h) { return h.partId == p.id && h.hostId == kVideoHostId && h.status == HostStatus::Ok && !h.url.empty(); });
-		});
-		if (!onCatbox && job.stored.valid())
-		{
-			return fromStorage();
+			const std::string path = fromStorage(copy, *storage);
+			if (!path.empty() || progress.cancelled.load())
+			{
+				return path;
+			}
 		}
 		if (job.parts.empty())
 		{
-			return fail("The video is not on this computer and has no copy on a host");
+			return job.stored.empty() ? fail("The video is not on this computer and has no copy on a host") : std::string();
 		}
 
 		makeDirs(parentDir(job.cachedPath));
@@ -4114,8 +4112,7 @@ namespace cg
 		}
 		if (!failure.empty())
 		{
-			fail(failure);
-			return job.stored.valid() ? fromStorage() : std::string();
+			return fail(failure);
 		}
 		log::info("video", "restored " + std::to_string(job.parts.size()) + " Catbox parts into local cache");
 		return job.cachedPath;
